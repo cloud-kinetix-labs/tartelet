@@ -1,0 +1,92 @@
+public enum GuestOS: String, Sendable {
+    case macOS = "darwin"
+    case linux
+}
+
+public struct GuestSpec: Equatable, Sendable {
+    public var os: GuestOS
+    public var cpuCount: Int
+    public var memoryBytes: UInt64
+
+    public init(os: GuestOS, cpuCount: Int, memoryBytes: UInt64) {
+        self.os = os
+        self.cpuCount = cpuCount
+        self.memoryBytes = memoryBytes
+    }
+}
+
+public struct RunningGuest: Equatable, Sendable {
+    public var vmDirectory: String
+    public var spec: GuestSpec
+
+    public init(vmDirectory: String, spec: GuestSpec) {
+        self.vmDirectory = vmDirectory
+        self.spec = spec
+    }
+}
+
+public enum GuestInventory: Equatable, Sendable {
+    case known([RunningGuest])
+    case unknown(String)
+}
+
+public enum MemoryPressure: String, Sendable {
+    case normal
+    case warning
+    case critical
+}
+
+public enum StorageRole: String, CaseIterable, Sendable {
+    case virtualMachines = "VM library"
+    case cache = "Tart cache"
+    case startup = "startup drive"
+}
+
+public struct StorageLocation: Equatable, Sendable {
+    public var volume: String
+    public var container: String
+    /// Free space shared by every volume in the APFS container.
+    public var containerFreeBytes: UInt64
+    /// Space this volume may still use; lower than the container's free space when a quota applies.
+    public var volumeAvailableBytes: UInt64
+
+    public init(volume: String, container: String, containerFreeBytes: UInt64, volumeAvailableBytes: UInt64) {
+        self.volume = volume
+        self.container = container
+        self.containerFreeBytes = containerFreeBytes
+        self.volumeAvailableBytes = volumeAvailableBytes
+    }
+}
+
+public struct HostSnapshot: Equatable, Sendable {
+    public var physicalCPUCount: Int
+    public var physicalMemoryBytes: UInt64
+    public var memoryPressure: MemoryPressure
+    public var guests: GuestInventory
+    /// A role without a location means its volume could not be resolved.
+    public var storage: [StorageRole: StorageLocation]
+    public var managedVirtualMachinesDirectory: String
+    public var template: GuestSpec
+
+    public init(
+        physicalCPUCount: Int,
+        physicalMemoryBytes: UInt64,
+        memoryPressure: MemoryPressure,
+        guests: GuestInventory,
+        storage: [StorageRole: StorageLocation],
+        managedVirtualMachinesDirectory: String,
+        template: GuestSpec
+    ) {
+        self.physicalCPUCount = physicalCPUCount
+        self.physicalMemoryBytes = physicalMemoryBytes
+        self.memoryPressure = memoryPressure
+        self.guests = guests
+        self.storage = storage
+        self.managedVirtualMachinesDirectory = managedVirtualMachinesDirectory
+        self.template = template
+    }
+}
+
+public protocol HostSnapshotProvider: Sendable {
+    func snapshot() async throws -> HostSnapshot
+}

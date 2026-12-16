@@ -1,0 +1,156 @@
+import LoggingDomain
+@testable import VirtualMachineDomain
+import XCTest
+
+final class StartAdmissionTests: XCTestCase {
+    func testConcurrentStartsCannotClaimTheSameLastSlot() async throws {
+        // Memory leaves room for exactly one more Linux guest.
+        var snapshot = HostSnapshot.dedicated(guests: [.external("qa-1", .qaMac), .external("qa-2", .qaMac)])
+        snapshot.physicalMemoryBytes = 32 * .gib
+        let provider = FakeSnapshotProvider(snapshot, delay: true)
+        let admission = HostCapacityAdmission(snapshotProvider: provider, logger: SilentLogger(), sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        let first = Task { try await admission.admit(slot: "fleet-1") }
+        let second = Task { try await admission.admit(slot: "fleet-2") }
+        try await waitUntil { await !admission.reservedSlots.isEmpty }
+        try await Task.sleep(for: .milliseconds(50))
+        let reserved = await admission.reservedSlots
+        XCTAssertEqual(reserved.count, 1)
+        first.cancel()
+        second.cancel()
+        _ = await (first.result, second.result)
+    }
+
+    func testHeldStartReportsReasonOnceAndAdmitsOnlyAfterStableRecovery() async throws {
+        var pressured = HostSnapshot.dedicated()
+        pressured.memoryPressure = .warning
+        let provider = FakeSnapshotProvider(pressured)
+        let reports = Recorder<[CapacityHoldReason]>()
+        let admission = HostCapacityAdmission(snapshotProvider: provider, logger: SilentLogger(), sleep: { _ in try await Task.sleep(for: .milliseconds(2)) })
+        let start = Task {
+            try await admission.admit(slot: "fleet-1") { reports.append($0) }
+        }
+        try await waitUntil { await provider.calls >= 5 }
+        XCTAssertEqual(reports.values, [[.memoryPressure(.warning)]])
+        await provider.set(.dedicated())
+        let callsAtRecovery = await provider.calls
+        try await start.value
+        let callsAtAdmission = await provider.calls
+        XCTAssertGreaterThanOrEqual(callsAtAdmission - callsAtRecovery, 2)
+        let reserved = await admission.reservedSlots
+        XCTAssertEqual(reserved, ["fleet-1"])
+    }
+
+    func testFlappingRecoveryDoesNotAdmit() async throws {
+        var pressured = HostSnapshot.dedicated()
+        pressured.memoryPressure = .critical
+        let provider = FakeSnapshotProvider(pressured, script: [.dedicated()])
+        let admission = HostCapacityAdmission(snapshotProvider: provider, logger: SilentLogger(), sleep: { _ in try await Task.sleep(for: .milliseconds(2)) })
+        let start = Task { try await admission.admit(slot: "fleet-1") }
+        // Snapshots: critical, normal (one good check), then critical again.
+        try await waitUntil { await provider.calls >= 6 }
+        let reserved = await admission.reservedSlots
+        XCTAssertEqual(reserved, [])
+        start.cancel()
+        _ = await start.result
+    }
+
+    func testUnreadableSnapshotHoldsWithReason() async throws {
+        let provider = FakeSnapshotProvider(.dedicated(), failure: "tart was not found")
+        let reports = Recorder<[CapacityHoldReason]>()
+        let admission = HostCapacityAdmission(snapshotProvider: provider, logger: SilentLogger(), sleep: { _ in try await Task.sleep(for: .milliseconds(2)) })
+        let start = Task { try await admission.admit(slot: "fleet-1") { reports.append($0) } }
+        try await waitUntil { !reports.values.isEmpty }
+        XCTAssertEqual(reports.values.first, [.snapshotUnavailable("tart was not found")])
+        start.cancel()
+        _ = await start.result
+    }
+
+    func testReleaseFreesTheSlotForTheNextStart() async throws {
+        var snapshot = HostSnapshot.dedicated()
+        snapshot.physicalMemoryBytes = 16 * .gib
+        let admission = HostCapacityAdmission(snapshotProvider: FakeSnapshotProvider(snapshot), logger: SilentLogger(), sleep: { _ in try await Task.sleep(for: .milliseconds(2)) })
+        try await admission.admit(slot: "fleet-1")
+        let second = Task { try await admission.admit(slot: "fleet-2") }
+        try await Task.sleep(for: .milliseconds(20))
+        var reserved = await admission.reservedSlots
+        XCTAssertEqual(reserved, ["fleet-1"])
+        await admission.release(slot: "fleet-1")
+        try await second.value
+        reserved = await admission.reservedSlots
+        XCTAssertEqual(reserved, ["fleet-2"])
+    }
+
+    func testReplacementReusesItsOwnReservation() async throws {
+        var snapshot = HostSnapshot.dedicated()
+        snapshot.physicalMemoryBytes = 16 * .gib
+        let admission = HostCapacityAdmission(snapshotProvider: FakeSnapshotProvider(snapshot), logger: SilentLogger(), sleep: { _ in try await Task.sleep(for: .milliseconds(2)) })
+        try await admission.admit(slot: "fleet-1")
+        try await admission.admit(slot: "fleet-1")
+        let reserved = await admission.reservedSlots
+        XCTAssertEqual(reserved, ["fleet-1"])
+    }
+}
+
+actor FakeSnapshotProvider: HostSnapshotProvider {
+    private(set) var calls = 0
+    private var current: HostSnapshot
+    private var script: [HostSnapshot]
+    private let delay: Bool
+    private let failure: String?
+
+    init(_ snapshot: HostSnapshot, script: [HostSnapshot] = [], delay: Bool = false, failure: String? = nil) {
+        current = snapshot
+        self.script = script
+        self.delay = delay
+        self.failure = failure
+    }
+
+    func set(_ snapshot: HostSnapshot) {
+        current = snapshot
+    }
+
+    func snapshot() async throws -> HostSnapshot {
+        calls += 1
+        let value = script.isEmpty || calls % 2 == 1 ? current : script[0]
+        if delay {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        if let failure {
+            throw FakeError(message: failure)
+        }
+        return value
+    }
+}
+
+struct FakeError: Error, LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+struct SilentLogger: Logger {
+    func info(_ message: String) {}
+    func error(_ message: String) {}
+}
+
+final class Recorder<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [Value] = []
+
+    var values: [Value] {
+        lock.withLock { storage }
+    }
+
+    func append(_ value: Value) {
+        lock.withLock { storage.append(value) }
+    }
+}
+
+func waitUntil(timeout: Duration = .seconds(5), _ condition: () async -> Bool) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while !(await condition()) {
+        guard ContinuousClock.now < deadline else {
+            throw FakeError(message: "Timed out waiting for condition")
+        }
+        try await Task.sleep(for: .milliseconds(2))
+    }
+}

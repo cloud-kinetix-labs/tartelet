@@ -8,6 +8,7 @@ public protocol GitHubClient {
     ) async throws -> GitHubRunnerRegistrationToken
     func getRunnerDownloadURL(
         with appAccessToken: GitHubAppAccessToken,
-        runnerScope: GitHubRunnerScope
+        runnerScope: GitHubRunnerScope,
+        platform: GitHubRunnerPlatform
     ) async throws -> URL
 }

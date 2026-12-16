@@ -11,12 +11,14 @@ struct VirtualMachinesMenuContent: View {
 
     let configurationState: ConfigurationState
     let virtualMachineState: VirtualMachineState
+    let heldStartReasons: [String]
     let onSelect: (Action) -> Void
 
     var body: some View {
         FleetMenuBarItem(
             configurationState: configurationState,
             virtualMachineState: virtualMachineState,
+            heldStartReasons: heldStartReasons,
             startFleet: {
                 onSelect(.startFleet)
             },

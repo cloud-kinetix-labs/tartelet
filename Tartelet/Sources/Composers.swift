@@ -17,6 +17,20 @@ enum Composers {
 
     static let fleet = VirtualMachineFleet(
         logger: logger(subsystem: "VirtualMachineFleet"),
+        admission: HostCapacityAdmission(
+            snapshotProvider: TartHostSnapshotProvider(
+                homeProvider: SettingsTartHomeProvider(settingsStore: settingsStore),
+                shell: ProcessShell(),
+                templateName: {
+                    if case let .virtualMachine(name) = settingsStore.virtualMachine {
+                        name
+                    } else {
+                        nil
+                    }
+                }
+            ),
+            logger: logger(subsystem: "HostCapacityAdmission")
+        ),
         baseVirtualMachine: SSHConnectingVirtualMachine(
             logger: logger(subsystem: "SSHConnectingVirtualMachine"),
             virtualMachine: SettingsVirtualMachine(
