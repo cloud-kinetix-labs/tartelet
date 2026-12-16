@@ -1,5 +1,11 @@
 # Tartelet
 
-macOS menu bar app that runs GitHub Actions runners in Tart virtual machines. Swift packages live in `Packages/`; the app target is in `Tartelet/`.
+macOS menu bar app that runs GitHub Actions jobs in ephemeral Tart virtual machines. The app target lives in `Tartelet/`; almost all logic is in the local Swift packages under `Packages/`.
 
-Build, test and the read-only host capacity probe: `.agents/memory/build-and-test.md`.
+Build, test, lint and the read-only host capacity probe: `.agents/memory/build-and-test.md`.
+
+## Traps
+
+- The runner tests in `Packages/VirtualMachine/Tests` execute the generated start command in a real local zsh or bash with stubbed `uname`, `curl`, `sudo`, `open` and `systemd-run`. That command ends with `sudo -n shutdown -h now`. A system `/etc/zshenv` that resets `PATH` (nix-darwin does) makes zsh use the host's real tools, so `GuestFixture` refuses to run unless every stub wins, under `-c` and under a shebang. Never weaken that check.
+- `SSHConnection.executeCommand` cannot see exit codes. Anything that must prove success over SSH prints an acknowledgement and reads it with `executeCommandReturningOutput`.
+- `VirtualMachineFleet` replacement loops run on the main actor. Fleet tests that touch fleet state must be `@MainActor`; without that isolation the tests crashed with signal 11 about one run in eight.

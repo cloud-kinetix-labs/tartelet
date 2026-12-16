@@ -22,7 +22,12 @@ final class VirtualMachineFleetAdmissionTests: XCTestCase {
     func testFailedCloneReleasesItsReservationBeforeRetrying() async throws {
         let host = FakeHost()
         host.failingClones = 1
-        let fleet = VirtualMachineFleet(logger: SilentLogger(), admission: SpyAdmission(host: host), baseVirtualMachine: FakeVirtualMachine(name: "fleet", host: host))
+        let fleet = VirtualMachineFleet(
+            logger: SilentLogger(),
+            admission: SpyAdmission(host: host),
+            baseVirtualMachine: FakeVirtualMachine(name: "fleet", host: host),
+            sleep: { _ in }
+        )
         fleet.start(numberOfMachines: 1)
         try await waitUntil { host.events.contains("clone fleet-1") }
         fleet.stopImmediately()

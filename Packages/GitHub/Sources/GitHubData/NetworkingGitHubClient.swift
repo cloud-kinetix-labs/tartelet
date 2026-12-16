@@ -62,15 +62,15 @@ public final class NetworkingGitHubClient: GitHubClient {
 
     public func getRunnerDownloadURL(
         with appAccessToken: GitHubAppAccessToken,
-        runnerScope: GitHubRunnerScope
+        runnerScope: GitHubRunnerScope,
+        platform: GitHubRunnerPlatform
     ) async throws -> URL {
         let url = try await baseURL.appending(path: runnerScope.runnerDownloadPath(using: credentialsStore))
         let request = URLRequest(url: url).addingBearerToken(appAccessToken.rawValue)
         let downloads = try await networkingService.load([GitHubRunnerDownload].self, from: request).map(\.value)
-        let os = "osx"
-        let architecture = "arm64"
-        guard let download = downloads.first(where: { $0.os == os && $0.architecture == architecture }) else {
-            throw NetworkingGitHubClientError.downloadNotFound(os: os, architecture: architecture)
+        let download = downloads.first { $0.os == platform.os && $0.architecture == platform.architecture }
+        guard let download else {
+            throw NetworkingGitHubClientError.downloadNotFound(os: platform.os, architecture: platform.architecture)
         }
         return download.downloadURL
     }
