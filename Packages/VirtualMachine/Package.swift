@@ -32,6 +32,12 @@ let package = Package(
             .product(name: "GitHubDomain", package: "GitHub"),
             .product(name: "LoggingDomain", package: "Logging"),
             .product(name: "SSHDomain", package: "SSH")
+        ]),
+        .testTarget(name: "VirtualMachineDomainTests", dependencies: [
+            "VirtualMachineDomain",
+            .product(name: "GitHubDomain", package: "GitHub"),
+            .product(name: "LoggingDomain", package: "Logging"),
+            .product(name: "SSHDomain", package: "SSH")
         ])
     ]
 )
