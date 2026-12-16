@@ -88,7 +88,8 @@ private extension MenuBarItem {
     private func makeVirtualMachinesMenuContent() -> some View {
         VirtualMachinesMenuContent(
             configurationState: configurationState,
-            virtualMachineState: virtualMachineState
+            virtualMachineState: virtualMachineState,
+            heldStartReasons: Set(fleet.heldStarts.values.joined().map(\.description)).sorted()
         ) { action in
             switch action {
             case .startFleet:

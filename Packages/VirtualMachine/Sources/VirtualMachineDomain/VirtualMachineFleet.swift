@@ -5,14 +5,19 @@ import Observation
 public final class VirtualMachineFleet {
     public private(set) var isStarted = false
     public private(set) var isStopping = false
+    /// Starts waiting for host capacity, keyed by virtual machine name, with the reasons they are held.
+    public private(set) var heldStarts: [String: [CapacityHoldReason]] = [:]
 
     private let logger: Logger
     private let baseVirtualMachine: VirtualMachine
+    private let admission: VirtualMachineStartAdmission
     private var activeTasks: [String: Task<(), Never>] = [:]
+    private var admittingSlots: Set<String> = []
 
-    public init(logger: Logger, baseVirtualMachine: VirtualMachine) {
+    public init(logger: Logger, admission: VirtualMachineStartAdmission, baseVirtualMachine: VirtualMachine) {
         self.logger = logger
         self.baseVirtualMachine = baseVirtualMachine
+        self.admission = admission
     }
 
     public func start(numberOfMachines: Int) {
@@ -32,6 +37,7 @@ public final class VirtualMachineFleet {
     public func stopImmediately() {
         isStarted = false
         isStopping = false
+        heldStarts = [:]
         for (_, task) in activeTasks {
             task.cancel()
         }
@@ -40,15 +46,27 @@ public final class VirtualMachineFleet {
 
     public func stop() {
         isStopping = true
+        // Starts still waiting for capacity have no job to finish, so stop them now.
+        for name in admittingSlots {
+            activeTasks[name]?.cancel()
+        }
     }
 }
 
 private extension VirtualMachineFleet {
     private func startSequentiallyRunningVirtualMachines(named name: String) {
-        let task = Task {
+        // Replacement loops run on the main actor, where start and stop are called, so they never mutate fleet state concurrently.
+        let task = Task { @MainActor in
             while !Task.isCancelled {
                 do {
-                    let virtualMachine = try await baseVirtualMachine.clone(named: name)
+                    try await admit(name)
+                    let virtualMachine: VirtualMachine
+                    do {
+                        virtualMachine = try await baseVirtualMachine.clone(named: name)
+                    } catch {
+                        await admission.release(slot: name)
+                        throw error
+                    }
                     try await runVirtualMachine(virtualMachine)
                     if isStopping {
                         activeTasks[name]?.cancel()
@@ -61,6 +79,7 @@ private extension VirtualMachineFleet {
                 }
             }
             logger.info("Task running virtual machine named \(name) was cancelled.")
+            heldStarts.removeValue(forKey: name)
             activeTasks.removeValue(forKey: name)
             if activeTasks.isEmpty {
                 stopImmediately()
@@ -69,6 +88,26 @@ private extension VirtualMachineFleet {
         activeTasks[name] = task
     }
 
+    @MainActor
+    private func admit(_ name: String) async throws {
+        admittingSlots.insert(name)
+        defer {
+            admittingSlots.remove(name)
+            heldStarts.removeValue(forKey: name)
+        }
+        guard !isStopping else {
+            throw CancellationError()
+        }
+        try await admission.admit(slot: name) { [weak self] reasons in
+            Task { @MainActor in
+                if self?.admittingSlots.contains(name) == true {
+                    self?.heldStarts[name] = reasons
+                }
+            }
+        }
+    }
+
+    @MainActor
     private func runVirtualMachine(_ virtualMachine: VirtualMachine) async throws {
         try await withTaskCancellationHandler {
             logger.info("Start virtual machine named \(virtualMachine.name)")
@@ -78,6 +117,7 @@ private extension VirtualMachineFleet {
                 do {
                     try await virtualMachine.delete()
                     logger.info("Did delete virtual machine named \(virtualMachine.name)")
+                    await admission.release(slot: virtualMachine.name)
                 } catch {
                     logger.info("Could not delete virtual machine named \(virtualMachine.name)")
                     throw error
@@ -94,6 +134,7 @@ private extension VirtualMachineFleet {
                 self.logger.info("Stop virtual machine named \(virtualMachine.name)")
                 do {
                     try await virtualMachine.delete()
+                    await self.admission.release(slot: virtualMachine.name)
                 } catch {
                     self.logger.info(
                         "Could not delete virtual machine named \(virtualMachine.name): "
