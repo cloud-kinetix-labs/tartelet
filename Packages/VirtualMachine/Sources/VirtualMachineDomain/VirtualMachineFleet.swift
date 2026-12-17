@@ -25,6 +25,7 @@ public final class VirtualMachineFleet {
     private let baseVirtualMachine: VirtualMachine
     private let admission: VirtualMachineStartAdmission
     private let sleep: (Duration) async throws -> Void
+    private let recordLifecycle: (VirtualMachineLifecycleEvent) -> Void
     @ObservationIgnored private var slots: [String: Slot] = [:]
     /// Slots cancelled by an immediate stop whose clone may still be being deleted. A new start of
     /// the same slot waits for them, so cleanup and a replacement never overlap on one name.
@@ -35,13 +36,15 @@ public final class VirtualMachineFleet {
         admission: VirtualMachineStartAdmission,
         baseVirtualMachine: VirtualMachine,
         maximumNumberOfMachines: Int = 2,
-        sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        recordLifecycle: @escaping (VirtualMachineLifecycleEvent) -> Void = { _ in }
     ) {
         self.logger = logger
         self.baseVirtualMachine = baseVirtualMachine
         self.admission = admission
         self.maximumNumberOfMachines = maximumNumberOfMachines
         self.sleep = sleep
+        self.recordLifecycle = recordLifecycle
     }
 
     public func slotNames(numberOfMachines: Int) -> [String] {
@@ -62,6 +65,7 @@ public final class VirtualMachineFleet {
             return false
         }
         isStarted = true
+        record(.fleetStarted, detail: String(numberOfMachines))
         for name in slotNames(numberOfMachines: numberOfMachines) {
             startSlot(named: name)
         }
@@ -69,6 +73,9 @@ public final class VirtualMachineFleet {
     }
 
     public func stopImmediately() {
+        if isStarted {
+            record(.fleetStopped)
+        }
         isStarted = false
         isStopping = false
         heldStarts = [:]
@@ -126,6 +133,7 @@ private extension VirtualMachineFleet {
                 slots[name] = nil
                 heldStarts[name] = nil
                 if slots.isEmpty {
+                    record(.fleetStopped)
                     isStarted = false
                     isStopping = false
                 }
@@ -171,13 +179,16 @@ private extension VirtualMachineFleet {
                 heldStarts[name] = nil
             }
         }
-        return try await admission.admit(slot: name, template: baseVirtualMachine.name) { [weak self] reasons in
+        let claim = try await admission.admit(slot: name, template: baseVirtualMachine.name) { [weak self] reasons in
             Task { @MainActor in
                 if let self, slot.isAdmitting, self.slots[name] === slot {
                     self.heldStarts[name] = reasons
+                    self.record(.held, slot: name, detail: reasons.map(\.description).joined(separator: "; "))
                 }
             }
         }
+        record(.admitted, slot: name)
+        return claim
     }
 
     /// Clones, runs and deletes one guest. The reservation is released only once the clone is
@@ -188,6 +199,7 @@ private extension VirtualMachineFleet {
         do {
             virtualMachine = try await baseVirtualMachine.clone(named: name)
         } catch {
+            record(.cloneFailed, slot: name, detail: error.localizedDescription)
             await admission.release(claim)
             throw error
         }
@@ -201,6 +213,7 @@ private extension VirtualMachineFleet {
                 return .failure(CancellationError())
             }
             logger.info("Start virtual machine named \(virtualMachine.name)")
+            record(.started, slot: name)
             do {
                 try await virtualMachine.start()
                 logger.info("Did stop virtual machine named \(virtualMachine.name)")
@@ -215,7 +228,13 @@ private extension VirtualMachineFleet {
         } onCancel: {
             cleanup.begin()
         }
+        if case .success = outcome {
+            record(.exited, slot: name)
+        } else {
+            record(.exited, slot: name, detail: "stopped early")
+        }
         let isDeleted = await cleanup.begin().value
+        record(isDeleted ? .deleted : .deleteFailed, slot: name)
         if isDeleted {
             await admission.release(claim)
         }
@@ -223,6 +242,12 @@ private extension VirtualMachineFleet {
         if !isDeleted {
             throw GuestCleanupError.notDeleted(name)
         }
+    }
+}
+
+private extension VirtualMachineFleet {
+    func record(_ kind: VirtualMachineLifecycleEvent.Kind, slot: String? = nil, detail: String? = nil) {
+        recordLifecycle(VirtualMachineLifecycleEvent(kind: kind, slot: slot, template: baseVirtualMachine.name, detail: detail))
     }
 }
 
