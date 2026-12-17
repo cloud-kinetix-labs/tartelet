@@ -162,7 +162,7 @@ final class ManualMachineProcessTests: XCTestCase {
         let outcomes: [TartManualMachineHost.WindowActivation] = [.requested, .requested, .stillOpening, .withoutWindow, .declined, .notInThisSession]
         let script = ScriptedActivations(outcomes)
         let tartPath = directory.appending(path: "bin/tart").path(percentEncoded: false)
-        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: tartPath) { pid in script.next(pid) }
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: tartPath, activate: script.next)
         let machines = ManualMachines(
             host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
             selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
