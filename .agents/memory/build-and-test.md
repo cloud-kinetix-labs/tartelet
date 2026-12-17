@@ -5,6 +5,12 @@
   `xcodebuild -project Tartelet.xcodeproj -scheme Tartelet -configuration Debug CODE_SIGNING_ALLOWED=NO build`.
   The generated project is gitignored.
 - Lint: `swiftlint` from the repository root, as the `SwiftLint` workflow does. The app's build phase skips it with a warning when it is not installed.
+  Never autocorrect `trailing_closure` (0.65.1 moves closures past comments and closing parentheses into broken layouts) or
+  `redundant_type_annotation` (it strips the explicit types `Composers.admission` and `Composers.manualMachines` need).
+  Two errors remain on purpose: a `ps` fixture line in `HostProbeParsingTests` and the lifecycle state machine in
+  `PoolAvailability.init`; most of the remaining warnings are `line_length`.
+- Settings render tests cannot press SwiftUI buttons through accessibility: an untrusted test process gets no SwiftUI
+  accessibility tree (`NSHostingView` exposes one empty group). Drive the action the button calls, or key equivalents.
 - `swift build` in `Packages/MenuBar` rewrites its `Package.resolved`; restore it unless a dependency change is intended.
 - Host capacity live probe (read-only: sysctl, ps, lsof, `tart get`, statfs, diskutil):
   `TARTELET_LIVE_PROBE_HOME=<tart home> TARTELET_LIVE_PROBE_TEMPLATE=<vm name> swift test --filter testLiveHostSnapshot`
