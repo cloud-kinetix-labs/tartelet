@@ -15,19 +15,21 @@ struct TarteletApp: App {
     var body: some Scene {
         MenuBarItem(
             settingsStore: Composers.settingsStore,
-            fleet: Composers.fleet,
+            pools: Composers.pools,
             editor: Composers.editor,
-            configurationState: ConfigurationState(
-                settingsStore: Composers.settingsStore,
-                virtualMachineSSHCredentialsStore: Composers.virtualMachineSSHCredentialsStore,
-                githubCredentialsStore: Composers.gitHubCredentialsStore
-            ),
-            virtualMachineState: VirtualMachineState(fleet: Composers.fleet, editor: Composers.editor)
+            configurationStates: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { pool in
+                (pool, ConfigurationState(
+                    pool: pool,
+                    settingsStore: Composers.settingsStore,
+                    virtualMachineSSHCredentialsStore: Composers.virtualMachineSSHCredentialsStores[pool]!,
+                    githubCredentialsStore: Composers.gitHubCredentialsStore
+                ))
+            })
         )
         SettingsScene(
             settingsStore: Composers.settingsStore,
             gitHubCredentialsStore: Composers.gitHubCredentialsStore,
-            virtualMachineSSHCredentialsStore: Composers.virtualMachineSSHCredentialsStore,
+            virtualMachineSSHCredentialsStores: Composers.virtualMachineSSHCredentialsStores,
             virtualMachinesSourceNameRepository: TartVirtualMachineSourceNameRepository(
                 tart: Tart(
                     homeProvider: SettingsTartHomeProvider(
@@ -40,7 +42,8 @@ struct TarteletApp: App {
                 logger: Composers.logger(subsystem: "FileLogExporter"),
                 fileSystem: DiskFileSystem()
             ),
-            fleet: Composers.fleet,
+            pools: Composers.pools,
+            maximumLinuxCount: Composers.maximumLinuxCount,
             editor: Composers.editor
         )
     }

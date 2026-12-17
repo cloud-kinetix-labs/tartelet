@@ -14,17 +14,14 @@ public struct AdmissionClaim: Hashable, Sendable {
 }
 
 public protocol VirtualMachineStartAdmission: AnyObject, Sendable {
-    /// Returns once the slot holds a reservation, waiting while the host cannot take another guest.
-    func admit(slot: String, onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void) async throws -> AdmissionClaim
+    /// Returns once the slot holds a reservation for a clone of the template, waiting while the host cannot take another guest.
+    func admit(
+        slot: String,
+        template: String,
+        onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void
+    ) async throws -> AdmissionClaim
     /// Call only after the claim's guest is confirmed deleted, or was never created.
     func release(_ claim: AdmissionClaim) async
-}
-
-public extension VirtualMachineStartAdmission {
-    @discardableResult
-    func admit(slot: String) async throws -> AdmissionClaim {
-        try await admit(slot: slot) { _ in }
-    }
 }
 
 public actor HostCapacityAdmission: VirtualMachineStartAdmission {
@@ -53,8 +50,10 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission {
         self.sleep = sleep
     }
 
+    /// One admission serves every pool on the host, so all pools' running and starting guests share one budget.
     public func admit(
         slot: String,
+        template: String,
         onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void
     ) async throws -> AdmissionClaim {
         var lastReasons: [CapacityHoldReason]?
@@ -62,26 +61,26 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission {
         while true {
             try Task.checkCancellation()
             let decision: CapacityDecision
-            let template: GuestSpec?
+            let spec: GuestSpec?
             do {
-                let snapshot = try await snapshotProvider.snapshot()
+                let snapshot = try await snapshotProvider.snapshot(template: template)
                 // No suspension between evaluating and reserving, so concurrent starts see each other's reservations.
                 let committed = reservations.filter { $0.key != slot }.map(\.value.guest)
                 decision = policy.evaluate(snapshot, committed: committed, proposed: [snapshot.template])
-                template = snapshot.template
+                spec = snapshot.template
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 decision = .hold([.snapshotUnavailable(error.localizedDescription)])
-                template = nil
+                spec = nil
             }
             switch decision {
             case .admit:
                 passesSinceHold += 1
                 // After a hold, require two consecutive passing snapshots so a brief recovery does not admit.
-                if let template, lastReasons == nil || passesSinceHold >= 2 {
+                if let spec, lastReasons == nil || passesSinceHold >= 2 {
                     let claim = AdmissionClaim(slot: slot)
-                    reservations[slot] = (claim, ManagedGuest(name: slot, spec: template))
+                    reservations[slot] = (claim, ManagedGuest(name: slot, spec: spec))
                     if lastReasons != nil {
                         logger.info("Capacity recovered, starting \(slot)")
                     }

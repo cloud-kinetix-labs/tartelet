@@ -8,14 +8,22 @@ public final class VirtualMachineFleet {
     public private(set) var isStopping = false
     /// Starts waiting for host capacity, keyed by virtual machine name, with the reasons they are held.
     public private(set) var heldStarts: [String: [CapacityHoldReason]] = [:]
+    public let maximumNumberOfMachines: Int
+    public var hasTemplate: Bool {
+        baseVirtualMachine.canStart
+    }
+    /// Only valid when `hasTemplate` is true.
     public var templateName: String {
         baseVirtualMachine.name
+    }
+    /// Names of clones this fleet may own right now, including those still being deleted after an immediate stop.
+    public var slotNamesInUse: Set<String> {
+        Set(slots.keys).union(retiringSlots.keys)
     }
 
     private let logger: Logger
     private let baseVirtualMachine: VirtualMachine
     private let admission: VirtualMachineStartAdmission
-    private let maximumNumberOfMachines: Int
     private let sleep: (Duration) async throws -> Void
     @ObservationIgnored private var slots: [String: Slot] = [:]
     /// Slots cancelled by an immediate stop whose clone may still be being deleted. A new start of
@@ -163,7 +171,7 @@ private extension VirtualMachineFleet {
                 heldStarts[name] = nil
             }
         }
-        return try await admission.admit(slot: name) { [weak self] reasons in
+        return try await admission.admit(slot: name, template: baseVirtualMachine.name) { [weak self] reasons in
             Task { @MainActor in
                 if let self, slot.isAdmitting, self.slots[name] === slot {
                     self.heldStarts[name] = reasons

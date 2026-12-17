@@ -2,6 +2,7 @@ import GitHubDomain
 import VirtualMachineDomain
 
 struct FakeRunnerConfiguration: GitHubActionsRunnerConfiguration {
+    var pool: RunnerPool = .macOS
     var runnerDisableDefaultLabels = true
     var runnerDisableUpdates = true
     var runnerScope: GitHubRunnerScope = .organization

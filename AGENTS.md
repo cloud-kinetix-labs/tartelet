@@ -2,7 +2,7 @@
 
 macOS menu bar app that runs GitHub Actions jobs in ephemeral Tart virtual machines. The app target lives in `Tartelet/`; almost all logic is in the local Swift packages under `Packages/`.
 
-Build, test, lint and the read-only host capacity probe: `.agents/memory/build-and-test.md`.
+Build, test, lint, the read-only host capacity probe and the macOS/Linux runner pool entry points: `.agents/memory/build-and-test.md`.
 
 ## Traps
 

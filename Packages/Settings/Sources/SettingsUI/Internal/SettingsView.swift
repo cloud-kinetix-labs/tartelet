@@ -8,10 +8,12 @@ import VirtualMachineDomain
 struct SettingsView<SettingsStoreType: SettingsStore & Observable>: View {
     let settingsStore: SettingsStoreType
     let gitHubCredentialsStore: GitHubCredentialsStore
-    let virtualMachineSSHCredentialsStore: VirtualMachineSSHCredentialsStore
+    let virtualMachineSSHCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     let virtualMachinesSourceNameRepository: VirtualMachineSourceNameRepository
     let logExporter: LogExporter
+    let maximumLinuxCount: Int
     let isSettingsEnabled: Bool
+    let isPoolSettingsEnabled: (RunnerPool) -> Bool
 
     var body: some View {
         TabView {
@@ -24,9 +26,11 @@ struct SettingsView<SettingsStoreType: SettingsStore & Observable>: View {
             }
             VirtualMachineSettingsView(
                 settingsStore: settingsStore,
-                credentialsStore: virtualMachineSSHCredentialsStore,
+                credentialsStores: virtualMachineSSHCredentialsStores,
                 virtualMachinesSourceNameRepository: virtualMachinesSourceNameRepository,
-                isSettingsEnabled: isSettingsEnabled
+                maximumLinuxCount: maximumLinuxCount,
+                isSettingsEnabled: isSettingsEnabled,
+                isPoolSettingsEnabled: isPoolSettingsEnabled
             )
             .tabItem {
                 Label(L10n.Settings.virtualMachine, systemImage: "desktopcomputer")
@@ -45,7 +49,7 @@ struct SettingsView<SettingsStoreType: SettingsStore & Observable>: View {
             }
             GitHubRunnerSettingsView(
                 settingsStore: settingsStore,
-                isSettingsEnabled: isSettingsEnabled
+                isPoolSettingsEnabled: isPoolSettingsEnabled
             )
             .tabItem {
                 Label {

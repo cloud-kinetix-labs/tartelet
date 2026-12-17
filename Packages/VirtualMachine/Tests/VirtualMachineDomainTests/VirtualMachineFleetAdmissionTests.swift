@@ -87,6 +87,7 @@ final class FakeHost: @unchecked Sendable {
     private var finished: Set<String> = []
     private var storedFailingClones = 0
     private var heldOperations: Set<String> = []
+    private var storedFailingClonePrefix: String?
 
     var events: [String] {
         lock.withLock { storedEvents }
@@ -127,9 +128,18 @@ final class FakeHost: @unchecked Sendable {
         record("delete \(name)")
     }
 
+    /// Every clone whose name starts with the prefix fails.
+    var failingClonePrefix: String? {
+        get { lock.withLock { storedFailingClonePrefix } }
+        set { lock.withLock { storedFailingClonePrefix = newValue } }
+    }
+
     func clone(_ name: String) async throws {
         await waitWhileHeld("clone")
         let fails = lock.withLock {
+            if let prefix = storedFailingClonePrefix, name.hasPrefix(prefix) {
+                return true
+            }
             guard storedFailingClones > 0 else {
                 return false
             }
@@ -186,7 +196,11 @@ final class SpyAdmission: VirtualMachineStartAdmission, @unchecked Sendable {
         self.host = host
     }
 
-    func admit(slot: String, onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void) async throws -> AdmissionClaim {
+    func admit(
+        slot: String,
+        template: String,
+        onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void
+    ) async throws -> AdmissionClaim {
         host.record("admit \(slot)")
         return AdmissionClaim(slot: slot)
     }

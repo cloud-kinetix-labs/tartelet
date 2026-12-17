@@ -24,7 +24,7 @@ struct FleetMenuBarItem: View {
             }
             .disabled(true)
         }
-        if virtualMachineState == .fleetStarted {
+        if virtualMachineState != .stoppingFleet {
             ForEach(heldStartReasons, id: \.self) { reason in
                 Button {} label: {
                     Text(reason)

@@ -222,6 +222,26 @@ final class GitHubActionsRunnerSSHConnectionHandlerTests: XCTestCase {
         }
     }
 
+    func testGuestThatDisagreesWithItsPoolFailsBeforeRequestingCredentials() async throws {
+        for (system, pool) in [(GuestFixture.System.linux, RunnerPool.macOS), (.macOS, .linux)] {
+            let fixture = try GuestFixture(system: system)
+            try fixture.installRunner(.preinstalled)
+            let client = FakeGitHubClient()
+            let connection = GuestFixtureSSHConnection(fixture: fixture)
+
+            do {
+                try await makeHandler(client: client, configuration: FakeRunnerConfiguration(pool: pool))
+                    .didConnect(to: virtualMachine, through: connection)
+                XCTFail("Expected a \(system) guest in the \(pool) pool to be rejected")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("pool"), error.localizedDescription)
+            }
+            XCTAssertTrue(client.requestedPlatforms.isEmpty)
+            XCTAssertEqual(client.requestedRegistrationTokenCount, 0)
+            XCTAssertEqual(connection.commands.count, 1)
+        }
+    }
+
     func testMissingRunnerPackageFailsBeforeRegistrationToken() async throws {
         let fixture = try GuestFixture(system: .linux)
         let client = FakeGitHubClient()
@@ -229,7 +249,7 @@ final class GitHubActionsRunnerSSHConnectionHandlerTests: XCTestCase {
         let connection = GuestFixtureSSHConnection(fixture: fixture)
 
         do {
-            try await makeHandler(client: client).didConnect(to: virtualMachine, through: connection)
+            try await makeHandler(client: client, configuration: FakeRunnerConfiguration(pool: .linux)).didConnect(to: virtualMachine, through: connection)
             XCTFail("Expected the download lookup to fail")
         } catch {
             XCTAssertEqual((error as? URLError)?.code, .notConnectedToInternet)
@@ -245,7 +265,7 @@ final class GitHubActionsRunnerSSHConnectionHandlerTests: XCTestCase {
         let connection = GuestFixtureSSHConnection(fixture: fixture)
 
         do {
-            try await makeHandler(client: FakeGitHubClient()).didConnect(to: virtualMachine, through: connection)
+            try await makeHandler(client: FakeGitHubClient(), configuration: FakeRunnerConfiguration(pool: .linux)).didConnect(to: virtualMachine, through: connection)
             XCTFail("Expected the launch to be rejected")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("did not confirm"), error.localizedDescription)
@@ -290,6 +310,8 @@ private extension GitHubActionsRunnerSSHConnectionHandlerTests {
         let client = FakeGitHubClient()
         let logger = FakeLogger()
         let connection = GuestFixtureSSHConnection(fixture: fixture)
+        var configuration = configuration
+        configuration.pool = fixture.system == .linux ? .linux : .macOS
         let handler = makeHandler(client: client, logger: logger, configuration: configuration)
         try await handler.didConnect(to: virtualMachine, through: connection)
         return Connected(client: client, connection: connection, logger: logger)

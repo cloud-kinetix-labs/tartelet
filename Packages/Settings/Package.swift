@@ -25,7 +25,8 @@ let package = Package(
     targets: [
         .target(name: "SettingsData", dependencies: [
             "SettingsDomain",
-            .product(name: "GitHubDomain", package: "GitHub")
+            .product(name: "GitHubDomain", package: "GitHub"),
+            .product(name: "VirtualMachineDomain", package: "VirtualMachine")
         ]),
         .target(name: "SettingsDomain", dependencies: [
             .product(name: "GitHubDomain", package: "GitHub"),
@@ -40,6 +41,11 @@ let package = Package(
             .product(name: "VirtualMachineDomain", package: "VirtualMachine")
         ], resources: [
             .process("Internal/Localizable.strings")
+        ]),
+        .testTarget(name: "SettingsDataTests", dependencies: [
+            "SettingsData",
+            "SettingsDomain",
+            .product(name: "VirtualMachineDomain", package: "VirtualMachine")
         ])
     ]
 )

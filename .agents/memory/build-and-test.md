@@ -9,3 +9,17 @@
 - Host capacity live probe (read-only: sysctl, ps, lsof, `tart get`, statfs, diskutil):
   `TARTELET_LIVE_PROBE_HOME=<tart home> TARTELET_LIVE_PROBE_TEMPLATE=<vm name> swift test --filter testLiveHostSnapshot`
   in `Packages/VirtualMachine`. It prints the snapshot and the start decision and never starts or stops a guest.
+
+## Runner pools (macOS and Linux)
+
+- Entry points: `VirtualMachinePools` (`Packages/VirtualMachine/Sources/VirtualMachineDomain`) owns one `VirtualMachineFleet` per `RunnerPool`;
+  `start(_:numberOfMachines:)`, `stop(_:)` (drain) and `stopImmediately(_:)`; `startRefusals` and each fleet's `heldStarts` explain
+  why nothing started. `Composers.pools` wires both fleets to one `HostCapacityAdmission`.
+- Capacity: `CapacityPolicy.evaluate(snapshot, committed:, proposed:)` is the one decision for estimates and admission.
+  `HostCapacityAdmission` charges reservations from both pools; a `ManagedGuest.writtenBytes` of 0 charges the full per-OS write
+  budget, because remaining growth of a running clone is not measured yet.
+- Settings: the macOS pool reads the original `UserDefaults` keys and Keychain service; Linux uses `linux.*` keys and its own
+  Keychain service. Read either pool through `settingsStore[pool:, \.field]`. There is no migration step to repeat.
+- Fleet tests drive `FakeHost` (`VirtualMachineFleetAdmissionTests.swift`): `hold("clone"|"delete")`/`resume`, `failingClonePrefix`,
+  `finish(name)`. A drain waits for every guest that was cloned, including one not yet running, so tests that drain must keep
+  finishing guests until the fleet stops.

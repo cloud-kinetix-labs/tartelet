@@ -109,9 +109,17 @@ actor FakeSnapshotProvider: HostSnapshotProvider {
         current = snapshot
     }
 
-    func snapshot() async throws -> HostSnapshot {
+    /// Template specs by name; any other template uses the snapshot's own template.
+    var templates: [String: GuestSpec] = [:]
+
+    func setTemplates(_ templates: [String: GuestSpec]) {
+        self.templates = templates
+    }
+
+    func snapshot(template: String) async throws -> HostSnapshot {
         calls += 1
-        let value = script.isEmpty || calls % 2 == 1 ? current : script[0]
+        var value = script.isEmpty || calls % 2 == 1 ? current : script[0]
+        value.template = templates[template] ?? value.template
         if delay {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -142,6 +150,18 @@ final class Recorder<Value>: @unchecked Sendable {
 
     func append(_ value: Value) {
         lock.withLock { storage.append(value) }
+    }
+}
+
+extension VirtualMachineStartAdmission {
+    @discardableResult
+    func admit(slot: String) async throws -> AdmissionClaim {
+        try await admit(slot: slot, template: "fleet") { _ in }
+    }
+
+    @discardableResult
+    func admit(slot: String, onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void) async throws -> AdmissionClaim {
+        try await admit(slot: slot, template: "fleet", onHold: onHold)
     }
 }
 

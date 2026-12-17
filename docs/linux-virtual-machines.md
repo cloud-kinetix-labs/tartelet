@@ -63,11 +63,19 @@ exit
 # On the host, `tart run` should return within a few seconds without any prompt.
 ```
 
-Leave the template stopped. Select it in Tartelet's Virtual Machine settings and set the SSH username and password for its user.
+Leave the template stopped. In Tartelet's Virtual Machine settings, select it in the **Linux** section, set the SSH username and password for its user and choose how many Linux machines to run. The macOS section keeps your existing Mac template, count and login; upgrading Tartelet starts Linux at zero.
+
+## Running macOS and Linux Together
+
+The macOS pool (zero to two machines) and the Linux pool run side by side and are started and stopped separately from the menu bar. Both share the GitHub connection, the Tart home and one host capacity check, so a start either pool cannot fit waits instead of overcommitting the host, and the saved counts never change on their own. Counts saved while a pool runs apply the next time it starts.
+
+Stopping a pool lets its running jobs finish and starts no replacements; the other pool keeps recycling. A runner that is still waiting for a job keeps its machine until it exits, so the pool shows that it is stopping until then.
+
+Each pool needs its own template. Tartelet refuses to start a pool whose machine names would collide with the other pool's template or machines, and refuses two pools with the same custom runner name. A guest whose system does not match its pool is never registered.
 
 ## Routing Jobs
 
-With default labels enabled, a workflow can target the guest with `runs-on: [self-hosted, Linux, ARM64]` plus any label you configured. With default labels disabled, use only the labels you configured. A workflow that asks for `macOS` will not be picked up.
+Labels, group, runner name and update policy are set per pool in the Runner settings. The Linux pool's labels default to `tartelet-linux`, so workflows that target the Mac pool's `tartelet` label keep reaching macOS only. With default labels enabled, a workflow can target the guest with `runs-on: [self-hosted, Linux, ARM64]` plus any label you configured. With default labels disabled, use only the labels you configured. A workflow that asks for `macOS` will not be picked up.
 
 ## Notes
 

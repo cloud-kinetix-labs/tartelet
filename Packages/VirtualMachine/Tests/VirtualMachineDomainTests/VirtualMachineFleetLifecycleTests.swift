@@ -138,10 +138,13 @@ final class VirtualMachineFleetLifecycleTests: XCTestCase {
                 fleet.stopImmediately()
             } else {
                 fleet.stop()
-                for name in host.running {
-                    host.finish(name)
+                // A guest cloned just before the drain boots and runs its job before the slot stops.
+                try await waitUntil {
+                    for name in host.running {
+                        host.finish(name)
+                    }
+                    return !fleet.isStarted
                 }
-                try await waitUntil { !fleet.isStarted }
             }
         }
         try await waitUntil { host.running.isEmpty }
