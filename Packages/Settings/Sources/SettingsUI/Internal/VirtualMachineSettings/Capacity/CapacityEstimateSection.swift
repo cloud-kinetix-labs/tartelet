@@ -1,0 +1,193 @@
+import Observation
+import SettingsDomain
+import SwiftUI
+import VirtualMachineDomain
+
+/// Reads the host and the admission's reservations without reserving, starting or changing anything.
+public typealias HostCapacityReader = @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
+
+enum CapacityReadingState: Equatable {
+    case reading
+    case read(HostCapacityReading)
+    case failed(String)
+}
+
+/// The compact estimate above the pool rows. Counts are recomputed as they change; the host is reread
+/// when a template changes and every 30 seconds while the tab is open.
+struct CapacityEstimateSection<SettingsStoreType: SettingsStore & Observable>: View {
+    @Bindable var settingsStore: SettingsStoreType
+    let readCapacity: HostCapacityReader
+    let maximumCounts: [RunnerPool: Int]
+
+    @State private var state = CapacityReadingState.reading
+    @State private var isReviewing = false
+
+    private var counts: [RunnerPool: Int] {
+        Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, settingsStore[pool: $0, \.numberOfVirtualMachines]) })
+    }
+
+    private var templates: [RunnerPool: String] {
+        var templates: [RunnerPool: String] = [:]
+        for pool in RunnerPool.allCases {
+            if case let .virtualMachine(name) = settingsStore[pool: pool, \.virtualMachine] {
+                templates[pool] = name
+            }
+        }
+        return templates
+    }
+
+    private var estimate: CapacityEstimate? {
+        guard case let .read(reading) = state else {
+            return nil
+        }
+        return CapacityEstimate(reading: reading, counts: counts, maximumCounts: maximumCounts)
+    }
+
+    var body: some View {
+        Section {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                summary
+                Spacer(minLength: 12)
+                Button(L10n.Settings.Capacity.review) {
+                    isReviewing = true
+                }
+                .disabled(estimate == nil)
+            }
+        } header: {
+            Text(L10n.Settings.Capacity.title)
+        }
+        .task(id: templates) {
+            while !Task.isCancelled {
+                await read()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+        .sheet(isPresented: $isReviewing) {
+            if let estimate {
+                CapacityReviewSheet(estimate: estimate) { macOS, linux in
+                    settingsStore.useCounts([.macOS: macOS, .linux: linux])
+                }
+            }
+        }
+    }
+}
+
+private extension CapacityEstimateSection {
+    @ViewBuilder
+    var summary: some View {
+        switch state {
+        case .reading:
+            Label {
+                Text(L10n.Settings.Capacity.reading)
+            } icon: {
+                ProgressView().controlSize(.small)
+            }
+        case let .failed(reason):
+            CapacitySummaryLabel(
+                symbol: "exclamationmark.triangle.fill",
+                tint: .orange,
+                headline: L10n.Settings.Capacity.unavailable,
+                details: [reason]
+            )
+        case .read:
+            if let estimate {
+                CapacitySummaryLabel(estimate: estimate)
+            }
+        }
+    }
+
+    @MainActor
+    func read() async {
+        do {
+            state = .read(try await readCapacity(templates))
+        } catch is CancellationError {
+            return
+        } catch {
+            state = .failed(error.localizedDescription)
+        }
+    }
+}
+
+struct CapacitySummaryLabel: View {
+    let symbol: String
+    let tint: Color
+    let headline: String
+    let details: [String]
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol)
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(headline)
+                    .fontWeight(.semibold)
+                ForEach(details, id: \.self) { detail in
+                    Text(detail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension CapacitySummaryLabel {
+    init(estimate: CapacityEstimate) {
+        let macOS = estimate.counts[.macOS] ?? 0
+        let linux = estimate.counts[.linux] ?? 0
+        let mix = CapacityText.counts(macOS: macOS, linux: linux)
+        let conditions = estimate.conditions.map(CapacityText.hold)
+        guard let decision = estimate.decision else {
+            let pool = RunnerPool.allCases.first { (estimate.counts[$0] ?? 0) > 0 && estimate.reading.templates[$0] == nil } ?? .linux
+            self.init(
+                symbol: "questionmark.circle.fill",
+                tint: .secondary,
+                headline: L10n.Settings.Capacity.templateMissing(pool.title),
+                details: conditions
+            )
+            return
+        }
+        if let shortfall = estimate.firstExhausted {
+            let fit = estimate.linuxFit(macOSCount: macOS)
+            var details = [CapacityText.shortfall(shortfall)]
+            if case let .fits(suggested, _) = fit {
+                details.append(L10n.Settings.Capacity.offer(CapacityText.counts(macOS: macOS, linux: suggested)))
+            } else {
+                details.append(CapacityText.linuxFit(fit, in: estimate, macOSCount: macOS))
+            }
+            self.init(
+                symbol: "exclamationmark.triangle.fill",
+                tint: .orange,
+                headline: L10n.Settings.Capacity.doesNotFit(mix),
+                details: details + conditions.filter { !details.contains($0) }
+            )
+        } else if case .hold = decision {
+            self.init(symbol: "pause.circle.fill", tint: .orange, headline: L10n.Settings.Capacity.onHold, details: conditions)
+        } else if macOS + linux == 0 {
+            self.init(symbol: "circle.dashed", tint: .secondary, headline: L10n.Settings.Capacity.nothingToStart, details: conditions)
+        } else {
+            self.init(
+                symbol: "checkmark.circle.fill",
+                tint: .green,
+                headline: L10n.Settings.Capacity.fits(mix),
+                details: [Self.uses(estimate)].compactMap { $0 } + conditions
+            )
+        }
+    }
+
+    private static func uses(_ estimate: CapacityEstimate) -> String? {
+        let usage = estimate.usage
+        guard let cpu = usage.first(where: { $0.resource == .cpu }), let memory = usage.first(where: { $0.resource == .memory }) else {
+            return nil
+        }
+        return L10n.Settings.Capacity.uses(
+            Int(cpu.managed),
+            Int(cpu.available - min(cpu.available, cpu.reserved + cpu.external)),
+            CapacityText.gib(memory.managed),
+            CapacityText.gib(memory.available - min(memory.available, memory.reserved + memory.external))
+        )
+    }
+}

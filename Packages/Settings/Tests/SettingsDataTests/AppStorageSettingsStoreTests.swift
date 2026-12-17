@@ -18,6 +18,25 @@ final class AppStorageSettingsStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testUsingSuggestedCountsChangesOnlyBothCountsForTheNextStart() {
+        let store = AppStorageSettingsStore(userDefaults: defaults)
+        store[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
+        store[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
+        store[pool: .macOS, \.numberOfVirtualMachines] = 2
+        store[pool: .linux, \.numberOfVirtualMachines] = 4
+        store[pool: .linux, \.runnerLabels] = "tartelet-linux,arm64"
+
+        store.useCounts([.macOS: 2, .linux: 1])
+
+        // A fresh store reads what the next start reads.
+        let reloaded = AppStorageSettingsStore(userDefaults: defaults)
+        XCTAssertEqual(reloaded[pool: .macOS, \.numberOfVirtualMachines], 2)
+        XCTAssertEqual(reloaded[pool: .linux, \.numberOfVirtualMachines], 1)
+        XCTAssertEqual(reloaded[pool: .macOS, \.virtualMachine], .virtualMachine("mac-template"))
+        XCTAssertEqual(reloaded[pool: .linux, \.virtualMachine], .virtualMachine("linux-template"))
+        XCTAssertEqual(reloaded[pool: .linux, \.runnerLabels], "tartelet-linux,arm64")
+    }
+
     func testUpgradeKeepsTheMacSetupAndStartsLinuxAtZero() {
         let legacy = legacyMacSettings()
         legacy.forEach { defaults.set($0.value, forKey: $0.key) }

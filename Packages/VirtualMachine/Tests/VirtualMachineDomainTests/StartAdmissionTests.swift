@@ -116,6 +116,19 @@ actor FakeSnapshotProvider: HostSnapshotProvider {
         self.templates = templates
     }
 
+    private var unreadable: Set<String> = []
+
+    func setUnreadable(_ names: Set<String>) {
+        unreadable = names
+    }
+
+    func guestSpec(template: String) async throws -> GuestSpec {
+        guard !unreadable.contains(template) else {
+            throw FakeError(message: "\(template) cannot be read")
+        }
+        return templates[template] ?? current.template
+    }
+
     func snapshot(template: String) async throws -> HostSnapshot {
         calls += 1
         var value = script.isEmpty || calls % 2 == 1 ? current : script[0]

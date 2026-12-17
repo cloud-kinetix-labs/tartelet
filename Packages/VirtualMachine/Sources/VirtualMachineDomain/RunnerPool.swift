@@ -18,6 +18,15 @@ public enum RunnerPool: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    public var guestOS: GuestOS {
+        switch self {
+        case .macOS:
+            .macOS
+        case .linux:
+            .linux
+        }
+    }
+
     public var title: String {
         switch self {
         case .macOS:

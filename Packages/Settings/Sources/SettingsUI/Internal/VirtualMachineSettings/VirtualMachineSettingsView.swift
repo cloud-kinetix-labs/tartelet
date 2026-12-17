@@ -8,6 +8,7 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
     let credentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     let virtualMachinesSourceNameRepository: VirtualMachineSourceNameRepository
     let maximumLinuxCount: Int
+    let readCapacity: HostCapacityReader
     let isSettingsEnabled: Bool
     let isPoolSettingsEnabled: (RunnerPool) -> Bool
 
@@ -16,6 +17,11 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
 
     var body: some View {
         Form {
+            CapacityEstimateSection(
+                settingsStore: settingsStore,
+                readCapacity: readCapacity,
+                maximumCounts: [.macOS: VirtualMachineCount.allCases.count - 1, .linux: maximumLinuxCount]
+            )
             ForEach(RunnerPool.allCases) { pool in
                 if let credentialsStore = credentialsStores[pool] {
                     RunnerPoolSection(

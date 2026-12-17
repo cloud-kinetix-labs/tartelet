@@ -13,6 +13,14 @@ public struct AdmissionClaim: Hashable, Sendable {
     }
 }
 
+public enum HostCapacityReadError: LocalizedError, Equatable {
+    case noReadableTemplate
+
+    public var errorDescription: String? {
+        "Select a template that Tart can read to estimate capacity"
+    }
+}
+
 public protocol VirtualMachineStartAdmission: AnyObject, Sendable {
     /// Returns once the slot holds a reservation for a clone of the template, waiting while the host cannot take another guest.
     func admit(
@@ -26,7 +34,7 @@ public protocol VirtualMachineStartAdmission: AnyObject, Sendable {
 
 public actor HostCapacityAdmission: VirtualMachineStartAdmission {
     private let snapshotProvider: HostSnapshotProvider
-    private let policy: CapacityPolicy
+    public nonisolated let policy: CapacityPolicy
     private let logger: Logger
     private let sleep: @Sendable (Duration) async throws -> Void
     private let recheckInterval: Duration
@@ -96,6 +104,21 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission {
             }
             try await sleep(recheckInterval)
         }
+    }
+
+    /// Reads the host and the reservations for an estimate. Nothing is reserved, started or changed.
+    public func read(templates names: [RunnerPool: String]) async throws -> HostCapacityReading {
+        var templates: [RunnerPool: GuestSpec] = [:]
+        for pool in RunnerPool.allCases {
+            if let name = names[pool], let spec = try? await snapshotProvider.guestSpec(template: name) {
+                templates[pool] = spec
+            }
+        }
+        guard let readable = RunnerPool.allCases.first(where: { templates[$0] != nil }), let name = names[readable] else {
+            throw HostCapacityReadError.noReadableTemplate
+        }
+        let snapshot = try await snapshotProvider.snapshot(template: name)
+        return HostCapacityReading(policy: policy, snapshot: snapshot, templates: templates, committed: reservations.values.map(\.guest).sorted { $0.name < $1.name })
     }
 
     public func release(_ claim: AdmissionClaim) {

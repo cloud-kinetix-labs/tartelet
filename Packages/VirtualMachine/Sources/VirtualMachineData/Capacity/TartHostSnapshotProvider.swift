@@ -39,8 +39,7 @@ public struct TartHostSnapshotProvider: HostSnapshotProvider, @unchecked Sendabl
     }
 
     public func snapshot(template templateName: String) async throws -> HostSnapshot {
-        let home = homeProvider.homeFolderURL ?? FileManager.default.homeDirectoryForCurrentUser.appending(component: ".tart")
-        let homePath = home.path(percentEncoded: false)
+        let homePath = tartHomePath
         return HostSnapshot(
             physicalCPUCount: Int(try sysctlValue("hw.physicalcpu") as Int32),
             physicalMemoryBytes: try sysctlValue("hw.memsize") as UInt64,
@@ -48,12 +47,31 @@ public struct TartHostSnapshotProvider: HostSnapshotProvider, @unchecked Sendabl
             guests: await guestInventory(),
             storage: await storage(homePath: homePath),
             managedVirtualMachinesDirectory: (homePath as NSString).appendingPathComponent("vms"),
-            template: try await guestSpec(named: templateName, tartHome: homePath)
+            template: try await guestSpec(named: templateName, tartHome: homePath),
+            swapUsedBytes: swapUsedBytes()
         )
+    }
+
+    public func guestSpec(template templateName: String) async throws -> GuestSpec {
+        try await guestSpec(named: templateName, tartHome: tartHomePath)
     }
 }
 
 private extension TartHostSnapshotProvider {
+    var tartHomePath: String {
+        let home = homeProvider.homeFolderURL ?? FileManager.default.homeDirectoryForCurrentUser.appending(component: ".tart")
+        return home.path(percentEncoded: false)
+    }
+
+    func swapUsedBytes() -> UInt64? {
+        var usage = xsw_usage()
+        var size = MemoryLayout<xsw_usage>.size
+        guard sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0 else {
+            return nil
+        }
+        return usage.xsu_used
+    }
+
     func guestInventory() async -> GuestInventory {
         guard let processList = try? await shell.runExecutable(atPath: "/bin/ps", withArguments: ["-axo", "pid=,args="]) else {
             return .unknown("the process list could not be read")
