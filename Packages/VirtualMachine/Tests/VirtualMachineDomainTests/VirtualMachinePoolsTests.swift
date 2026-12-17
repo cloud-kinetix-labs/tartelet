@@ -42,6 +42,27 @@ final class VirtualMachinePoolsTests: XCTestCase {
         setup.stopAll()
     }
 
+    /// An unreferenced VM already named like a slot makes Tart refuse the clone (it never overwrites without
+    /// `--overwrite`). A pool deletes only guests it cloned itself, so retries, a stop and a drain leave that VM alone.
+    func testAnExistingVMNamedLikeASlotIsNeverDeleted() async throws {
+        let setup = await PoolsSetup()
+        setup.host.failingClonePrefix = "linux-2"
+        setup.pools.start(.linux, numberOfMachines: 2)
+        try await waitUntil { setup.host.running == ["linux-1"] }
+        try await waitUntil { setup.host.events.filter { $0 == "clone failed linux-2" }.count >= 3 }
+        setup.host.finish("linux-1")
+        try await waitUntil { setup.host.events.contains("delete linux-1") }
+        setup.pools.stop(.linux)
+        for _ in 0 ..< 1_000 where setup.pools.fleet(.linux).isStarted {
+            setup.host.finish("linux-1")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertFalse(setup.pools.fleet(.linux).isStarted, "the drain ends")
+        XCTAssertFalse(setup.host.events.contains("delete linux-2"), "\(setup.host.events)")
+        XCTAssertFalse(setup.host.events.contains("clone linux-2"))
+        try await waitUntil { await setup.admission.reservedSlots.isEmpty }
+    }
+
     func testBrokenPoolNeitherStopsNorHoldsCapacityFromTheHealthyPool() async throws {
         let setup = await PoolsSetup()
         setup.host.failingClonePrefix = "linux"
