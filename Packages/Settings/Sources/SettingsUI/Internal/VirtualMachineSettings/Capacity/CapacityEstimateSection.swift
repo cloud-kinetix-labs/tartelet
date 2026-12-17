@@ -152,12 +152,21 @@ extension CapacitySummaryLabel {
         }
         if let shortfall = estimate.firstExhausted {
             let fit = estimate.linuxFit(macOSCount: macOS)
-            var details = [CapacityText.shortfall(shortfall)]
+            let offer: String
             if case let .fits(suggested, _) = fit {
-                details.append(L10n.Settings.Capacity.offer(CapacityText.counts(macOS: macOS, linux: suggested)))
+                offer = L10n.Settings.Capacity.offer(CapacityText.counts(macOS: macOS, linux: suggested))
+            } else if let fewer = (0 ..< macOS).reversed().lazy.compactMap({ count -> (Int, Int)? in
+                guard case let .fits(suggested, _) = estimate.linuxFit(macOSCount: count) else {
+                    return nil
+                }
+                return (count, suggested)
+            }).first {
+                offer = L10n.Settings.Capacity.offer(CapacityText.counts(macOS: fewer.0, linux: fewer.1))
             } else {
-                details.append(CapacityText.linuxFit(fit, in: estimate, macOSCount: macOS))
+                offer = CapacityText.linuxFit(fit, in: estimate, macOSCount: macOS)
             }
+            // One line under the headline keeps both pool rows in view at the default window size.
+            let details = [CapacityText.shortfall(shortfall) + " " + offer]
             self.init(
                 symbol: "exclamationmark.triangle.fill",
                 tint: .orange,

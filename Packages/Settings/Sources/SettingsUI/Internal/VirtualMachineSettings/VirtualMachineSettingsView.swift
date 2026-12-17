@@ -22,29 +22,39 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
                 readCapacity: readCapacity,
                 maximumCounts: [.macOS: VirtualMachineCount.allCases.count - 1, .linux: maximumLinuxCount]
             )
-            ForEach(RunnerPool.allCases) { pool in
-                if let credentialsStore = credentialsStores[pool] {
-                    RunnerPoolSection(
-                        settingsStore: settingsStore,
-                        pool: pool,
-                        credentialsStore: credentialsStore,
-                        virtualMachineNames: virtualMachineNames,
-                        isRefreshing: isRefreshingVirtualMachines,
-                        maximumCount: pool == .macOS ? VirtualMachineCount.allCases.count - 1 : maximumLinuxCount,
-                        isEnabled: isPoolSettingsEnabled(pool)
-                    ) {
+            // Both pools share one section so the estimate, both templates and both counts fit at the default window size.
+            Section {
+                ForEach(RunnerPool.allCases) { pool in
+                    if let credentialsStore = credentialsStores[pool] {
+                        RunnerPoolRow(
+                            settingsStore: settingsStore,
+                            pool: pool,
+                            credentialsStore: credentialsStore,
+                            virtualMachineNames: virtualMachineNames,
+                            maximumCount: pool == .macOS ? VirtualMachineCount.allCases.count - 1 : maximumLinuxCount,
+                            isEnabled: isPoolSettingsEnabled(pool)
+                        )
+                    }
+                }
+            } header: {
+                HStack {
+                    Text(L10n.Settings.Capacity.Pools.title)
+                    Spacer()
+                    RefreshButton(isRefreshing: isRefreshingVirtualMachines) {
                         Task {
                             await refreshVirtualMachines()
                         }
                     }
                 }
+            } footer: {
+                Text(L10n.Settings.VirtualMachine.Count.footer)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             Section {
                 Toggle(isOn: $settingsStore.startVirtualMachinesOnLaunch) {
                     Text(L10n.Settings.VirtualMachine.startVirtualMachinesOnAppLaunch)
                 }
-            } footer: {
-                Text(L10n.Settings.VirtualMachine.Count.footer)
             }
             Section {
                 TartHomeFolderPicker(
@@ -92,60 +102,60 @@ private extension VirtualMachineSettingsView {
     }
 }
 
-/// One pool's template, count and SSH login. The count may change while the pool runs; it takes
-/// effect at the pool's next start. The template and login are locked while the pool runs.
-private struct RunnerPoolSection<SettingsStoreType: SettingsStore & Observable>: View {
+/// One pool's template, count and SSH login on a single row. The count may change while the pool runs;
+/// it takes effect at the pool's next start. The template and login are locked while the pool runs.
+private struct RunnerPoolRow<SettingsStoreType: SettingsStore & Observable>: View {
     @Bindable var settingsStore: SettingsStoreType
     let pool: RunnerPool
     let credentialsStore: VirtualMachineSSHCredentialsStore
     let virtualMachineNames: [String]
-    let isRefreshing: Bool
     let maximumCount: Int
     let isEnabled: Bool
-    let onRefresh: () -> Void
 
-    @State private var sshUsername = ""
-    @State private var sshPassword = ""
+    @State private var isShowingLogin = false
 
     var body: some View {
-        Section {
-            VirtualMachinePicker(
-                selection: binding(\.virtualMachine),
-                virtualMachineNames: virtualMachineNames,
-                isPickerEnabled: isEnabled,
-                isRefreshing: isRefreshing,
-                onRefresh: onRefresh
-            )
-            if pool == .macOS {
-                VirtualMachineCountPicker(selection: binding(\.numberOfVirtualMachines))
-            } else {
-                let count = binding(\.numberOfVirtualMachines)
-                Stepper(value: count, in: 0 ... max(maximumCount, 0)) {
-                    LabeledContent(L10n.Settings.VirtualMachine.count, value: "\(count.wrappedValue)")
+        LabeledContent {
+            HStack(spacing: 10) {
+                VirtualMachinePicker(
+                    selection: binding(\.virtualMachine),
+                    virtualMachineNames: virtualMachineNames,
+                    isPickerEnabled: isEnabled
+                )
+                .labelsHidden()
+                .accessibilityLabel(L10n.Settings.Capacity.Pools.template(pool.title))
+                count
+                Button(L10n.Settings.Capacity.Pools.ssh) {
+                    isShowingLogin = true
+                }
+                .accessibilityLabel(L10n.Settings.Capacity.Pools.sshLabel(pool.title))
+                .popover(isPresented: $isShowingLogin, arrowEdge: .bottom) {
+                    SSHLoginForm(credentialsStore: credentialsStore, isEnabled: isEnabled)
                 }
             }
-            TextField(
-                L10n.Settings.VirtualMachine.Ssh.username,
-                text: $sshUsername,
-                prompt: Text(L10n.Settings.VirtualMachine.Ssh.Username.placeholder)
-            )
-            .disabled(!isEnabled)
-            SecureField(L10n.Settings.VirtualMachine.Ssh.password, text: $sshPassword)
-                .disabled(!isEnabled)
-        } header: {
+        } label: {
             Text(pool.title)
-        } footer: {
-            Text(L10n.Settings.VirtualMachine.Ssh.footer)
         }
-        .onAppear {
-            sshUsername = credentialsStore.username ?? ""
-            sshPassword = credentialsStore.password ?? ""
-        }
-        .onChange(of: sshUsername) { _, newValue in
-            credentialsStore.setUsername(newValue.isEmpty ? nil : newValue)
-        }
-        .onChange(of: sshPassword) { _, newValue in
-            credentialsStore.setPassword(newValue.isEmpty ? nil : newValue)
+    }
+
+    @ViewBuilder
+    private var count: some View {
+        let count = binding(\.numberOfVirtualMachines)
+        if pool == .macOS {
+            VirtualMachineCountPicker(selection: count)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityLabel(L10n.Settings.Capacity.Pools.count(pool.title))
+        } else {
+            HStack(spacing: 8) {
+                Text("\(count.wrappedValue)")
+                    .monospacedDigit()
+                    .frame(minWidth: 24, alignment: .trailing)
+                    .accessibilityHidden(true)
+                Stepper(L10n.Settings.Capacity.Pools.count(pool.title), value: count, in: 0 ... max(maximumCount, 0))
+                    .labelsHidden()
+                    .accessibilityValue("\(count.wrappedValue)")
+            }
         }
     }
 
@@ -156,5 +166,41 @@ private struct RunnerPoolSection<SettingsStoreType: SettingsStore & Observable>:
             get: { settingsStore[pool: pool, keyPath] },
             set: { settingsStore[pool: pool, keyPath] = $0 }
         )
+    }
+}
+
+private struct SSHLoginForm: View {
+    let credentialsStore: VirtualMachineSSHCredentialsStore
+    let isEnabled: Bool
+
+    @State private var sshUsername = ""
+    @State private var sshPassword = ""
+
+    var body: some View {
+        Form {
+            TextField(
+                L10n.Settings.VirtualMachine.Ssh.username,
+                text: $sshUsername,
+                prompt: Text(L10n.Settings.VirtualMachine.Ssh.Username.placeholder)
+            )
+            SecureField(L10n.Settings.VirtualMachine.Ssh.password, text: $sshPassword)
+            Text(L10n.Settings.VirtualMachine.Ssh.footer)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .disabled(!isEnabled)
+        .padding()
+        .frame(width: 340)
+        .onAppear {
+            sshUsername = credentialsStore.username ?? ""
+            sshPassword = credentialsStore.password ?? ""
+        }
+        .onChange(of: sshUsername) { _, newValue in
+            credentialsStore.setUsername(newValue.isEmpty ? nil : newValue)
+        }
+        .onChange(of: sshPassword) { _, newValue in
+            credentialsStore.setPassword(newValue.isEmpty ? nil : newValue)
+        }
     }
 }

@@ -133,16 +133,21 @@ public struct CapacityEstimate: Equatable, Sendable {
         let policy = reading.policy
         let pending = proposed(counts) ?? []
         var growth: [GuestOS: UInt64] = [:]
+        var guestCounts: [GuestOS: Int] = [:]
         for guest in reading.committed {
             growth[guest.spec.os, default: 0] += policy.outstandingWrites(guest)
+            guestCounts[guest.spec.os, default: 0] += 1
         }
         for spec in pending {
             growth[spec.os, default: 0] += policy.peakDiskWriteBytes[spec.os] ?? 0
+            guestCounts[spec.os, default: 0] += 1
         }
         let scopes = usage.filter { if case .storage = $0.resource { true } else { false } }
         return StorageEstimate(
             scopes: scopes,
             growth: growth,
+            guestCounts: guestCounts,
+            perGuestBytes: policy.peakDiskWriteBytes,
             cacheGrowthBytes: policy.cacheGrowthBytes,
             heldFreeBytes: policy.cleanupHeadroomBytes,
             startupHeadroomBytes: policy.startupHeadroomBytes,
@@ -189,6 +194,10 @@ public struct StorageEstimate: Equatable, Sendable {
     public var scopes: [ResourceUsage]
     /// Remaining write budget of each OS's managed guests, running and new.
     public var growth: [GuestOS: UInt64]
+    /// Managed guests, running and new, behind each OS's growth.
+    public var guestCounts: [GuestOS: Int]
+    /// Peak write budget of one new guest of each OS.
+    public var perGuestBytes: [GuestOS: UInt64]
     public var cacheGrowthBytes: UInt64
     public var heldFreeBytes: UInt64
     public var startupHeadroomBytes: UInt64

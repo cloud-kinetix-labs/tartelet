@@ -1,6 +1,7 @@
 import SwiftUI
 import VirtualMachineDomain
 
+/// The sheet's sections. A later section (such as History) adds a case here and a branch in `CapacityReviewSheet.body`.
 enum CapacityReviewTab: CaseIterable, Identifiable {
     case overview
     case memory
@@ -24,6 +25,7 @@ enum CapacityReviewTab: CaseIterable, Identifiable {
 
 /// Explains the estimate and offers a mix that fits. Nothing is saved until Use is pressed, and saving
 /// changes only the two counts; each pool's next start still runs the admission's own check.
+/// The title, section picker and footer stay fixed; only the section's content scrolls.
 struct CapacityReviewSheet: View {
     let estimate: CapacityEstimate
     let onUse: (_ macOS: Int, _ linux: Int) -> Void
@@ -55,9 +57,10 @@ struct CapacityReviewSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(L10n.Settings.Capacity.title)
                     .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
                 Picker(L10n.Settings.Capacity.title, selection: $tab) {
                     ForEach(CapacityReviewTab.allCases) { tab in
                         Text(tab.title).tag(tab)
@@ -70,7 +73,7 @@ struct CapacityReviewSheet: View {
                     .foregroundStyle(.secondary)
             }
             .padding([.horizontal, .top], 20)
-            .padding(.bottom, 8)
+            .padding(.bottom, 4)
             Group {
                 switch tab {
                 case .overview:
@@ -84,9 +87,10 @@ struct CapacityReviewSheet: View {
             .frame(maxHeight: .infinity)
             Divider()
             footer
-                .padding(16)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
         }
-        .frame(width: 600, height: 420)
+        .frame(width: 600, height: 440)
     }
 }
 
@@ -105,31 +109,35 @@ private extension CapacityReviewSheet {
     }
 
     var footer: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Picker(L10n.Settings.Capacity.macosCount, selection: Binding(get: { selectedMacOSCount }, set: { macOSCount = $0 })) {
-                ForEach(0 ... (estimate.maximumCounts[.macOS] ?? 0), id: \.self) { count in
-                    Text("\(count)").tag(count)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Picker(L10n.Settings.Capacity.macosCount, selection: Binding(get: { selectedMacOSCount }, set: { macOSCount = $0 })) {
+                    ForEach(0 ... (estimate.maximumCounts[.macOS] ?? 0), id: \.self) { count in
+                        Text("\(count)").tag(count)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                Text(CapacityText.linuxFit(fit, in: estimate, macOSCount: selectedMacOSCount))
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .pickerStyle(.segmented)
-            .fixedSize()
-            Text(CapacityText.linuxFit(fit, in: estimate, macOSCount: selectedMacOSCount))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button(L10n.Settings.Capacity.cancel, role: .cancel) {
-                dismiss()
-            }
-            .keyboardShortcut(.cancelAction)
-            Button(L10n.Settings.Capacity.use(CapacityText.counts(macOS: selectedMacOSCount, linux: suggestion?.linux ?? estimate.counts[.linux] ?? 0))) {
-                if let suggestion {
-                    onUse(suggestion.macOS, suggestion.linux)
+            HStack {
+                Spacer()
+                Button(L10n.Settings.Capacity.cancel, role: .cancel) {
+                    dismiss()
                 }
-                dismiss()
+                .keyboardShortcut(.cancelAction)
+                Button(L10n.Settings.Capacity.use(CapacityText.counts(macOS: selectedMacOSCount, linux: suggestion?.linux ?? estimate.counts[.linux] ?? 0))) {
+                    if let suggestion {
+                        onUse(suggestion.macOS, suggestion.linux)
+                    }
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(suggestion == nil || suggestion.map { $0 == (estimate.counts[.macOS] ?? 0, estimate.counts[.linux] ?? 0) } == true)
             }
-            .keyboardShortcut(.defaultAction)
-            .disabled(suggestion == nil || suggestion.map { $0 == (estimate.counts[.macOS] ?? 0, estimate.counts[.linux] ?? 0) } == true)
         }
     }
 }
@@ -150,6 +158,7 @@ private struct CapacityOverview: View {
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                     ForEach(Array(estimate.usage.enumerated()), id: \.offset) { _, usage in
                         CapacityUsageRow(usage: usage, isFirstExhausted: usage.resource == exhausted)
                     }
@@ -182,14 +191,9 @@ private struct CapacityUsageRow: View {
                             .foregroundStyle(.orange)
                     }
                 }
-                Text(L10n.Settings.Capacity.breakdown(
-                    CapacityText.amount(usage.reserved, of: usage.resource),
-                    CapacityText.amount(usage.external, of: usage.resource),
-                    CapacityText.amount(usage.committed, of: usage.resource),
-                    CapacityText.amount(usage.proposed, of: usage.resource)
-                ))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                Text(CapacityText.breakdown(usage))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Text(CapacityText.amount(usage.needed, of: usage.resource)).monospacedDigit()
             Text(CapacityText.amount(usage.available, of: usage.resource)).monospacedDigit()
@@ -197,7 +201,14 @@ private struct CapacityUsageRow: View {
                 .monospacedDigit()
                 .foregroundStyle(usage.remaining < 0 ? Color.orange : Color.primary)
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(CapacityText.resourceName(usage.resource))
+        .accessibilityValue([
+            L10n.Settings.Capacity.Column.needed + " " + CapacityText.amount(usage.needed, of: usage.resource),
+            L10n.Settings.Capacity.Column.available + " " + CapacityText.amount(usage.available, of: usage.resource),
+            L10n.Settings.Capacity.Column.remaining + " " + CapacityText.signedAmount(usage.remaining, of: usage.resource),
+            isFirstExhausted ? L10n.Settings.Capacity.firstExhausted : nil
+        ].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
@@ -206,23 +217,27 @@ private struct CapacityMemoryDetail: View {
 
     var body: some View {
         Form {
-            Section(L10n.Settings.Capacity.Memory.section) {
-                LabeledContent(L10n.Settings.Capacity.Memory.physical, value: CapacityText.gib(memory.physicalBytes))
-                LabeledContent(L10n.Settings.Capacity.Memory.reserve, value: CapacityText.gib(memory.reserveBytes))
-                LabeledContent(L10n.Settings.Capacity.Memory.budget, value: CapacityText.gib(memory.conservativeBudgetBytes))
-                LabeledContent(L10n.Settings.Capacity.Memory.guests, value: optional(memory.guestBytes))
-            }
             Section {
                 LabeledContent(L10n.Settings.Capacity.Memory.swapUsed, value: optional(memory.swapUsedBytes))
                 LabeledContent(L10n.Settings.Capacity.Memory.swapGrowth, value: CapacityText.gib(memory.swapGrowthAllowanceBytes))
-                LabeledContent(L10n.Settings.Capacity.Memory.startupHeadroom, value: CapacityText.gib(memory.startupHeadroomBytes))
-                LabeledContent(L10n.Settings.Capacity.Memory.startupFree, value: optional(memory.startupFreeBytes))
+                LabeledContent(L10n.Settings.Capacity.Memory.startupNeed) {
+                    Text(memory.startupFreeBytes.map {
+                        L10n.Settings.Capacity.Memory.ofFree(CapacityText.gib(memory.startupHeadroomBytes + memory.swapGrowthAllowanceBytes), CapacityText.gib($0))
+                    } ?? CapacityText.gib(memory.startupHeadroomBytes + memory.swapGrowthAllowanceBytes))
+                }
             } header: {
                 Text(L10n.Settings.Capacity.Memory.swap)
             } footer: {
                 Text(L10n.Settings.Capacity.Memory.swapFooter)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            }
+            Section(L10n.Settings.Capacity.Memory.section) {
+                LabeledContent(
+                    L10n.Settings.Capacity.Memory.budget,
+                    value: L10n.Settings.Capacity.Memory.budgetValue(CapacityText.gib(memory.conservativeBudgetBytes), CapacityText.gib(memory.physicalBytes))
+                )
+                LabeledContent(L10n.Settings.Capacity.Memory.guests, value: optional(memory.guestBytes))
             }
             Section {
                 ForEach(memory.scenarios, id: \.percent) { scenario in
@@ -267,27 +282,10 @@ private struct CapacityStorageDetail: View {
             }
         }
         Form {
-            Section(L10n.Settings.Capacity.Storage.growth) {
-                ForEach(RunnerPool.allCases) { pool in
-                    LabeledContent(L10n.Settings.Capacity.Storage.pool(pool.title), value: CapacityText.gib(storage.growth[pool.guestOS] ?? 0))
-                }
-                LabeledContent(L10n.Settings.Capacity.Storage.cache, value: CapacityText.gib(storage.cacheGrowthBytes))
-                LabeledContent(L10n.Settings.Capacity.Storage.heldFree, value: CapacityText.gib(storage.heldFreeBytes))
-                LabeledContent(L10n.Settings.Capacity.Storage.vmTotal, value: CapacityText.gib(storage.virtualMachineDemandBytes))
-                    .fontWeight(.semibold)
-            }
-            Section(L10n.Settings.Capacity.Storage.startup) {
-                LabeledContent(L10n.Settings.Capacity.Storage.startupHeadroom, value: CapacityText.gib(storage.startupHeadroomBytes))
-                LabeledContent(L10n.Settings.Capacity.Storage.swap, value: CapacityText.gib(storage.swapGrowthAllowanceBytes))
-                LabeledContent(L10n.Settings.Capacity.Storage.startupTotal, value: CapacityText.gib(storage.startupDemandBytes))
-                    .fontWeight(.semibold)
-            }
             Section {
-                if !missing.isEmpty {
-                    ForEach(missing.map(CapacityText.hold), id: \.self) { reason in
-                        Text(L10n.Settings.Capacity.Storage.missing(reason))
-                            .foregroundStyle(.orange)
-                    }
+                ForEach(missing.map(CapacityText.hold), id: \.self) { reason in
+                    Text(L10n.Settings.Capacity.Storage.missing(reason))
+                        .foregroundStyle(.orange)
                 }
                 ForEach(Array(storage.scopes.enumerated()), id: \.offset) { _, scope in
                     LabeledContent(CapacityText.resourceName(scope.resource)) {
@@ -297,14 +295,48 @@ private struct CapacityStorageDetail: View {
                     }
                 }
             } header: {
-                Text(L10n.Settings.Capacity.Storage.backing)
+                Text(L10n.Settings.Capacity.Storage.free)
             } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let shared = sharedDevice(storage) {
-                        Text(L10n.Settings.Capacity.Storage.shared(shared))
+                Group {
+                    if storage.isShared {
+                        Text(L10n.Settings.Capacity.Storage.shared(
+                            CapacityText.gib(storage.virtualMachineDemandBytes),
+                            CapacityText.gib(storage.startupDemandBytes),
+                            CapacityText.gib(storage.virtualMachineDemandBytes + storage.startupDemandBytes)
+                        ))
                     } else if missing.isEmpty {
                         Text(L10n.Settings.Capacity.Storage.separate)
                     }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+            Section {
+                ForEach(RunnerPool.allCases) { pool in
+                    LabeledContent(L10n.Settings.Capacity.Storage.pool(pool.title)) {
+                        Text(L10n.Settings.Capacity.Storage.perGuest(
+                            storage.guestCounts[pool.guestOS] ?? 0,
+                            CapacityText.gib(storage.perGuestBytes[pool.guestOS] ?? 0)
+                        ) + " = " + CapacityText.gib(storage.growth[pool.guestOS] ?? 0))
+                        .monospacedDigit()
+                    }
+                }
+                LabeledContent(L10n.Settings.Capacity.Storage.cache, value: CapacityText.gib(storage.cacheGrowthBytes))
+                LabeledContent(L10n.Settings.Capacity.Storage.heldFree, value: CapacityText.gib(storage.heldFreeBytes))
+                LabeledContent(L10n.Settings.Capacity.Storage.vmTotal, value: CapacityText.gib(storage.virtualMachineDemandBytes))
+                    .fontWeight(.semibold)
+            } header: {
+                Text(L10n.Settings.Capacity.Storage.vmNeeds)
+            }
+            Section {
+                LabeledContent(L10n.Settings.Capacity.Storage.startupHeadroom, value: CapacityText.gib(storage.startupHeadroomBytes))
+                LabeledContent(L10n.Settings.Capacity.Storage.swap, value: CapacityText.gib(storage.swapGrowthAllowanceBytes))
+                LabeledContent(L10n.Settings.Capacity.Storage.startupTotal, value: CapacityText.gib(storage.startupDemandBytes))
+                    .fontWeight(.semibold)
+            } header: {
+                Text(L10n.Settings.Capacity.Storage.startupNeeds)
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
                     if storage.unmeasuredRunningGuests > 0 {
                         Text(L10n.Settings.Capacity.Storage.unmeasured(storage.unmeasuredRunningGuests))
                     }
@@ -318,22 +350,10 @@ private struct CapacityStorageDetail: View {
     }
 
     private func scopeValue(_ scope: ResourceUsage) -> String {
-        [
-            L10n.Settings.Capacity.Column.needed + " " + CapacityText.gib(scope.needed),
-            L10n.Settings.Capacity.Column.available + " " + CapacityText.gib(scope.available),
-            L10n.Settings.Capacity.Column.remaining + " " + CapacityText.gib(signed: scope.remaining)
-        ].joined(separator: " · ")
-    }
-
-    private func sharedDevice(_ storage: StorageEstimate) -> String? {
-        guard storage.isShared else {
-            return nil
+        let value = L10n.Settings.Capacity.Storage.needValue(CapacityText.gib(scope.needed), CapacityText.gib(scope.available))
+        guard scope.remaining < 0 else {
+            return value
         }
-        return storage.scopes.lazy.compactMap { scope -> String? in
-            guard case let .storage(device, roles) = scope.resource, roles.contains(.startup), roles.contains(.virtualMachines) else {
-                return nil
-            }
-            return device
-        }.first
+        return value + " · " + L10n.Settings.Capacity.Storage.short(CapacityText.gib(UInt64(-scope.remaining)))
     }
 }

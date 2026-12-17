@@ -35,6 +35,10 @@
   `Packages/Settings/Sources/SettingsUI/Internal/VirtualMachineSettings/Capacity/`. The app injects
   `readCapacity: { try await Composers.admission.read(templates: $0) }`. Accepting calls `SettingsStore.useCounts(_:)`, which only
   writes the two counts that the next start reads.
+- Layout rule: at 650 × 450 the Virtual Machines tab must show the estimate, both templates and both counts at once, so both
+  pools share one "Pools" section with one row each and SSH logins live in a per-pool "SSH…" popover. Keep the compact
+  estimate to a headline plus one line, and name drives by what they hold ("shared drive"), never by device identifier.
+  The sheet keeps its title, section picker and footer fixed; only a section's content scrolls.
 - Adding a sheet tab (History, ticket 05): add a case to `CapacityReviewTab` and a branch in `CapacityReviewSheet.body`.
   Validating a recommended mix (ticket 06): build `CapacityEstimate(reading:counts:)` for the proposed counts and require
   `decision == .admit`; save with `useCounts`.

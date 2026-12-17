@@ -37,6 +37,8 @@ final class CapacityEstimateTests: XCTestCase {
         let storage = estimate.storage
         XCTAssertEqual(storage.growth[.macOS], 48 * .gib)
         XCTAssertEqual(storage.growth[.linux], 48 * .gib)
+        XCTAssertEqual(storage.guestCounts, [.macOS: 2, .linux: 4])
+        XCTAssertEqual(storage.perGuestBytes, [.macOS: 24 * .gib, .linux: 12 * .gib])
         XCTAssertEqual(storage.cacheGrowthBytes, 16 * .gib)
         XCTAssertEqual(storage.heldFreeBytes, 20 * .gib)
         XCTAssertEqual(storage.virtualMachineDemandBytes, 132 * .gib)
