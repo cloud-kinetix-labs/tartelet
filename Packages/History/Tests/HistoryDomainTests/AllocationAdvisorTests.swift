@@ -242,7 +242,8 @@ final class AllocationAdvisorTests: XCTestCase {
 
         let replay = PoolReplay(jobs: jobs, slots: 2, turnaround: 60, unavailable: [outage])
 
-        XCTAssertEqual(replay.outcomes.map(\.simulatedWait), [0, 7_800 - 1_800])
+        let expectedWaits: [TimeInterval] = [0, 7_800 - 1_800]
+        XCTAssertEqual(replay.outcomes.map(\.simulatedWait), expectedWaits)
     }
 
     func testUnavailabilityComesFromLifecycleIncludingUnseenStops() {
