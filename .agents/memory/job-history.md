@@ -50,15 +50,19 @@ Package `Packages/History`: `HistoryDomain` (ledger, import, report, `JobHistory
   the sheet's 600-point width. `TARTELET_SETTINGS_SNAPSHOT_DIR=<dir>` makes `SettingsUITests` write the review
   sheet's History section and the Virtual Machines tab (650 × 450) from an isolated defaults suite and offline history.
 - Pressing SwiftUI buttons through `accessibilityPerformPress` does not work under `swift test` (the hosted
-  accessibility tree stays empty), so Cancel, Use and the SSH popover are not driven by tests.
+  accessibility tree stays empty, and SwiftUI buttons are not `NSView`s). Keyboard shortcuts do: build an
+  `NSEvent.keyEvent` (Return 36, Escape 53) and call `window.performKeyEquivalent(with:)` on the test's own
+  offscreen window (`CapacityReviewSheetTests.press`). Buttons without a shortcut (Check allocation, SSH…) stay undriven.
 - Test JWT keys are generated per run; about one in 300 is rejected by Swift-JWT, so the helper keeps one that signs.
 
 ## Where it shows
 
 The History section is the fourth tab (`CapacityReviewTab.history`) of the Review Estimate sheet. `SettingsScene`
 takes `jobHistory:` and puts it in the environment; `CapacityEstimateSection` passes it into the sheet, which shows
-`JobHistoryView` in a `ScrollView` so its title, picker and Cancel/Use footer stay fixed. The sheet opens only when an
-estimate can be read (a readable template), so history is not reachable before a template is chosen.
+`JobHistoryView` in a `ScrollView` so its title, picker and footer stay fixed. On the History tab that footer is only
+Close: the estimate's Use and Cancel also claim Return and Escape, which belong to the allocation review's Save and
+Cancel there. The sheet opens only when an estimate can be read (a readable template), so history is not reachable
+before a template is chosen.
 
 ## Allocation advice (ticket 06)
 
@@ -78,18 +82,23 @@ save flow; `HistoryUI/AllocationReviewView` shows it inside the History pane (Ch
 - Capacity: `AllocationCapacity(policy:snapshot:templates:committed:)` judges every mix with the
   admission's own `CapacityPolicy.evaluate` and `storageDemand`; the four inputs are exactly ticket 04's
   `HostCapacityReading`. Requirements match 04's estimate (13 -> 14 cores, 120 -> 132 GiB for 1+5 -> 2+4).
-- Save: revalidates the saved counts and a fresh capacity reading, then calls one `save(RunnerMix)` for both
-  counts. It never starts, stops or interrupts a guest; the next start is admitted as before.
+- Save: revalidates the saved counts, the history (same last import and coverage as the replay), each pool's
+  count limit and a fresh capacity reading, then calls one `save(RunnerMix)` for both counts. It never starts,
+  stops or interrupts a guest; the next start is admitted as before. Back (`close()`) discards the advice, so the
+  next Check allocation replays afresh; the pane shows the replay whenever the review is not `.idle`.
+- Reaching valid advice in the app takes 28 days of recorded availability (`recordingSince` before the coverage
+  start) and an import: retention clamps coverage to exactly `now - 28 d`, which the rules accept.
+  `JobHistoryTests.testRecordingForTheWholeWindowThenImportingGivesValidatedAdvice` proves it through `JobHistory`.
+  A repository with more than 1,000 runs in the window is truncated, so it reaches 28 days only by importing at
+  least daily (each re-import reads from a day before coverage ended).
 - Tests: `AllocationAdvisorTests` (short sample diagnostic 8m 39s / 5m 16s, Linux miss 16m 27s; full-length
   miss; valid 28-day synthetic picks 2+4, cross-checked by a separate brute force), `AllocationReviewTests`,
   `AllocationReviewViewTests` (fits 650x400 and 600x340, light and dark; PNGs via
   `TARTELET_HISTORY_SNAPSHOT_DIR`, named `synthetic-*`).
 
-## Not yet wired into the app
+## Wiring
 
-`JobHistoryView(history:allocation:)` is not inserted anywhere. It belongs as a History tab of ticket 04's
-`CapacityReviewSheet` (`HistoryUI` added to `SettingsUI`'s dependencies, `JobHistory` passed down from
-`SettingsScene`). Build its `AllocationReview` with: `history: jobHistory.allocationHistory`,
-`currentCounts` from both `numberOfVirtualMachines` settings, `limits` macOS `0...2` and Linux
-`0...maximumLinuxCount`, `readCapacity` mapping `HostCapacityAdmission.read(templates:)`'s
-`HostCapacityReading` field for field into `AllocationCapacity`, and `save: settingsStore.useCounts`.
+`CapacityEstimateSection.allocationReview(_:)` builds the sheet's `AllocationReview`: `history.allocationHistory`,
+both saved counts, `maximumCounts` as limits, `readCapacity(templates)` mapped by `AllocationCapacity(_:)`, and
+`useCounts` as the save. `CapacityReviewSheetTests` drives it with a 28-day synthetic history
+(`SyntheticHistory.make(days:)`) and writes `review-allocation-light/dark.png` with `TARTELET_SETTINGS_SNAPSHOT_DIR`.

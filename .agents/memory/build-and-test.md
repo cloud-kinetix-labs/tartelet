@@ -19,6 +19,8 @@
   `HostCapacityAdmission` charges reservations from both pools. A running managed clone is charged only its remaining write
   budget: the snapshot measures what it has written as the APFS private size of its files (`RunningGuest.writtenBytes`; `du`
   overstates it by the blocks shared with the template). Unmeasured, or more than the budget, charges the full budget.
+- `Tart.run` adds `--no-clipboard` when `tart run --help` lists it (Tart shares the host clipboard by default);
+  keep runner guests off the clipboard when changing the run command.
 - Inventory: Tart guests come from `tart run` processes, QEMU guests from QEMU's own options (`-accel`, `-machine accel=`, a
   `qemu-system-*` executable) and their `-smp`/`-m`, whatever the app is called. A QEMU guest that cannot be read with
   confidence, or a Virtualization.framework process no Tart guest accounts for, makes the inventory unknown and holds starts.
