@@ -148,7 +148,7 @@ struct ReplayJob: Equatable, Sendable {
     }
 
     /// Arrival, then numeric job ID, then repository: the same order whatever order rows were read in.
-    static func order(_ lhs: ReplayJob, _ rhs: ReplayJob) -> Bool {
+    static func order(_ lhs: Self, _ rhs: Self) -> Bool {
         (lhs.arrival, lhs.jobID, lhs.repository) < (rhs.arrival, rhs.jobID, rhs.repository)
     }
 }

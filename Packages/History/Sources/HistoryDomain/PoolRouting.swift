@@ -21,13 +21,13 @@ public struct PoolRouting: Equatable, Sendable {
         disableDefaultLabels: Bool,
         runnerName: String,
         templateName: String
-    ) -> PoolRouting {
+    ) -> Self {
         var advertised = Set(labels.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
         if !disableDefaultLabels {
             advertised.formUnion(["self-hosted", pool == .macOS ? "macOS" : "Linux", "ARM64"])
         }
         let customName = runnerName.trimmingCharacters(in: .whitespaces)
-        return PoolRouting(
+        return Self(
             pool: pool,
             labels: advertised,
             runnerNamePrefix: customName.isEmpty ? templateName + "-" : customName + " "

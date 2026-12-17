@@ -177,7 +177,7 @@ struct FakeVirtualMachine: VirtualMachine {
 
     func clone(named newName: String) async throws -> VirtualMachine {
         try await host.clone(newName)
-        return FakeVirtualMachine(name: newName, host: host)
+        return Self(name: newName, host: host)
     }
 
     func delete() async throws {

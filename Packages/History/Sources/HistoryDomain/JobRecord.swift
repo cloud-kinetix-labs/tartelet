@@ -88,7 +88,7 @@ public enum JobStatus: String, Codable, Sendable {
 
     /// GitHub's waiting, requested and pending states are all still queued.
     public init(gitHubStatus: String) {
-        self = JobStatus(rawValue: gitHubStatus) ?? .queued
+        self = Self(rawValue: gitHubStatus) ?? .queued
     }
 }
 

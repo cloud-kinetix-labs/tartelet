@@ -43,10 +43,10 @@ final class JobHistoryTests: XCTestCase {
         let client = FakeHistoryClient()
         client.pageSize = 100
         client.runs["example-org/app"] = Dictionary(grouping: synthetic.jobs.map(Self.workflowJob), by: \.runID)
-        var saved = JobHistoryLedger(host: "test-host", recordingSince: SyntheticHistory.start.addingTimeInterval(-2 * 86400))
+        var saved = JobHistoryLedger(host: "test-host", recordingSince: SyntheticHistory.start.addingTimeInterval(-2 * 86_400))
         for pool in RunnerPool.allCases {
             saved.record(LifecycleRecord(
-                date: SyntheticHistory.start.addingTimeInterval(-86400),
+                date: SyntheticHistory.start.addingTimeInterval(-86_400),
                 pool: pool,
                 event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")
             ))

@@ -116,7 +116,7 @@ final class AllocationReviewTests: XCTestCase {
         let model = review(host)
         await model.replay()
         await model.review()
-        let reimported = DateInterval(start: SyntheticHistory.end.addingTimeInterval(-86400), end: SyntheticHistory.end)
+        let reimported = DateInterval(start: SyntheticHistory.end.addingTimeInterval(-86_400), end: SyntheticHistory.end)
         host.ledger.apply(JobImport(date: SyntheticHistory.end.addingTimeInterval(1), jobs: [], covered: ["example-org/app": reimported], outcome: .complete))
         await model.confirm()
         XCTAssertEqual(host.saves, [])

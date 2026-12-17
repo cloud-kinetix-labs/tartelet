@@ -59,8 +59,18 @@ final class AllocationReviewViewTests: XCTestCase {
         let saved = model.phase
 
         let short = ledger(linuxExtraWait: 987, days: 27 ..< 28, recordAvailability: false)
-        let withheld = AllocationAdvisor().advise(AllocationHistory(ledger: short, now: end), current: RunnerMix(macOS: 4, linux: 3), limits: [.macOS: 0 ... 2, .linux: 0 ... 8], fit: self.capacity().fit)
-        let full = AllocationAdvisor().advise(AllocationHistory(ledger: ledger(linuxExtraWait: 987), now: end), current: RunnerMix(macOS: 1, linux: 5), limits: [.macOS: 0 ... 2, .linux: 0 ... 8], fit: self.capacity().fit)
+        let withheld = AllocationAdvisor().advise(
+            AllocationHistory(ledger: short, now: end),
+            current: RunnerMix(macOS: 4, linux: 3),
+            limits: [.macOS: 0 ... 2, .linux: 0 ... 8],
+            fit: self.capacity().fit
+        )
+        let full = AllocationAdvisor().advise(
+            AllocationHistory(ledger: ledger(linuxExtraWait: 987), now: end),
+            current: RunnerMix(macOS: 1, linux: 5),
+            limits: [.macOS: 0 ... 2, .linux: 0 ... 8],
+            fit: self.capacity().fit
+        )
         XCTAssertNotNil({ if case let .advised(advice) = suggestion { advice.suggestion } else { nil } }())
         XCTAssertEqual(saved, .saved(RunnerMix(macOS: 2, linux: 4)))
         return [
@@ -76,28 +86,33 @@ final class AllocationReviewViewTests: XCTestCase {
 
     /// Invented bursts of jobs: four a day of two macOS and four or five Linux jobs. No real data.
     private func ledger(linuxExtraWait: TimeInterval, days: Range<Int> = 0 ..< 28, recordAvailability: Bool = true) -> JobHistoryLedger {
-        let start = end.addingTimeInterval(-28 * 86400)
-        var ledger = JobHistoryLedger(host: "example-host", recordingSince: recordAvailability ? start.addingTimeInterval(-86400) : end)
+        let start = end.addingTimeInterval(-28 * 86_400)
+        var ledger = JobHistoryLedger(host: "example-host", recordingSince: recordAvailability ? start.addingTimeInterval(-86_400) : end)
         for pool in RunnerPool.allCases where recordAvailability {
-            ledger.record(LifecycleRecord(date: start.addingTimeInterval(-3600), pool: pool, event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")))
+            ledger.record(LifecycleRecord(date: start.addingTimeInterval(-3_600), pool: pool, event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")))
         }
         var jobs: [JobRecord] = []
         var id = 0
         for day in days {
             for (hour, linuxCount) in [(9.0, 5), (12, 4), (15, 4), (18, 4)] {
-                let arrival = start.addingTimeInterval(Double(day) * 86400 + hour * 3600 + Double(day % 7) * 13)
-                for (pool, count, duration, slots) in [(RunnerPool.macOS, 2, 1800.0, 1), (.linux, linuxCount, 1200.0, 5)] {
+                let arrival = start.addingTimeInterval(Double(day) * 86_400 + hour * 3_600 + Double(day % 7) * 13)
+                for (pool, count, duration, slots) in [(RunnerPool.macOS, 2, 1_800.0, 1), (.linux, linuxCount, 1_200.0, 5)] {
                     for index in 0 ..< count {
                         id += 1
                         let wait = Double(index / slots) * (duration + 60) + (pool == .linux ? linuxExtraWait : 0)
-                        jobs.append(JobRecord(repository: "example-org/app", jobID: id, runID: id, runAttempt: 1, workflow: "CI", pool: pool, ranHere: true, status: .completed, conclusion: "success", createdAt: arrival, startedAt: arrival + wait, completedAt: arrival + wait + duration, runnerName: "\(pool.rawValue)-template-1"))
+                        jobs.append(JobRecord(
+                            repository: "example-org/app", jobID: id, runID: id, runAttempt: 1, workflow: "CI", pool: pool, ranHere: true,
+                            status: .completed, conclusion: "success", createdAt: arrival, startedAt: arrival + wait,
+                            completedAt: arrival + wait + duration, runnerName: "\(pool.rawValue)-template-1"
+                        ))
                     }
                 }
             }
         }
         ledger.upsert(jobs)
-        let covered = DateInterval(start: days.count < 28 ? end.addingTimeInterval(-86400) : start, end: end)
-        ledger.apply(JobImport(date: end, jobs: [], covered: ["example-org/app": covered], outcome: days.count < 28 ? .partial([RepositoryProblem(repository: "example-org/app", kind: .truncated)]) : .complete))
+        let covered = DateInterval(start: days.count < 28 ? end.addingTimeInterval(-86_400) : start, end: end)
+        let outcome: ImportOutcome = days.count < 28 ? .partial([RepositoryProblem(repository: "example-org/app", kind: .truncated)]) : .complete
+        ledger.apply(JobImport(date: end, jobs: [], covered: ["example-org/app": covered], outcome: outcome))
         return ledger
     }
 
@@ -108,7 +123,10 @@ final class AllocationReviewViewTests: XCTestCase {
         let linux = GuestSpec(os: .linux, cpuCount: 2, memoryBytes: 4 * gib)
         return AllocationCapacity(
             policy: CapacityPolicy(),
-            snapshot: HostSnapshot(physicalCPUCount: 18, physicalMemoryBytes: 36 * gib, memoryPressure: .normal, guests: .known([]), storage: [.virtualMachines: disk, .cache: disk, .startup: startup], managedVirtualMachinesDirectory: "/vms", template: linux),
+            snapshot: HostSnapshot(
+                physicalCPUCount: 18, physicalMemoryBytes: 36 * gib, memoryPressure: .normal, guests: .known([]),
+                storage: [.virtualMachines: disk, .cache: disk, .startup: startup], managedVirtualMachinesDirectory: "/vms", template: linux
+            ),
             templates: [.macOS: GuestSpec(os: .macOS, cpuCount: 3, memoryBytes: 4 * gib), .linux: linux],
             committed: []
         )

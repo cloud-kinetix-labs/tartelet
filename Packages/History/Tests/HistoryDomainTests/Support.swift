@@ -115,9 +115,9 @@ struct SampleFixture: Decodable {
     let importedAt: String
     let runs: [Run]
 
-    static func load() throws -> SampleFixture {
+    static func load() throws -> Self {
         let url = Bundle.module.url(forResource: "anonymized-sample", withExtension: "json", subdirectory: "Fixtures")!
-        return try JSONDecoder().decode(SampleFixture.self, from: Data(contentsOf: url))
+        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
     }
 
     var jobsByRun: [Int: [GitHubWorkflowJob]] {

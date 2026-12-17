@@ -4,10 +4,10 @@ import VirtualMachineDomain
 /// Everything history keeps on disk: eligible job attempts, fleet lifecycle events and which
 /// periods of which repositories were read completely. Bounded to a rolling 28-day window.
 public struct JobHistoryLedger: Codable, Equatable, Sendable {
-    public static let window: TimeInterval = 28 * 24 * 3600
+    public static let window: TimeInterval = 28 * 24 * 3_600
     /// Caps a runaway event source; at about four events per guest this is far more than 28 days of jobs.
-    public static let maximumLifecycleRecords = 50000
-    public static let maximumJobs = 50000
+    public static let maximumLifecycleRecords = 50_000
+    public static let maximumJobs = 50_000
 
     public var host: String
     /// Lifecycle events exist only from here on; earlier availability is unknown.
@@ -93,7 +93,7 @@ public struct JobHistoryLedger: Codable, Equatable, Sendable {
     }
 
     /// Lifecycle events recorded before this ledger was loaded, merged in time order.
-    public func merging(lifecycleOf other: JobHistoryLedger) -> JobHistoryLedger {
+    public func merging(lifecycleOf other: Self) -> Self {
         var merged = self
         for record in other.lifecycle {
             merged.record(record)

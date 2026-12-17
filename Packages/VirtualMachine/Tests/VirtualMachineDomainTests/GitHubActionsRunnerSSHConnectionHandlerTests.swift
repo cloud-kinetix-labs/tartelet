@@ -362,6 +362,6 @@ extension String {
     }
 
     var lines: [String] {
-        split(separator: "\n", omittingEmptySubsequences: false).map(String.init).filter { !$0.isEmpty }
+        split(separator: "\n", omittingEmptySubsequences: false).map(Self.init).filter { !$0.isEmpty }
     }
 }

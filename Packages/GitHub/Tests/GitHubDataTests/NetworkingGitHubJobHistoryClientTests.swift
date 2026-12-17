@@ -174,7 +174,7 @@ private extension NetworkingGitHubJobHistoryClientTests {
     func makePrivateKey() throws -> Data {
         for _ in 1 ... 10 {
             var error: Unmanaged<CFError>?
-            let attributes: [String: Any] = [kSecAttrKeyType as String: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits as String: 2048]
+            let attributes: [String: Any] = [kSecAttrKeyType as String: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits as String: 2_048]
             guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &error),
                   let der = SecKeyCopyExternalRepresentation(key, &error) as Data? else {
                 throw error!.takeRetainedValue() as Error

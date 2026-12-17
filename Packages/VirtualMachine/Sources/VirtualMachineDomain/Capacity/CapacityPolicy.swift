@@ -109,7 +109,7 @@ public struct ResourceUsage: Equatable, Sendable {
     }
 }
 
-public enum CapacityHoldReason:Equatable, Sendable, CustomStringConvertible {
+public enum CapacityHoldReason: Equatable, Sendable, CustomStringConvertible {
     case memoryPressure(MemoryPressure)
     case missingVolume(StorageRole)
     case inventoryUnknown(String)
@@ -271,19 +271,25 @@ private extension CapacityPolicy {
     }
 
     func computeUsage(external: [GuestSpec], committed: [GuestSpec], proposed: [GuestSpec], snapshot: HostSnapshot) -> [ResourceUsage] {
-        let measures: [(CapacityResource, UInt64, UInt64, (GuestSpec) -> UInt64)] = [
-            (.cpu, UInt64(hostCPUReserve), UInt64(snapshot.physicalCPUCount), { UInt64($0.cpuCount) }),
-            (.memory, hostMemoryReserveBytes, snapshot.physicalMemoryBytes, { $0.memoryBytes }),
-            (.macOSGuests, 0, UInt64(maximumMacOSGuests), { $0.os == .macOS ? 1 : 0 })
+        struct Measure {
+            let resource: CapacityResource
+            let reserved: UInt64
+            let available: UInt64
+            let amount: (GuestSpec) -> UInt64
+        }
+        let measures = [
+            Measure(resource: .cpu, reserved: UInt64(hostCPUReserve), available: UInt64(snapshot.physicalCPUCount)) { UInt64($0.cpuCount) },
+            Measure(resource: .memory, reserved: hostMemoryReserveBytes, available: snapshot.physicalMemoryBytes) { $0.memoryBytes },
+            Measure(resource: .macOSGuests, reserved: 0, available: UInt64(maximumMacOSGuests)) { $0.os == .macOS ? 1 : 0 }
         ]
-        return measures.map { resource, reserved, available, measure in
+        return measures.map { measure in
             ResourceUsage(
-                resource: resource,
-                reserved: reserved,
-                external: external.reduce(0) { $0 + measure($1) },
-                committed: committed.reduce(0) { $0 + measure($1) },
-                proposed: proposed.reduce(0) { $0 + measure($1) },
-                available: available
+                resource: measure.resource,
+                reserved: measure.reserved,
+                external: external.reduce(0) { $0 + measure.amount($1) },
+                committed: committed.reduce(0) { $0 + measure.amount($1) },
+                proposed: proposed.reduce(0) { $0 + measure.amount($1) },
+                available: measure.available
             )
         }
     }

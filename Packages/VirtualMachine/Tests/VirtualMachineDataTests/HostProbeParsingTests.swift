@@ -1,6 +1,6 @@
-@testable import VirtualMachineData
 import Darwin
 import ShellData
+@testable import VirtualMachineData
 import VirtualMachineDomain
 import XCTest
 
@@ -31,7 +31,7 @@ final class HostProbeParsingTests: XCTestCase {
           500   400 /opt/homebrew/bin/tart list
         """
         let result = HostProbeParsing.virtualMachineProcesses(processes)
-        XCTAssertEqual(result.tartRunProcessIDs, [9052, 71325])
+        XCTAssertEqual(result.tartRunProcessIDs, [9_052, 71_325])
         XCTAssertEqual(result.virtualizationProcessCount, 1)
         XCTAssertEqual(result.otherGuests, [])
         XCTAssertEqual(result.unreadableProcessIDs, [])
@@ -65,7 +65,7 @@ final class HostProbeParsingTests: XCTestCase {
         }
         let memory: [(String, UInt64?)] = [
             ("8192", 8 << 30), ("8192M", 8 << 30), ("8G", 8 << 30), ("8g", 8 << 30), ("size=8G", 8 << 30),
-            ("4G,slots=2,maxmem=16G", 16 << 30), ("1.5G", 1536 << 20), ("1T", 1 << 40), ("524288K", 512 << 20),
+            ("4G,slots=2,maxmem=16G", 16 << 30), ("1.5G", 1_536 << 20), ("1T", 1 << 40), ("524288K", 512 << 20),
             ("", nil), ("0", nil), ("lots", nil), ("8Q", nil), ("8G,shared=on", nil), ("99999999999999999999G", nil)
         ]
         for (value, expected) in memory {

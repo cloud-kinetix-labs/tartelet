@@ -34,7 +34,7 @@ public protocol VirtualMachineStartAdmission: AnyObject, Sendable {
 
 public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineAdmission {
     private let snapshotProvider: HostSnapshotProvider
-    public nonisolated let policy: CapacityPolicy
+    nonisolated public let policy: CapacityPolicy
     private let logger: Logger
     private let sleep: @Sendable (Duration) async throws -> Void
     private let recheckInterval: Duration

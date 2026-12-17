@@ -202,7 +202,7 @@ extension CapacityEstimate {
     }
 
     static func example(counts: (Int, Int)) -> CapacityEstimate {
-        let roomy = StorageLocation(volume: "disk9s1", container: "disk9", containerFreeBytes: 4000 * gib, volumeAvailableBytes: 4000 * gib)
+        let roomy = StorageLocation(volume: "disk9s1", container: "disk9", containerFreeBytes: 4_000 * gib, volumeAvailableBytes: 4_000 * gib)
         let mac = GuestSpec(os: .macOS, cpuCount: 3, memoryBytes: 4 * gib)
         let linux = GuestSpec(os: .linux, cpuCount: 2, memoryBytes: 4 * gib)
         return CapacityEstimate(
@@ -234,10 +234,10 @@ enum SyntheticHistory {
     /// jobs that one Mac runs back to back, and four or five Linux jobs that five slots run at once.
     static func make(days: Int) -> JobHistory {
         let now = Date(timeIntervalSince1970: 1_950_000_000)
-        let start = now.addingTimeInterval(-Double(days) * 86400)
-        var ledger = JobHistoryLedger(host: "example-host", recordingSince: start.addingTimeInterval(-86400))
+        let start = now.addingTimeInterval(-Double(days) * 86_400)
+        var ledger = JobHistoryLedger(host: "example-host", recordingSince: start.addingTimeInterval(-86_400))
         for pool in RunnerPool.allCases {
-            ledger.record(LifecycleRecord(date: start.addingTimeInterval(-3600), pool: pool, event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")))
+            ledger.record(LifecycleRecord(date: start.addingTimeInterval(-3_600), pool: pool, event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")))
         }
         var jobs: [JobRecord] = []
         func add(_ pool: RunnerPool, created: Date, wait: TimeInterval, duration: TimeInterval) {
@@ -251,11 +251,11 @@ enum SyntheticHistory {
         }
         for day in 0 ..< days {
             for (burst, hour) in [9.0, 12, 15, 18].enumerated() {
-                let arrival = start.addingTimeInterval(Double(day) * 86400 + hour * 3600 + Double((day * 7 + burst * 13) % 90))
-                add(.macOS, created: arrival, wait: 0, duration: 1800)
-                add(.macOS, created: arrival, wait: 1860, duration: 1800)
+                let arrival = start.addingTimeInterval(Double(day) * 86_400 + hour * 3_600 + Double((day * 7 + burst * 13) % 90))
+                add(.macOS, created: arrival, wait: 0, duration: 1_800)
+                add(.macOS, created: arrival, wait: 1_860, duration: 1_800)
                 for _ in 0 ..< (burst == 0 ? 5 : 4) {
-                    add(.linux, created: arrival, wait: 0, duration: 1200)
+                    add(.linux, created: arrival, wait: 0, duration: 1_200)
                 }
             }
         }
@@ -266,7 +266,7 @@ enum SyntheticHistory {
 
     static func make() -> JobHistory {
         let now = Date(timeIntervalSince1970: 1_950_000_000)
-        let start = now.addingTimeInterval(-7 * 86400)
+        let start = now.addingTimeInterval(-7 * 86_400)
         var ledger = JobHistoryLedger(host: "example-host", recordingSince: start)
         var jobs: [JobRecord] = []
         for pool in RunnerPool.allCases {
@@ -274,7 +274,7 @@ enum SyntheticHistory {
         }
         for index in 0 ..< 120 {
             let pool: RunnerPool = index % 3 == 0 ? .macOS : .linux
-            let created = start.addingTimeInterval(Double(index) * 4800)
+            let created = start.addingTimeInterval(Double(index) * 4_800)
             let wait = Double(30 + (index * 41) % 600)
             jobs.append(JobRecord(
                 repository: "example-org/app", jobID: index, runID: index, runAttempt: 1, workflow: "CI", pool: pool,

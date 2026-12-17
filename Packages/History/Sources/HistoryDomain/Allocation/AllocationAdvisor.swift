@@ -188,7 +188,7 @@ private struct Run {
         self.coverage = coverage
         isDiagnostic = !rules.coverageIsSufficient(coverage.duration)
         // Too short a history is replayed whole and never split, so no window can end before it starts.
-        let split = isDiagnostic ? coverage.end : coverage.end.addingTimeInterval(-TimeInterval(rules.validationDays) * 86400)
+        let split = isDiagnostic ? coverage.end : coverage.end.addingTimeInterval(-TimeInterval(rules.validationDays) * 86_400)
         validation = DateInterval(start: split, end: coverage.end)
         training = DateInterval(start: min(split, max(coverage.start, coverage.end.addingTimeInterval(-rules.window))), end: split)
         demand = RunnerPool.allCases.filter { history.measuredJobs($0, in: coverage) > 0 }
@@ -243,7 +243,7 @@ private struct Run {
         guard let best, best.saved > 0 else {
             throw Withheld(reason: best?.saved == 0 ? .tie : .noBetterMix)
         }
-        let needed = rules.minimumSaving(current: before, weeks: training.duration / (7 * 86400))
+        let needed = rules.minimumSaving(current: before, weeks: training.duration / (7 * 86_400))
         guard best.saved >= needed else {
             throw Withheld(reason: .smallSaving(best.mix, saved: best.saved, needed: needed))
         }
@@ -255,8 +255,8 @@ private struct Run {
         var shares: [Double] = []
         let weekCount = rules.trainingDays / 7
         for index in 0 ..< weekCount {
-            let end = training.end.addingTimeInterval(-TimeInterval(weekCount - index - 1) * 7 * 86400)
-            let week = DateInterval(start: end.addingTimeInterval(-7 * 86400), end: end)
+            let end = training.end.addingTimeInterval(-TimeInterval(weekCount - index - 1) * 7 * 86_400)
+            let week = DateInterval(start: end.addingTimeInterval(-7 * 86_400), end: end)
             let before = replays.totalWait(current, in: week)
             let saved = before - replays.totalWait(best.mix, in: week)
             guard saved > 0 else {

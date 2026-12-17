@@ -155,18 +155,23 @@ final class ProcessLaunch: ManualLaunch, @unchecked Sendable {
 enum ManualMachineParsing {
     static func machines(fromTartList data: Data) -> [String: TartMachineState]? {
         struct Entry: Decodable {
-            let Name: String
-            let State: String
+            enum CodingKeys: String, CodingKey {
+                case name = "Name"
+                case state = "State"
+            }
+
+            let name: String
+            let state: String
         }
         guard let entries = try? JSONDecoder().decode([Entry].self, from: data) else {
             return nil
         }
         var machines: [String: TartMachineState] = [:]
         for entry in entries {
-            guard let state = TartMachineState(rawValue: entry.State.lowercased()) else {
+            guard let state = TartMachineState(rawValue: entry.state.lowercased()) else {
                 return nil
             }
-            machines[entry.Name] = state
+            machines[entry.name] = state
         }
         return machines
     }
