@@ -7,8 +7,7 @@
 - Lint: `swiftlint` from the repository root, as the `SwiftLint` workflow does. The app's build phase skips it with a warning when it is not installed.
   Never autocorrect `trailing_closure` (0.65.1 moves closures past comments and closing parentheses into broken layouts) or
   `redundant_type_annotation` (it strips the explicit types `Composers.admission` and `Composers.manualMachines` need).
-  Two errors remain on purpose: a `ps` fixture line in `HostProbeParsingTests` and the lifecycle state machine in
-  `PoolAvailability.init`; most of the remaining warnings are `line_length`.
+  `swiftlint` exits 0 with no errors; the remaining warnings are non-blocking, mostly `line_length`.
 - Settings render tests cannot press SwiftUI buttons through accessibility: an untrusted test process gets no SwiftUI
   accessibility tree (`NSHostingView` exposes one empty group). Drive the action the button calls, or key equivalents.
 - `swift build` in `Packages/MenuBar` rewrites its `Package.resolved`; restore it unless a dependency change is intended.
@@ -72,6 +71,13 @@
   A machine is identified by Tart library plus name. Only references are stored (`Application Support/.../ManualMachines/machines.json`).
 - Discovery adds running `tart run` guests from libraries other than the selected one; removing a discovered one records it as
   dismissed so discovery does not bring it back. External machines are only brought forward, never started or stopped.
+- Linux shutdown runs a guest-side `sh -c` (`ManualMachineParsing.linuxShutdown`): `systemctl`, then the same request
+  through `sudo -n`, each with `--no-ask-password --check-inhibitors=yes`, answering `tartelet-shutdown: accepted|busy|denied`.
+  The Tart agent runs unprivileged, so plain `systemctl poweroff` gets "Interactive authentication required" from polkit, and
+  systemd skips inhibitor locks for callers without a terminal unless `--check-inhibitors=yes` is given.
+- Show Window has five outcomes (`TartManualMachineHost.WindowActivation`). A `tart run` started from a non-Aqua session
+  (ssh, a launchd `System` session) has no `NSRunningApplication`, which reads as `notInThisSession`, not as a missing desktop.
+  `ManualMachineProcessTests` runs guest requests in /bin/sh with PATH set to stub `systemctl`/`sudo` only.
 - Never use `tart stop` for a graceful shutdown: it sends SIGINT and Tart then calls `VZVirtualMachine.stop()`, a hard power-off,
   and SIGKILLs after its timeout. Shutdown is asked of the guest through `tart exec` (needs the Tart guest agent); a refusal or
   timeout leaves the guest running.
