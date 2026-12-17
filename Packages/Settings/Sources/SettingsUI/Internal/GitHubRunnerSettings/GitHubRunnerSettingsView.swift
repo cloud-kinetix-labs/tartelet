@@ -33,7 +33,7 @@ struct GitHubRunnerSettingsView<SettingsStoreType: SettingsStore & Observable>: 
                     Text(L10n.Settings.GithubRunner.disableDefaultLabels)
                 }
                 .disabled(!isSettingsEnabled)
-                
+
                 TextField(
                     L10n.Settings.GithubRunner.labels,
                     text: binding(\.runnerLabels),

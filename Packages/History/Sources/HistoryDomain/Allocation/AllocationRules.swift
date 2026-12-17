@@ -7,7 +7,7 @@ public struct AllocationRules: Equatable, Sendable {
     public var trainingDays = 21
     public var validationDays = 7
     /// Coverage may fall short of 28 days by this much, the slack of an import that just finished.
-    public var coverageTolerance: TimeInterval = 3600
+    public var coverageTolerance: TimeInterval = 3_600
     /// Time a slot spends between two jobs: cleanup of one guest and boot of the next.
     public var turnaround: TimeInterval = 60
     /// The 90th percentile is nearest-rank: the smallest wait with at least 90% of jobs at or below it.
@@ -34,7 +34,7 @@ public struct AllocationRules: Equatable, Sendable {
     public init() {}
 
     public var window: TimeInterval {
-        TimeInterval(trainingDays + validationDays) * 86400
+        TimeInterval(trainingDays + validationDays) * 86_400
     }
 
     public func coverageIsSufficient(_ duration: TimeInterval) -> Bool {

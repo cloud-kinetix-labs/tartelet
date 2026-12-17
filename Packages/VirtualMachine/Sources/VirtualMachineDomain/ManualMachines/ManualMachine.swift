@@ -131,6 +131,8 @@ public enum ManualMachineError: LocalizedError, Equatable {
     case invalidName(String)
     case unqualifiedSource(String)
     case unavailable(String)
+    /// macOS or the guest declined a request that was delivered; nothing else was tried.
+    case refused(String)
     case shutdownNotAccepted(String)
     case startFailed(String)
     case clipboardCannotBeDisabled
@@ -139,7 +141,7 @@ public enum ManualMachineError: LocalizedError, Equatable {
         switch self {
         case .libraryUnavailable:
             "The Tart library is not available"
-        case let .invalidName(reason), let .unqualifiedSource(reason), let .unavailable(reason), let .startFailed(reason):
+        case let .invalidName(reason), let .unqualifiedSource(reason), let .unavailable(reason), let .refused(reason), let .startFailed(reason):
             reason
         case .clipboardCannotBeDisabled:
             "Not started: this Tart cannot be told to keep the clipboard private (no --no-clipboard). Update Tart to 2.x or later."

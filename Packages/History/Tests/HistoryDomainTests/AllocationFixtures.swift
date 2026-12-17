@@ -5,7 +5,7 @@ import VirtualMachineDomain
 /// Invented 28-day histories. No real repository, host, runner or timing.
 enum SyntheticHistory {
     static let end = date("2031-06-01T00:00:00Z")
-    static let start = end.addingTimeInterval(-28 * 86400)
+    static let start = end.addingTimeInterval(-28 * 86_400)
 
     struct Burst {
         var hour: Double
@@ -23,10 +23,10 @@ enum SyntheticHistory {
         recordAvailability: Bool = true,
         outcome: ImportOutcome = .complete
     ) -> JobHistoryLedger {
-        var ledger = JobHistoryLedger(host: "example-host", recordingSince: recordAvailability ? start.addingTimeInterval(-86400) : end)
+        var ledger = JobHistoryLedger(host: "example-host", recordingSince: recordAvailability ? start.addingTimeInterval(-86_400) : end)
         if recordAvailability {
             for pool in RunnerPool.allCases {
-                ledger.record(LifecycleRecord(date: start.addingTimeInterval(-3600), pool: pool, event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")))
+                ledger.record(LifecycleRecord(date: start.addingTimeInterval(-3_600), pool: pool, event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")))
             }
         }
         var jobs: [JobRecord] = []
@@ -35,15 +35,15 @@ enum SyntheticHistory {
             seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Double(Int((seed >> 33) % UInt64(range)))
         }
-        var id = 1000
+        var id = 1_000
         for day in days {
             for burst in bursts(day) {
-                let arrival = start.addingTimeInterval(Double(day) * 86400 + burst.hour * 3600 + noise(120))
+                let arrival = start.addingTimeInterval(Double(day) * 86_400 + burst.hour * 3_600 + noise(120))
                 for (pool, count) in [(RunnerPool.macOS, burst.macOS), (.linux, burst.linux)] {
                     var free = Array(repeating: arrival, count: observedSlots[pool])
                     for _ in 0 ..< count {
                         id += 1
-                        let duration = (pool == .macOS ? 1800 : 1200) + noise(300)
+                        let duration = (pool == .macOS ? 1_800 : 1_200) + noise(300)
                         let slot = free.indices.min { free[$0] < free[$1] }!
                         let begin = max(arrival, free[slot])
                         free[slot] = begin.addingTimeInterval(duration + 60)

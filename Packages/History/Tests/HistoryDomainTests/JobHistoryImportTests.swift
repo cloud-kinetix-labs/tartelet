@@ -25,10 +25,10 @@ final class JobHistoryImportTests: XCTestCase {
         let mac = first[.macOS]
         let linux = first[.linux]
         XCTAssertEqual([mac.jobs, linux.jobs], [31, 43])
-        XCTAssertEqual(String(format: "%.2f", mac.runnerSeconds / 3600), "5.91")
-        XCTAssertEqual(String(format: "%.2f", linux.runnerSeconds / 3600), "3.38")
+        XCTAssertEqual(String(format: "%.2f", mac.runnerSeconds / 3_600), "5.91")
+        XCTAssertEqual(String(format: "%.2f", linux.runnerSeconds / 3_600), "3.38")
         XCTAssertEqual([mac.medianDelay, mac.p90Delay], [274, 852])
-        XCTAssertEqual([linux.medianDelay, linux.p90Delay], [322, 1303])
+        XCTAssertEqual([linux.medianDelay, linux.p90Delay], [322, 1_303])
         XCTAssertEqual(mac.outcomes + linux.outcomes, [
             .succeeded: 65, .failed: 9, .cancelled: 48, .queued: 4, .running: 2, .skipped: 1
         ])
@@ -39,7 +39,7 @@ final class JobHistoryImportTests: XCTestCase {
         XCTAssertEqual(first.state, .partial)
         XCTAssertEqual(first.repositories, ["example-org/app"])
         XCTAssertEqual(first.coverage, DateInterval(start: date("2031-05-06T08:00:00Z"), end: now))
-        XCTAssertLessThan(try XCTUnwrap(first.coverage).duration, 4 * 3600)
+        XCTAssertLessThan(try XCTUnwrap(first.coverage).duration, 4 * 3_600)
         XCTAssertTrue(first.gaps.contains(.truncated("example-org/app")))
         XCTAssertTrue(first.gaps.contains(.shortCoverage(try XCTUnwrap(first.coverage).duration)))
         XCTAssertTrue(first.gaps.contains(.unfinished(6)))

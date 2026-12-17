@@ -36,9 +36,9 @@ final class JobHistoryViewTests: XCTestCase {
         var ledger = JobHistoryLedger(host: "example-host", recordingSince: Date(timeIntervalSince1970: 0))
         ledger.recordResources(
             ResourceSample(pressure: .warning, swapUsedBytes: nil, cloneGrowthBytes: [.macOS: 3 << 30], unmeasuredClones: 1),
-            at: Date(timeIntervalSince1970: 3600)
+            at: Date(timeIntervalSince1970: 3_600)
         )
-        let text = HistoryFormat.resources(JobHistoryReport(ledger: ledger, now: Date(timeIntervalSince1970: 7200)).resources)
+        let text = HistoryFormat.resources(JobHistoryReport(ledger: ledger, now: Date(timeIntervalSince1970: 7_200)).resources)
         XCTAssertEqual(
             text,
             "Highest of 1 samples at starts, not complete peaks: pressure warning · swap unread · largest clone growth "
@@ -48,10 +48,10 @@ final class JobHistoryViewTests: XCTestCase {
 
     func testFormatsMatchTheSampleNotation() {
         XCTAssertEqual(HistoryFormat.wait(274), "4m 34s")
-        XCTAssertEqual(HistoryFormat.wait(1303), "21m 43s")
+        XCTAssertEqual(HistoryFormat.wait(1_303), "21m 43s")
         XCTAssertEqual(HistoryFormat.wait(nil), "—")
-        XCTAssertEqual(HistoryFormat.hours(21276), "5.91")
-        XCTAssertEqual(HistoryFormat.span(3.9 * 3600), "3.9 hours")
+        XCTAssertEqual(HistoryFormat.hours(21_276), "5.91")
+        XCTAssertEqual(HistoryFormat.span(3.9 * 3_600), "3.9 hours")
     }
 
     private func reports() throws -> [(String, JobHistoryReport)] {
@@ -65,14 +65,14 @@ final class JobHistoryViewTests: XCTestCase {
 
     /// Fourteen days of invented jobs for both pools; no real repository, host or timing.
     private func syntheticLedger(now: Date) -> JobHistoryLedger {
-        let start = now.addingTimeInterval(-14 * 86400)
+        let start = now.addingTimeInterval(-14 * 86_400)
         var ledger = JobHistoryLedger(host: "example-host", recordingSince: start)
         var jobs: [JobRecord] = []
         for index in 0 ..< 400 {
-            let created = start.addingTimeInterval(Double(index) * 3000)
+            let created = start.addingTimeInterval(Double(index) * 3_000)
             let pool: RunnerPool = index % 3 == 0 ? .macOS : .linux
             let wait = Double((index * 37) % 900)
-            let duration = Double(300 + (index * 53) % 1500)
+            let duration = Double(300 + (index * 53) % 1_500)
             jobs.append(JobRecord(
                 repository: "example-org/app",
                 jobID: index,
@@ -114,7 +114,7 @@ final class JobHistoryViewTests: XCTestCase {
                     cloneGrowthBytes: [.macOS: UInt64(8 + hour % 9) << 30, .linux: UInt64(3 + hour % 5) << 30],
                     unmeasuredClones: 0
                 ),
-                at: start.addingTimeInterval(Double(hour) * 3600)
+                at: start.addingTimeInterval(Double(hour) * 3_600)
             )
         }
         ledger.apply(JobImport(

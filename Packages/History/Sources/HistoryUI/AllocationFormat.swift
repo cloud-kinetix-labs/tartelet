@@ -20,7 +20,7 @@ enum AllocationFormat {
 
     static func summary(_ suggestion: AllocationSuggestion) -> String {
         let range = suggestion.savingRange
-        let hours = String(format: "%.1f", -suggestion.totalWaitChange / 3600)
+        let hours = String(format: "%.1f", -suggestion.totalWaitChange / 3_600)
         let spread = percent(range.lowerBound) == percent(range.upperBound)
             ? "\(percent(range.lowerBound)) in each of four weeks"
             : "\(percent(range.lowerBound))–\(percent(range.upperBound)) across four weeks"
@@ -54,7 +54,8 @@ enum AllocationFormat {
         case let .tooFewJobs(pool, window, count, needed):
             "\(pool.title) has \(count) jobs in the \(window.rawValue) window; at least \(needed) are needed."
         case let .baselineMiss(comparison):
-            "\(comparison.pool.title) replay misses the observed 90th percentile by \(wait(comparison.error)) in the \(comparison.window.rawValue) window; up to \(HistoryFormat.wait(comparison.errorLimit)) is allowed."
+            "\(comparison.pool.title) replay misses the observed 90th percentile by \(wait(comparison.error)) "
+                + "in the \(comparison.window.rawValue) window; up to \(HistoryFormat.wait(comparison.errorLimit)) is allowed."
         case let .capacityUnknown(conditions):
             "Host capacity cannot be judged now: \(conditions.joined(separator: "; "))."
         case .noAlternative:

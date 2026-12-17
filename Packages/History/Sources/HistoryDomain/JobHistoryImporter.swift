@@ -21,7 +21,7 @@ public struct JobImport: Equatable, Sendable {
 /// Reads eligible jobs from GitHub when asked. Never polls, never requests more access than the
 /// installation grants, and a failure only lowers coverage: it never touches runners.
 public struct JobHistoryImporter {
-    static let rereadOverlap: TimeInterval = 24 * 3600
+    static let rereadOverlap: TimeInterval = 24 * 3_600
     private static let maximumPages = 200
 
     private let client: GitHubJobHistoryClient

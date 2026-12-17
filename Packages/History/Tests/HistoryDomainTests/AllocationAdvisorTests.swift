@@ -34,7 +34,7 @@ final class AllocationAdvisorTests: XCTestCase {
         XCTAssertEqual([mac.window, linux.window], [.diagnostic, .diagnostic])
         XCTAssertEqual([mac.jobs, linux.jobs], [31, 43])
         XCTAssertEqual([mac.simulatedP90, linux.simulatedP90], [519, 316], "8m 39s and 5m 16s")
-        XCTAssertEqual([mac.observedP90, linux.observedP90], [852, 1303])
+        XCTAssertEqual([mac.observedP90, linux.observedP90], [852, 1_303])
         XCTAssertEqual(linux.error, 987, "16m 27s")
         XCTAssertFalse(linux.isWithinLimit)
     }
@@ -59,8 +59,8 @@ final class AllocationAdvisorTests: XCTestCase {
         XCTAssertEqual(advice.reasons, [])
         let suggestion = try XCTUnwrap(advice.suggestion)
         XCTAssertEqual(suggestion.proposed, RunnerMix(macOS: 2, linux: 4))
-        XCTAssertEqual(suggestion.validationWindow, DateInterval(start: SyntheticHistory.end.addingTimeInterval(-7 * 86400), end: SyntheticHistory.end))
-        XCTAssertEqual(suggestion.trainingWindow, DateInterval(start: SyntheticHistory.start, end: SyntheticHistory.end.addingTimeInterval(-7 * 86400)))
+        XCTAssertEqual(suggestion.validationWindow, DateInterval(start: SyntheticHistory.end.addingTimeInterval(-7 * 86_400), end: SyntheticHistory.end))
+        XCTAssertEqual(suggestion.trainingWindow, DateInterval(start: SyntheticHistory.start, end: SyntheticHistory.end.addingTimeInterval(-7 * 86_400)))
         XCTAssertLessThan(suggestion.totalWaitChange, 0)
         XCTAssertEqual(suggestion.weeklySavingShares.count, 4)
         XCTAssertGreaterThan(suggestion.savingRange.lowerBound, 0)
@@ -75,7 +75,7 @@ final class AllocationAdvisorTests: XCTestCase {
         // An independent brute force over every mix the host fits picks the same winner from the training weeks.
         let history = AllocationHistory(ledger: ledger, now: SyntheticHistory.end)
         let capacity = SyntheticHistory.capacity()
-        let trainingEnd = SyntheticHistory.end.addingTimeInterval(-7 * 86400)
+        let trainingEnd = SyntheticHistory.end.addingTimeInterval(-7 * 86_400)
         var totals: [RunnerMix: TimeInterval] = [:]
         for macOS in 1 ... 2 {
             for linux in 1 ... 8 where capacity.fit(RunnerMix(macOS: macOS, linux: linux)).fits {
@@ -85,7 +85,7 @@ final class AllocationAdvisorTests: XCTestCase {
         XCTAssertNil(totals[RunnerMix(macOS: 2, linux: 5)], "16 cores do not fit beside the 4-core reserve")
         let best = totals.filter { $0.key != current }.max { $0.value > $1.value || ($0.value == $1.value && $0.key.total > $1.key.total) }
         XCTAssertEqual(best?.key, RunnerMix(macOS: 2, linux: 4))
-        XCTAssertEqual(history.coverage?.duration, 28 * 86400)
+        XCTAssertEqual(history.coverage?.duration, 28 * 86_400)
     }
 
     func testIdenticalRowsInAnotherOrderGiveIdenticalAdvice() {
@@ -171,7 +171,7 @@ final class AllocationAdvisorTests: XCTestCase {
         var rules = AllocationRules()
         let ledger = SyntheticHistory.ledger()
         let history = AllocationHistory(ledger: ledger, now: SyntheticHistory.end)
-        let validationMacJobs = history.measuredJobs(.macOS, in: DateInterval(start: SyntheticHistory.end.addingTimeInterval(-7 * 86400), end: SyntheticHistory.end))
+        let validationMacJobs = history.measuredJobs(.macOS, in: DateInterval(start: SyntheticHistory.end.addingTimeInterval(-7 * 86_400), end: SyntheticHistory.end))
         rules.minimumValidationJobs = validationMacJobs
         XCTAssertNotNil(AllocationAdvisor(rules: rules).advise(history, current: current, limits: SyntheticHistory.limits, fit: SyntheticHistory.capacity().fit).suggestion)
         rules.minimumValidationJobs = validationMacJobs + 1
@@ -182,22 +182,22 @@ final class AllocationAdvisorTests: XCTestCase {
 
     func testThresholdsOnBothSides() {
         let rules = AllocationRules()
-        XCTAssertTrue(rules.coverageIsSufficient(28 * 86400 - 3600))
-        XCTAssertFalse(rules.coverageIsSufficient(28 * 86400 - 3601))
+        XCTAssertTrue(rules.coverageIsSufficient(28 * 86_400 - 3_600))
+        XCTAssertFalse(rules.coverageIsSufficient(28 * 86_400 - 3_601))
         XCTAssertEqual(rules.baselineErrorLimit(observed: 100), 120)
-        XCTAssertEqual(rules.baselineErrorLimit(observed: 1303), 521)
+        XCTAssertEqual(rules.baselineErrorLimit(observed: 1_303), 521)
         XCTAssertEqual(rules.slowdownLimit(current: 100), 60)
-        XCTAssertEqual(rules.slowdownLimit(current: 1000), 250)
-        XCTAssertEqual(rules.minimumSaving(current: 1000, weeks: 1), 900)
-        XCTAssertEqual(rules.minimumSaving(current: 100_000, weeks: 1), 10000)
+        XCTAssertEqual(rules.slowdownLimit(current: 1_000), 250)
+        XCTAssertEqual(rules.minimumSaving(current: 1_000, weeks: 1), 900)
+        XCTAssertEqual(rules.minimumSaving(current: 100_000, weeks: 1), 10_000)
         XCTAssertEqual(AllocationRules.nearestRank(0.9, of: Array(1 ... 10).map(TimeInterval.init)), 9)
         XCTAssertEqual(AllocationRules.nearestRank(0.9, of: Array(1 ... 11).map(TimeInterval.init)), 10)
 
         let comparison = { (observed: TimeInterval, simulated: TimeInterval) in
             PoolComparison(pool: .linux, window: .training, jobs: 50, observedP90: observed, simulatedP90: simulated, errorLimit: rules.baselineErrorLimit(observed: observed))
         }
-        XCTAssertTrue(comparison(1303, 782).isWithinLimit)
-        XCTAssertFalse(comparison(1303, 781).isWithinLimit)
+        XCTAssertTrue(comparison(1_303, 782).isWithinLimit)
+        XCTAssertFalse(comparison(1_303, 781).isWithinLimit)
     }
 
     func testMinimumSavingOnBothSides() {
@@ -205,7 +205,7 @@ final class AllocationAdvisorTests: XCTestCase {
         let history = AllocationHistory(ledger: ledger, now: SyntheticHistory.end)
         let proposed = RunnerMix(macOS: 2, linux: 4)
         var cache = ReplayCache(history: history, turnaround: 60)
-        let validation = DateInterval(start: SyntheticHistory.end.addingTimeInterval(-7 * 86400), end: SyntheticHistory.end)
+        let validation = DateInterval(start: SyntheticHistory.end.addingTimeInterval(-7 * 86_400), end: SyntheticHistory.end)
         let training = DateInterval(start: SyntheticHistory.start, end: validation.start)
         let trainingPerWeek = ((cache.totalWait(current, in: training) - cache.totalWait(proposed, in: training)) / 3).rounded(.down)
         let validationSaved = cache.totalWait(current, in: validation) - cache.totalWait(proposed, in: validation)
@@ -221,7 +221,7 @@ final class AllocationAdvisorTests: XCTestCase {
     // MARK: Replay mechanics
 
     func testJobRunningAcrossTheCoverageStartKeepsItsSlot() {
-        let coverage = DateInterval(start: date("2031-05-01T00:00:00Z"), duration: 86400)
+        let coverage = DateInterval(start: date("2031-05-01T00:00:00Z"), duration: 86_400)
         let running = JobRecord.finished(id: 1, created: "2031-04-30T23:00:00Z", started: "2031-04-30T23:30:00Z", completed: "2031-05-01T01:00:00Z")
         let arriving = JobRecord.finished(id: 2, created: "2031-05-01T00:10:00Z", started: "2031-05-01T00:10:00Z", completed: "2031-05-01T00:20:00Z")
         let jobs = [running, arriving].compactMap { ReplayJob($0, coverage: coverage) }.sorted(by: ReplayJob.order)
@@ -235,34 +235,35 @@ final class AllocationAdvisorTests: XCTestCase {
     func testNothingStartsWhileThePoolIsUnavailableButRunningJobsFinish() {
         let base = date("2031-05-01T00:00:00Z")
         let jobs = [
-            ReplayJob(repository: "r", jobID: 1, arrival: base, duration: 3600, observedWait: 0),
-            ReplayJob(repository: "r", jobID: 2, arrival: base.addingTimeInterval(1800), duration: 600, observedWait: 0)
+            ReplayJob(repository: "r", jobID: 1, arrival: base, duration: 3_600, observedWait: 0),
+            ReplayJob(repository: "r", jobID: 2, arrival: base.addingTimeInterval(1_800), duration: 600, observedWait: 0)
         ]
-        let outage = DateInterval(start: base.addingTimeInterval(600), duration: 7200)
+        let outage = DateInterval(start: base.addingTimeInterval(600), duration: 7_200)
 
         let replay = PoolReplay(jobs: jobs, slots: 2, turnaround: 60, unavailable: [outage])
 
-        XCTAssertEqual(replay.outcomes.map(\.simulatedWait), [0, 7800 - 1800])
+        let expectedWaits: [TimeInterval] = [0, 7_800 - 1_800]
+        XCTAssertEqual(replay.outcomes.map(\.simulatedWait), expectedWaits)
     }
 
     func testUnavailabilityComesFromLifecycleIncludingUnseenStops() {
         let base = date("2031-05-01T00:00:00Z")
-        let span = DateInterval(start: base, duration: 10 * 3600)
+        let span = DateInterval(start: base, duration: 10 * 3_600)
         let event = { (kind: VirtualMachineLifecycleEvent.Kind, hours: Double) in
-            LifecycleRecord(date: base.addingTimeInterval(hours * 3600), pool: .linux, event: VirtualMachineLifecycleEvent(kind: kind, slot: nil, template: "t"))
+            LifecycleRecord(date: base.addingTimeInterval(hours * 3_600), pool: .linux, event: VirtualMachineLifecycleEvent(kind: kind, slot: nil, template: "t"))
         }
         let records = [event(.fleetStarted, -1), event(.fleetStopped, 2), event(.fleetStarted, 3), event(.started, 4), event(.fleetStarted, 6)]
 
         XCTAssertEqual(AllocationHistory.unavailable(records, within: span), [
-            DateInterval(start: base.addingTimeInterval(2 * 3600), duration: 3600),
-            DateInterval(start: base.addingTimeInterval(4 * 3600), duration: 2 * 3600)
+            DateInterval(start: base.addingTimeInterval(2 * 3_600), duration: 3_600),
+            DateInterval(start: base.addingTimeInterval(4 * 3_600), duration: 2 * 3_600)
         ])
         XCTAssertEqual(AllocationHistory.discontinuities(records, within: span), 1)
     }
 
     func testFiftyThousandJobsReplayQuickly() {
         let ledger = SyntheticHistory.ledger(bursts: { _ in (0 ..< 24).map { .init(hour: Double($0), macOS: 2, linux: 72) } })
-        XCTAssertGreaterThan(ledger.jobs.count, 49000)
+        XCTAssertGreaterThan(ledger.jobs.count, 49_000)
         let started = Date()
         _ = advise(ledger)
         XCTAssertLessThan(Date().timeIntervalSince(started), 20)
@@ -295,6 +296,9 @@ final class AllocationAdvisorTests: XCTestCase {
 
 private extension JobRecord {
     static func finished(id: Int, created: String, started: String, completed: String) -> JobRecord {
-        JobRecord(repository: "example-org/app", jobID: id, runID: id, runAttempt: 1, workflow: "CI", pool: .linux, ranHere: true, status: .completed, conclusion: "success", createdAt: date(created), startedAt: date(started), completedAt: date(completed), runnerName: "linux-template-1")
+        JobRecord(
+            repository: "example-org/app", jobID: id, runID: id, runAttempt: 1, workflow: "CI", pool: .linux, ranHere: true, status: .completed,
+            conclusion: "success", createdAt: date(created), startedAt: date(started), completedAt: date(completed), runnerName: "linux-template-1"
+        )
     }
 }

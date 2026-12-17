@@ -63,10 +63,10 @@ public struct ResourceHour: Codable, Equatable, Sendable {
     }
 
     static func start(of date: Date) -> Date {
-        Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 3600).rounded(.down) * 3600)
+        Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 3_600).rounded(.down) * 3_600)
     }
 
-    func hasSamePeaks(as other: ResourceHour) -> Bool {
+    func hasSamePeaks(as other: Self) -> Bool {
         (worstPressure, swapPeakBytes, cloneGrowthPeaks) == (other.worstPressure, other.swapPeakBytes, other.cloneGrowthPeaks)
     }
 

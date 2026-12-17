@@ -76,7 +76,7 @@ final class CapacityPolicyTests: XCTestCase {
     }
 
     func testSurplusOnOneDriveCannotCoverDeficitOnAnother() {
-        let external = StorageLocation(volume: "disk5s1", container: "disk5", containerFreeBytes: 3000 * .gib, volumeAvailableBytes: 3000 * .gib)
+        let external = StorageLocation(volume: "disk5s1", container: "disk5", containerFreeBytes: 3_000 * .gib, volumeAvailableBytes: 3_000 * .gib)
         let startup = StorageLocation(volume: "disk3s6", container: "disk3", containerFreeBytes: 20 * .gib, volumeAvailableBytes: 20 * .gib)
         let snapshot = HostSnapshot.dedicated(storage: [.virtualMachines: external, .cache: external, .startup: startup])
         let decision = policy.evaluate(snapshot, committed: [], proposed: [.linux])
@@ -86,8 +86,8 @@ final class CapacityPolicyTests: XCTestCase {
     }
 
     func testVolumeQuotaAppliesEvenWhenContainerHasSpace() {
-        let quota = StorageLocation(volume: "disk5s2", container: "disk5", containerFreeBytes: 3000 * .gib, volumeAvailableBytes: 40 * .gib)
-        let other = StorageLocation(volume: "disk5s1", container: "disk5", containerFreeBytes: 3000 * .gib, volumeAvailableBytes: 3000 * .gib)
+        let quota = StorageLocation(volume: "disk5s2", container: "disk5", containerFreeBytes: 3_000 * .gib, volumeAvailableBytes: 40 * .gib)
+        let other = StorageLocation(volume: "disk5s1", container: "disk5", containerFreeBytes: 3_000 * .gib, volumeAvailableBytes: 3_000 * .gib)
         let snapshot = HostSnapshot.dedicated(storage: [.virtualMachines: quota, .cache: other, .startup: .roomy])
         // The quota leaves 40 GiB, less than 24 GiB of Mac writes plus 20 GiB held free.
         let decision = policy.evaluate(snapshot, committed: [], proposed: [.mac])
@@ -185,7 +185,7 @@ extension GuestSpec {
 }
 
 extension StorageLocation {
-    static let roomy = StorageLocation(volume: "disk9s1", container: "disk9", containerFreeBytes: 4000 * .gib, volumeAvailableBytes: 4000 * .gib)
+    static let roomy = StorageLocation(volume: "disk9s1", container: "disk9", containerFreeBytes: 4_000 * .gib, volumeAvailableBytes: 4_000 * .gib)
 }
 
 extension RunningGuest {

@@ -9,14 +9,14 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
     private let shell: Shell
     private let tartPath: String?
     private let launchProcess: @Sendable (_ executable: String, _ arguments: [String], _ environment: [String: String]) throws -> ManualLaunch
-    private let activate: @Sendable (Int32) async -> Bool
+    private let activate: @Sendable (Int32) async -> WindowActivation
 
     /// `tartPath` replaces the located Tart, for fixtures only.
     public init(
         shell: Shell,
         tartPath: String? = nil,
         launchProcess: @escaping @Sendable (String, [String], [String: String]) throws -> ManualLaunch = TartManualMachineHost.detach,
-        activate: @escaping @Sendable (Int32) async -> Bool = TartManualMachineHost.activateWindow
+        activate: @escaping @Sendable (Int32) async -> WindowActivation = TartManualMachineHost.activateWindow
     ) {
         self.shell = shell
         self.tartPath = tartPath
@@ -65,7 +65,14 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
         guard let command = ManualMachineParsing.shutdownRequest(for: os) else {
             throw ManualMachineError.unavailable("Tartelet only asks macOS and Linux guests to shut down")
         }
-        try await tart(["exec", id.name] + command, library: id.library)
+        let output = try await tart(["exec", id.name] + command, library: id.library)
+        guard os == .linux else {
+            return
+        }
+        let answer = ShutdownAnswer(output: output) ?? .unanswered
+        guard answer == .accepted else {
+            throw ManualMachineError.unavailable(answer.reason)
+        }
     }
 
     public func bringForward(_ id: ManualMachineID) async throws {
@@ -75,8 +82,13 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
                 ? "No running Tart window was found for \(id.name)"
                 : "More than one Tart process claims \(id.name), so none is brought forward")
         }
-        guard await activate(match.pid) else {
-            throw ManualMachineError.unavailable("\(id.name) runs without a window to bring forward")
+        switch await activate(match.pid) {
+        case .requested:
+            return
+        case .declined:
+            throw ManualMachineError.refused(WindowActivation.declined.reason(for: id.name))
+        case let outcome:
+            throw ManualMachineError.unavailable(outcome.reason(for: id.name))
         }
     }
 
@@ -93,13 +105,103 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
         return ProcessLaunch(process)
     }
 
-    /// Activates an app only when it is a regular windowed app; a background process is never touched.
+    /// Asks macOS to bring forward the app of exactly this process, and only once Tart has made itself a regular
+    /// windowed app (it does so in `applicationDidFinishLaunching`; `--no-graphics` keeps it prohibited). Activation is
+    /// cooperative: Tartelet yields its own activation to that app, needing no automation or accessibility permission.
     @MainActor
-    public static func activateWindow(processID: Int32) async -> Bool {
-        guard let app = NSRunningApplication(processIdentifier: processID), app.activationPolicy == .regular else {
-            return false
+    public static func activateWindow(processID: Int32) async -> WindowActivation {
+        windowActivation(of: NSRunningApplication(processIdentifier: processID)) { app in
+            if let application = NSApp {
+                application.yieldActivation(to: app)
+            }
+            return app.activate(from: NSRunningApplication.current, options: [])
         }
-        return app.activate()
+    }
+
+    static func windowActivation<App: TartWindowApplication>(of app: App?, request: (App) -> Bool) -> WindowActivation {
+        guard let app else {
+            return .notInThisSession
+        }
+        guard app.isFinishedLaunching else {
+            return .stillOpening
+        }
+        guard app.activationPolicy == .regular else {
+            return .withoutWindow
+        }
+        return request(app) ? .requested : .declined
+    }
+}
+
+/// What macOS lists for a running app. `NSRunningApplication` provides it; tests use a plain value.
+protocol TartWindowApplication: AnyObject {
+    var isFinishedLaunching: Bool { get }
+    var activationPolicy: NSApplication.ActivationPolicy { get }
+}
+
+extension NSRunningApplication: TartWindowApplication {}
+
+public extension TartManualMachineHost {
+    enum WindowActivation: Equatable, Sendable {
+        /// macOS accepted the request to bring the guest's Tart app forward.
+        case requested
+        /// macOS lists no app for the process in this login session.
+        case notInThisSession
+        /// Tart has not finished launching and has no window yet.
+        case stillOpening
+        /// Tart runs as a background process, as it does with `--no-graphics` or VNC.
+        case withoutWindow
+        /// macOS declined to bring it forward.
+        case declined
+
+        func reason(for name: String) -> String {
+            switch self {
+            case .requested:
+                ""
+            case .notInThisSession:
+                "macOS lists no app for the Tart process of \(name) in this login session, so its window cannot be shown from here. "
+                    + "Show it from the Mac's own desktop session"
+            case .stillOpening:
+                "Tart is still opening the window of \(name). Try again in a moment"
+            case .withoutWindow:
+                "\(name) was started without a window (no graphics), so there is no desktop to show"
+            case .declined:
+                "macOS did not bring \(name) forward. Click Tart in the Dock to show it"
+            }
+        }
+    }
+
+    /// The Linux guest's one-line answer to a shutdown request.
+    enum ShutdownAnswer: String, Equatable, Sendable {
+        case accepted
+        /// An inhibitor lock, such as unsaved work or another logged-in user, held the shutdown off.
+        case busy
+        /// Neither systemd nor `sudo -n` lets the guest agent's user shut down without a password.
+        case denied
+        case unanswered
+
+        init?(output: String) {
+            let marker = "tartelet-shutdown: "
+            guard let line = output.split(separator: "\n").last(where: { $0.hasPrefix(marker) }),
+                  let answer = Self(rawValue: String(line.dropFirst(marker.count)).trimmingCharacters(in: .whitespaces)),
+                  answer != .unanswered else {
+                return nil
+            }
+            self = answer
+        }
+
+        var reason: String {
+            switch self {
+            case .accepted:
+                ""
+            case .busy:
+                "a program in the guest is holding off shutdown, such as unsaved work or another logged-in user. Finish it and try again"
+            case .denied:
+                "the guest's Tart agent user may not shut down without a password, through systemd or sudo -n. "
+                    + "Allow passwordless shutdown for that user in the guest"
+            case .unanswered:
+                "the guest gave no answer"
+            }
+        }
     }
 }
 
@@ -152,24 +254,44 @@ final class ProcessLaunch: ManualLaunch, @unchecked Sendable {
     }
 }
 
+/// One machine in `tart list --format json`.
+private struct TartListEntry: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case name = "Name"
+        case state = "State"
+    }
+
+    let name: String
+    let state: String
+}
+
 enum ManualMachineParsing {
     static func machines(fromTartList data: Data) -> [String: TartMachineState]? {
-        struct Entry: Decodable {
-            let Name: String
-            let State: String
-        }
-        guard let entries = try? JSONDecoder().decode([Entry].self, from: data) else {
+        guard let entries = try? JSONDecoder().decode([TartListEntry].self, from: data) else {
             return nil
         }
         var machines: [String: TartMachineState] = [:]
         for entry in entries {
-            guard let state = TartMachineState(rawValue: entry.State.lowercased()) else {
+            guard let state = TartMachineState(rawValue: entry.state.lowercased()) else {
                 return nil
             }
-            machines[entry.Name] = state
+            machines[entry.name] = state
         }
         return machines
     }
+
+    /// Runs in the guest's /bin/sh. The Tart agent runs unprivileged, so systemd may ask polkit for interactive
+    /// authentication; then the same request goes through `sudo -n`, which only uses a permission the guest already
+    /// grants and never prompts. `--check-inhibitors=yes` is required: systemd's default skips inhibitor locks for callers
+    /// without a terminal, which `tart exec` is. A busy guest is never asked twice.
+    static let linuxShutdown = """
+    answer() { echo "tartelet-shutdown: $1"; exit 0; }
+    reply=$(systemctl --no-ask-password --check-inhibitors=yes poweroff 2>&1) && answer accepted
+    case $reply in *nhibit*) answer busy ;; esac
+    reply=$(sudo -n systemctl --no-ask-password --check-inhibitors=yes poweroff 2>&1) && answer accepted
+    case $reply in *nhibit*) answer busy ;; esac
+    answer denied
+    """
 
     /// A request the guest's own system may decline, such as an app with unsaved work refusing to quit.
     static func shutdownRequest(for os: GuestOS?) -> [String]? {
@@ -177,7 +299,7 @@ enum ManualMachineParsing {
         case .macOS:
             ["osascript", "-e", "tell application \"System Events\" to shut down"]
         case .linux:
-            ["systemctl", "poweroff"]
+            ["sh", "-c", linuxShutdown]
         case .other, nil:
             nil
         }

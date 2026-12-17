@@ -1,6 +1,6 @@
-@testable import VirtualMachineData
 import Darwin
 import ShellData
+@testable import VirtualMachineData
 import VirtualMachineDomain
 import XCTest
 
@@ -31,7 +31,7 @@ final class HostProbeParsingTests: XCTestCase {
           500   400 /opt/homebrew/bin/tart list
         """
         let result = HostProbeParsing.virtualMachineProcesses(processes)
-        XCTAssertEqual(result.tartRunProcessIDs, [9052, 71325])
+        XCTAssertEqual(result.tartRunProcessIDs, [9_052, 71_325])
         XCTAssertEqual(result.virtualizationProcessCount, 1)
         XCTAssertEqual(result.otherGuests, [])
         XCTAssertEqual(result.unreadableProcessIDs, [])
@@ -40,7 +40,8 @@ final class HostProbeParsingTests: XCTestCase {
     // QEMU guests are found by QEMU's own options, whatever the executable is called.
     func testCountsQEMUGuestsByTheirArgumentsAndNotByExecutableName() {
         let processes = """
-          700   650 /Applications/Example VM.app/Contents/MacOS/Example -name guest -machine virt,gic-version=3 -accel hvf -cpu host -smp 6,sockets=1,cores=6,threads=1 -m 8192M -nodefaults -drive if=none,file=/tmp/a.qcow2
+          700   650 /Applications/Example VM.app/Contents/MacOS/Example -name guest -machine virt,gic-version=3 -accel hvf -cpu host \
+        -smp 6,sockets=1,cores=6,threads=1 -m 8192M -nodefaults -drive if=none,file=/tmp/a.qcow2
           710     1 /opt/homebrew/bin/qemu-system-aarch64 -M virt,accel=hvf -m 4G -smp cpus=2 -nographic
           720     1 /opt/homebrew/bin/qemu-system-aarch64 -machine virt -m size=2048 -nographic
           730     1 /usr/bin/ssh -accel-like-flag host
@@ -65,7 +66,7 @@ final class HostProbeParsingTests: XCTestCase {
         }
         let memory: [(String, UInt64?)] = [
             ("8192", 8 << 30), ("8192M", 8 << 30), ("8G", 8 << 30), ("8g", 8 << 30), ("size=8G", 8 << 30),
-            ("4G,slots=2,maxmem=16G", 16 << 30), ("1.5G", 1536 << 20), ("1T", 1 << 40), ("524288K", 512 << 20),
+            ("4G,slots=2,maxmem=16G", 16 << 30), ("1.5G", 1_536 << 20), ("1T", 1 << 40), ("524288K", 512 << 20),
             ("", nil), ("0", nil), ("lots", nil), ("8Q", nil), ("8G,shared=on", nil), ("99999999999999999999G", nil)
         ]
         for (value, expected) in memory {

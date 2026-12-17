@@ -61,7 +61,7 @@ enum HistoryFormat {
     }
 
     static func hours(_ seconds: TimeInterval) -> String {
-        String(format: "%.2f", seconds / 3600)
+        String(format: "%.2f", seconds / 3_600)
     }
 
     static func wait(_ seconds: TimeInterval?) -> String {
@@ -72,14 +72,14 @@ enum HistoryFormat {
         if total < 60 {
             return "\(total)s"
         }
-        if total < 3600 {
+        if total < 3_600 {
             return "\(total / 60)m \(total % 60)s"
         }
-        return "\(total / 3600)h \(total % 3600 / 60)m"
+        return "\(total / 3_600)h \(total % 3_600 / 60)m"
     }
 
     static func span(_ seconds: TimeInterval) -> String {
-        seconds < 2 * 24 * 3600 ? String(format: "%.1f hours", seconds / 3600) : String(format: "%.1f days", seconds / 86400)
+        seconds < 2 * 24 * 3_600 ? String(format: "%.1f hours", seconds / 3_600) : String(format: "%.1f days", seconds / 86_400)
     }
 
     static func spoken(_ pool: PoolHistory) -> String {

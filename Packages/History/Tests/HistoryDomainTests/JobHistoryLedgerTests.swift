@@ -40,19 +40,19 @@ final class JobHistoryLedgerTests: XCTestCase {
 
         let report = JobHistoryReport(ledger: ledger, now: now)
         let linux = try? XCTUnwrap(report[.linux].availability)
-        XCTAssertEqual(linux?.onlineSeconds, 7200)
-        XCTAssertEqual(linux?.guestSeconds, 3480 + 1620)
+        XCTAssertEqual(linux?.onlineSeconds, 7_200)
+        XCTAssertEqual(linux?.guestSeconds, 3_480 + 1_620)
         XCTAssertEqual(linux?.provisioningSeconds, 240)
         XCTAssertEqual(linux?.cleanupSeconds, 60)
-        XCTAssertEqual(linux?.heldSeconds, 1800)
-        XCTAssertEqual(linux?.offlineSeconds, 7200)
+        XCTAssertEqual(linux?.heldSeconds, 1_800)
+        XCTAssertEqual(linux?.offlineSeconds, 7_200)
         XCTAssertEqual(linux?.discontinuities, 0)
         let mac = try? XCTUnwrap(report[.macOS].availability)
         XCTAssertEqual(mac?.discontinuities, 1)
-        XCTAssertEqual(mac?.onlineSeconds, 1800)
+        XCTAssertEqual(mac?.onlineSeconds, 1_800)
         XCTAssertTrue(report.gaps.contains(.availabilityRecordedSince(date("2031-05-06T09:00:00Z"))))
         XCTAssertTrue(report.gaps.contains(.discontinuity(.macOS, 1)))
-        XCTAssertTrue(report.gaps.contains(.offline(.linux, 7200)))
+        XCTAssertTrue(report.gaps.contains(.offline(.linux, 7_200)))
     }
 
     func testExpiryKeepsTwentyEightDaysAndTheStateActiveAtTheBoundary() {

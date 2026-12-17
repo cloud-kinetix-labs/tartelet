@@ -236,7 +236,7 @@ enum ExampleStorage {
         case .ample:
             return [.virtualMachines: .roomy, .cache: .roomy, .startup: .roomy]
         case .separateDrives:
-            let vms = StorageLocation(volume: "disk5s1", container: "disk5", containerFreeBytes: 3289 * .gib, volumeAvailableBytes: 3289 * .gib)
+            let vms = StorageLocation(volume: "disk5s1", container: "disk5", containerFreeBytes: 3_289 * .gib, volumeAvailableBytes: 3_289 * .gib)
             let startup = StorageLocation(volume: "disk3s6", container: "disk3", containerFreeBytes: 62 * .gib, volumeAvailableBytes: 62 * .gib)
             return [.virtualMachines: vms, .cache: vms, .startup: startup]
         case let .shared(free):

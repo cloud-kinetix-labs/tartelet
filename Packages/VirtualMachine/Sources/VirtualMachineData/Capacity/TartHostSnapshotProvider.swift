@@ -155,6 +155,19 @@ private extension TartHostSnapshotProvider {
     }
 }
 
+/// One machine in `tart get --format json`.
+private struct TartGet: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case os = "OS"
+        case cpu = "CPU"
+        case memory = "Memory"
+    }
+
+    let os: String
+    let cpu: Int
+    let memory: UInt64
+}
+
 enum HostProbeParsing {
     static func memoryPressure(level: Int32) throws -> MemoryPressure {
         switch level {
@@ -170,15 +183,10 @@ enum HostProbeParsing {
     }
 
     static func guestSpec(fromTartGet data: Data) -> GuestSpec? {
-        struct TartGet: Decodable {
-            let OS: String
-            let CPU: Int
-            let Memory: UInt64
-        }
-        guard let value = try? JSONDecoder().decode(TartGet.self, from: data), let os = GuestOS(rawValue: value.OS) else {
+        guard let value = try? JSONDecoder().decode(TartGet.self, from: data), let os = GuestOS(rawValue: value.os) else {
             return nil
         }
-        return GuestSpec(os: os, cpuCount: value.CPU, memoryBytes: value.Memory << 20)
+        return GuestSpec(os: os, cpuCount: value.cpu, memoryBytes: value.memory << 20)
     }
 
     struct VirtualMachineProcesses: Equatable {
@@ -193,7 +201,13 @@ enum HostProbeParsing {
     /// Reads `ps -axo pid=,ppid=,args=`. Arguments are only parsed here, never logged or returned.
     static func virtualMachineProcesses(_ processList: String) -> VirtualMachineProcesses {
         var result = VirtualMachineProcesses()
-        var qemuProcesses: [(pid: Int32, parent: Int32, spec: GuestSpec?, name: String?)] = []
+        struct QEMUProcess {
+            let pid: Int32
+            let parent: Int32
+            let spec: GuestSpec?
+            let name: String?
+        }
+        var qemuProcesses: [QEMUProcess] = []
         for line in processList.split(separator: "\n") {
             let fields = line.split(separator: " ", maxSplits: 2)
             guard fields.count == 3, let pid = Int32(fields[0]), let parent = Int32(fields[1]) else {
@@ -205,7 +219,7 @@ enum HostProbeParsing {
             } else if arguments.count > 1, arguments[0].hasSuffix("/tart"), arguments[1] == "run" {
                 result.tartRunProcessIDs.append(pid)
             } else if isQEMU(arguments) {
-                qemuProcesses.append((pid, parent, qemuGuestSpec(arguments), qemuDisplayName(arguments)))
+                qemuProcesses.append(QEMUProcess(pid: pid, parent: parent, spec: qemuGuestSpec(arguments), name: qemuDisplayName(arguments)))
             }
         }
         // A launcher that stays the parent of its QEMU process repeats the same arguments; count the child only.
