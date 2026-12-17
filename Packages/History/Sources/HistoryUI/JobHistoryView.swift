@@ -2,23 +2,33 @@ import HistoryDomain
 import SwiftUI
 import VirtualMachineDomain
 
-/// The History pane: status, one row per pool and what evidence is missing. Sized for the
-/// 650 × 450 settings window. Importing is the only action; replay arrives with recommendations.
+/// The History pane: status, one row per pool and what evidence is missing, sized for the 650 × 450
+/// settings window. With an `AllocationReview`, Check allocation replays the history on demand.
 public struct JobHistoryView: View {
     private let history: JobHistory
+    private let allocation: AllocationReview?
+    @State private var showsAllocation = false
 
-    public init(history: JobHistory) {
+    public init(history: JobHistory, allocation: AllocationReview? = nil) {
         self.history = history
+        self.allocation = allocation
     }
 
     public var body: some View {
-        JobHistoryContent(
-            report: history.report,
-            isImporting: history.isImporting,
-            storageProblem: history.storageProblem
-        ) {
-            Task {
-                await history.importJobs()
+        Group {
+            if showsAllocation, let allocation {
+                AllocationReviewView(review: allocation) { showsAllocation = false }
+            } else {
+                JobHistoryContent(
+                    report: history.report,
+                    isImporting: history.isImporting,
+                    storageProblem: history.storageProblem,
+                    onCheckAllocation: allocation.map { _ in { showsAllocation = true } }
+                ) {
+                    Task {
+                        await history.importJobs()
+                    }
+                }
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -32,12 +42,20 @@ public struct JobHistoryContent: View {
     let report: JobHistoryReport
     let isImporting: Bool
     let storageProblem: String?
+    let onCheckAllocation: (() -> Void)?
     let onImport: () -> Void
 
-    public init(report: JobHistoryReport, isImporting: Bool, storageProblem: String?, onImport: @escaping () -> Void) {
+    public init(
+        report: JobHistoryReport,
+        isImporting: Bool,
+        storageProblem: String?,
+        onCheckAllocation: (() -> Void)? = nil,
+        onImport: @escaping () -> Void
+    ) {
         self.report = report
         self.isImporting = isImporting
         self.storageProblem = storageProblem
+        self.onCheckAllocation = onCheckAllocation
         self.onImport = onImport
     }
 
@@ -74,6 +92,11 @@ private extension JobHistoryContent {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityLabel("Importing")
+            }
+            if let onCheckAllocation {
+                Button("Check allocation", action: onCheckAllocation)
+                    .disabled(isImporting)
+                    .help("Replays this history through each mix the host fits. Nothing changes until you review and save.")
             }
             Button("Import from GitHub", action: onImport)
                 .disabled(isImporting)
