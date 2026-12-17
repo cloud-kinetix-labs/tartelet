@@ -2,7 +2,7 @@ import Foundation
 import GitHubDomain
 import NetworkingDomain
 
-private enum NetworkingGitHubClientError: LocalizedError {
+enum NetworkingGitHubClientError: LocalizedError {
     case organizationNameUnavailable
     case repositoryNameUnavailable
     case repositoryOwnerNameUnavailable
@@ -32,9 +32,9 @@ private enum NetworkingGitHubClientError: LocalizedError {
 }
 
 public final class NetworkingGitHubClient: GitHubClient {
-    private let baseURL = URL(string: "https://api.github.com")!
-    private let credentialsStore: GitHubCredentialsStore
-    private let networkingService: NetworkingService
+    let baseURL = URL(string: "https://api.github.com")!
+    let credentialsStore: GitHubCredentialsStore
+    let networkingService: NetworkingService
 
     public init(credentialsStore: GitHubCredentialsStore, networkingService: NetworkingService) {
         self.credentialsStore = credentialsStore
@@ -42,19 +42,9 @@ public final class NetworkingGitHubClient: GitHubClient {
     }
 
     public func getAppAccessToken(runnerScope: GitHubRunnerScope) async throws -> GitHubAppAccessToken {
-        let appInstallation = try await getAppInstallation(runnerScope: runnerScope)
-        let installationID = String(appInstallation.id)
-        let appID = String(appInstallation.appId)
-        let url = baseURL.appending(path: "/app/installations/\(installationID)/access_tokens")
-        guard let privateKey = credentialsStore.privateKey else {
-            throw NetworkingGitHubClientError.privateKeyUnavailable
-        }
-        let jwtToken = try GitHubJWTTokenFactory.makeJWTToken(privateKey: privateKey, appID: appID)
-        var request = URLRequest(url: url).addingBearerToken(jwtToken)
-        request.httpMethod = "POST"
-        return try await networkingService.load(
+        try await networkingService.load(
             IntermediateGitHubAppAccessToken.self,
-            from: request
+            from: try await accessTokenRequest(runnerScope: runnerScope, body: nil)
         ).map { parameters in
             GitHubAppAccessToken(parameters.value.token)
         }
@@ -91,6 +81,23 @@ public final class NetworkingGitHubClient: GitHubClient {
     }
 }
 
+extension NetworkingGitHubClient {
+    func accessTokenRequest(runnerScope: GitHubRunnerScope, body: Data?) async throws -> URLRequest {
+        let appInstallation = try await getAppInstallation(runnerScope: runnerScope)
+        let installationID = String(appInstallation.id)
+        let appID = String(appInstallation.appId)
+        let url = baseURL.appending(path: "/app/installations/\(installationID)/access_tokens")
+        guard let privateKey = credentialsStore.privateKey else {
+            throw NetworkingGitHubClientError.privateKeyUnavailable
+        }
+        let jwtToken = try GitHubJWTTokenFactory.makeJWTToken(privateKey: privateKey, appID: appID)
+        var request = URLRequest(url: url).addingBearerToken(jwtToken)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        return request
+    }
+}
+
 private extension NetworkingGitHubClient {
     private func getAppInstallation(runnerScope: GitHubRunnerScope) async throws -> GitHubAppInstallation {
         let url = baseURL.appending(path: "/app/installations")
@@ -118,7 +125,7 @@ private extension NetworkingGitHubClient {
     }
 }
 
-private extension URLRequest {
+extension URLRequest {
     func addingBearerToken(_ token: String) -> URLRequest {
         var mutableRequest = self
         mutableRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
