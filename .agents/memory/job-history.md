@@ -7,7 +7,13 @@ Package `Packages/History`: `HistoryDomain` (ledger, import, report, `JobHistory
 ## What is collected and kept
 
 - Lifecycle events per pool and slot (`VirtualMachineLifecycleEvent`): fleet start/stop, held (with reasons),
-  admitted, clone failed, started, exited, deleted. Stamped locally; never sent anywhere.
+  admitted, clone failed, started, runner launched, exited, deleted. Stamped locally; never sent anywhere.
+  `runnerLaunched` comes from `GitHubActionsRunnerSSHConnectionHandler(didLaunchRunner:)` after the guest's launch
+  acknowledgement; registration is still proved only by a job GitHub assigns.
+- Resource samples: `HostCapacityAdmission(observeSnapshot:)` hands every snapshot admission reads before a start to
+  `JobHistory.recordResources(ResourceSample(_:))`. Kept as hourly peaks (`ResourceHour`: worst pressure, swap, largest
+  managed clone growth per pool, unmeasured clones), saved only when a peak or the hour changes. Estimates (`read`)
+  are never sampled. These are lower bounds at starts, never complete peaks, and the pane says so.
 - GitHub job attempts, only on Import from the History pane: repository, job/run IDs, attempt, workflow name,
   labels-derived pool, status/conclusion, created/started/completed, runner name. No job name, steps, logs,
   commit, arguments or tokens. Jobs no pool can take are dropped.
@@ -31,8 +37,9 @@ Package `Packages/History`: `HistoryDomain` (ledger, import, report, `JobHistory
   both pools are counted in neither.
 - Figures cover only the period every participating repository was read completely (`report.coverage`).
 - Availability exists only since `recordingSince`. A fleet start without a recorded stop (quit or crash while
-  running) is a discontinuity and the gap counts as offline. Resource peaks (pressure, swap, disk growth) are not
-  measured; held reasons are the only resource evidence.
+  running) is a discontinuity and the gap counts as offline. Per pool the pane shows starts and medians of
+  provisioning (admitted → started), readiness (started → runner launched), recycle (exited → deleted), guests that
+  exited without a confirmed runner and hours not running.
 
 ## Tests
 
@@ -40,11 +47,15 @@ Package `Packages/History`: `HistoryDomain` (ledger, import, report, `JobHistory
   129-row sample (`Fixtures/anonymized-sample.json`: invented IDs, labels, workers and dates) and must give
   macOS 31 jobs / 5.91 h / 4m 34s / 14m 12s and Linux 43 / 3.38 h / 5m 22s / 21m 43s.
 - `TARTELET_HISTORY_SNAPSHOT_DIR=<dir>` makes `JobHistoryViewTests` write light/dark PNGs of synthetic data at
-  650 and 600 points wide.
+  the sheet's 600-point width. `TARTELET_SETTINGS_SNAPSHOT_DIR=<dir>` makes `SettingsUITests` write the review
+  sheet's History section and the Virtual Machines tab (650 × 450) from an isolated defaults suite and offline history.
+- Pressing SwiftUI buttons through `accessibilityPerformPress` does not work under `swift test` (the hosted
+  accessibility tree stays empty), so Cancel, Use and the SSH popover are not driven by tests.
 - Test JWT keys are generated per run; about one in 300 is rejected by Swift-JWT, so the helper keeps one that signs.
 
-## Not yet in the UI
+## Where it shows
 
-`JobHistoryView(history: Composers.jobHistory)` is not inserted anywhere. It belongs as a History tab of the
-capacity review sheet from ticket 04 (`CapacityReviewTab`), which needs `HistoryUI` added to `SettingsUI`'s
-dependencies and `JobHistory` passed down from `SettingsScene`.
+The History section is the fourth tab (`CapacityReviewTab.history`) of the Review Estimate sheet. `SettingsScene`
+takes `jobHistory:` and puts it in the environment; `CapacityEstimateSection` passes it into the sheet, which shows
+`JobHistoryView` in a `ScrollView` so its title, picker and Cancel/Use footer stay fixed. The sheet opens only when an
+estimate can be read (a readable template), so history is not reachable before a template is chosen.

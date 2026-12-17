@@ -1,3 +1,4 @@
+import HistoryDomain
 import Observation
 import SettingsDomain
 import SwiftUI
@@ -21,6 +22,7 @@ struct CapacityEstimateSection<SettingsStoreType: SettingsStore & Observable>: V
 
     @State private var state = CapacityReadingState.reading
     @State private var isReviewing = false
+    @Environment(JobHistory.self) private var history: JobHistory?
 
     private var counts: [RunnerPool: Int] {
         Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, settingsStore[pool: $0, \.numberOfVirtualMachines]) })
@@ -67,6 +69,7 @@ struct CapacityEstimateSection<SettingsStoreType: SettingsStore & Observable>: V
                 CapacityReviewSheet(estimate: estimate) { macOS, linux in
                     settingsStore.useCounts([.macOS: macOS, .linux: linux])
                 }
+                .environment(history)
             }
         }
     }

@@ -103,6 +103,7 @@
 "settings.capacity.tab.overview" = "Overview";
 "settings.capacity.tab.memory" = "Memory & Swap";
 "settings.capacity.tab.storage" = "VM Storage";
+"settings.capacity.tab.history" = "History";
 "settings.capacity.host" = "%d cores · %@ memory · memory pressure %@";
 "settings.capacity.host.external" = "guests from other apps: %d";
 "settings.capacity.column.resource" = "Resource";

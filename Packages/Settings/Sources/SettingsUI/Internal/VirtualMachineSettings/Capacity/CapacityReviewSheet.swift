@@ -1,11 +1,14 @@
+import HistoryDomain
+import HistoryUI
 import SwiftUI
 import VirtualMachineDomain
 
-/// The sheet's sections. A later section (such as History) adds a case here and a branch in `CapacityReviewSheet.body`.
+/// The sheet's sections. A later section adds a case here and a branch in `CapacityReviewSheet.body`.
 enum CapacityReviewTab: CaseIterable, Identifiable {
     case overview
     case memory
     case storage
+    case history
 
     var id: Self {
         self
@@ -19,6 +22,8 @@ enum CapacityReviewTab: CaseIterable, Identifiable {
             L10n.Settings.Capacity.Tab.memory
         case .storage:
             L10n.Settings.Capacity.Tab.storage
+        case .history:
+            L10n.Settings.Capacity.Tab.history
         }
     }
 }
@@ -31,6 +36,8 @@ struct CapacityReviewSheet: View {
     let onUse: (_ macOS: Int, _ linux: Int) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    /// Absent only where no history is provided, as in a host that renders the sheet alone.
+    @Environment(JobHistory.self) private var history: JobHistory?
     @State private var tab: CapacityReviewTab
     @State private var macOSCount: Int?
 
@@ -82,6 +89,16 @@ struct CapacityReviewSheet: View {
                     CapacityMemoryDetail(memory: estimate.memory)
                 case .storage:
                     CapacityStorageDetail(estimate: estimate)
+                case .history:
+                    ScrollView {
+                        if let history {
+                            JobHistoryView(history: history)
+                        } else {
+                            Text(L10n.Settings.Capacity.Tab.history)
+                                .foregroundStyle(.secondary)
+                                .padding(20)
+                        }
+                    }
                 }
             }
             .frame(maxHeight: .infinity)

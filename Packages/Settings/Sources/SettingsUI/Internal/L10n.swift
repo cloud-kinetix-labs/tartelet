@@ -173,6 +173,8 @@ internal enum L10n {
         internal static let memory = L10n.tr("Localizable", "settings.capacity.tab.memory", fallback: "Memory & Swap")
         /// VM Storage
         internal static let storage = L10n.tr("Localizable", "settings.capacity.tab.storage", fallback: "VM Storage")
+        /// History
+        internal static let history = L10n.tr("Localizable", "settings.capacity.tab.history", fallback: "History")
       }
       internal enum Host {
         /// guests from other apps: %d
