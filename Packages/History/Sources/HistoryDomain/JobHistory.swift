@@ -73,6 +73,15 @@ public final class JobHistory {
         refreshReport()
     }
 
+    /// Keeps the peaks of a snapshot admission already read. Takes no measurement of its own, and
+    /// saves only when a peak or the hour changes, so a start held for hours does not rewrite the file.
+    public func recordResources(_ sample: ResourceSample) {
+        if ledger.recordResources(sample, at: now()) {
+            persist()
+            refreshReport()
+        }
+    }
+
     public func importJobs() async {
         guard !isImporting else {
             return
@@ -91,6 +100,11 @@ public final class JobHistory {
         ledger.apply(result)
         persist()
         refreshReport()
+    }
+
+    /// What a replay reads, taken now; the replay itself runs on demand and away from the main actor.
+    public func allocationHistory() -> AllocationHistory {
+        AllocationHistory(ledger: ledger, now: now())
     }
 
     public func refreshReport() {

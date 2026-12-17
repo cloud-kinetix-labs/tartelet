@@ -103,6 +103,7 @@
 "settings.capacity.tab.overview" = "Overview";
 "settings.capacity.tab.memory" = "Memory & Swap";
 "settings.capacity.tab.storage" = "VM Storage";
+"settings.capacity.tab.history" = "History";
 "settings.capacity.host" = "%d cores · %@ memory · memory pressure %@";
 "settings.capacity.host.external" = "guests from other apps: %d";
 "settings.capacity.column.resource" = "Resource";
@@ -122,6 +123,7 @@
 "settings.capacity.cannot_suggest" = "Can't suggest a Linux count. %@";
 "settings.capacity.use" = "Use %@";
 "settings.capacity.cancel" = "Cancel";
+"settings.capacity.close" = "Close";
 "settings.capacity.memory.swap" = "Swap";
 "settings.capacity.memory.swap_used" = "Swap in use now";
 "settings.capacity.memory.swap_growth" = "Allowance for further growth";

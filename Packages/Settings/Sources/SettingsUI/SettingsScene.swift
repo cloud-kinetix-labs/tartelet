@@ -1,4 +1,5 @@
 import GitHubDomain
+import HistoryDomain
 import LoggingDomain
 import Observation
 import SettingsDomain
@@ -14,6 +15,7 @@ public struct SettingsScene<SettingsStoreType: SettingsStore & Observable>: Scen
     private let pools: VirtualMachinePools
     private let maximumLinuxCount: Int
     private let readCapacity: HostCapacityReader
+    private let jobHistory: JobHistory
     private let editor: VirtualMachineEditor
     private var isSettingsEnabled: Bool {
         !pools.isAnyStarted && !editor.isStarted
@@ -28,8 +30,10 @@ public struct SettingsScene<SettingsStoreType: SettingsStore & Observable>: Scen
         pools: VirtualMachinePools,
         maximumLinuxCount: Int,
         readCapacity: @escaping HostCapacityReader,
+        jobHistory: JobHistory,
         editor: VirtualMachineEditor
     ) {
+        self.jobHistory = jobHistory
         self.settingsStore = settingsStore
         self.gitHubCredentialsStore = gitHubCredentialsStore
         self.virtualMachineSSHCredentialsStores = virtualMachineSSHCredentialsStores
@@ -56,6 +60,7 @@ public struct SettingsScene<SettingsStoreType: SettingsStore & Observable>: Scen
                     !pools.fleet(pool).isStarted && !(pool == .macOS && editor.isStarted)
                 }
             )
+            .environment(jobHistory)
         }
     }
 }

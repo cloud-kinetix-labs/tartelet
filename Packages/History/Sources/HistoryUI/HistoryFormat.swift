@@ -99,6 +99,46 @@ enum HistoryFormat {
         return parts.joined(separator: ", ")
     }
 
+    static func spokenGuests(_ pool: PoolHistory) -> String {
+        guard let availability = pool.availability else {
+            return "\(pool.pool.title) guests: not recorded"
+        }
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .full
+        func spoken(_ seconds: TimeInterval?) -> String {
+            seconds.flatMap { formatter.string(from: $0) } ?? "not observed"
+        }
+        return [
+            "\(pool.pool.title) guests: \(availability.guestStarts) starts",
+            "median provisioning \(spoken(availability.medianProvisioning))",
+            "median time to a launched runner \(spoken(availability.medianReadiness))",
+            "median recycle \(spoken(availability.medianRecycle))",
+            "\(availability.unconfirmedLaunches) without a confirmed runner",
+            "\(hours(availability.offlineSeconds)) hours not running"
+        ].joined(separator: ", ")
+    }
+
+    static func bytes(_ value: UInt64) -> String {
+        String(format: "%.1f GiB", Double(value) / Double(1 << 30))
+    }
+
+    /// Sampled values are lower bounds: a peak between two starts is never seen.
+    static func resources(_ peaks: ResourcePeaks?) -> String {
+        guard let peaks else {
+            return "Resource peaks: no samples yet. They are taken only from the capacity check before each start."
+        }
+        let swap = peaks.swapPeakBytes.map(bytes) ?? "unread"
+        let growth = RunnerPool.allCases.map { pool in
+            "\(pool.title) \(peaks.cloneGrowthPeakBytes[pool].map(bytes) ?? "unmeasured")"
+        }.joined(separator: ", ")
+        var text = "Highest of \(peaks.samples) samples at starts, not complete peaks: pressure \(peaks.worstPressure.rawValue)"
+            + " · swap \(swap) · largest clone growth \(growth)."
+        if peaks.unmeasuredClones > 0 {
+            text += " \(peaks.unmeasuredClones) running clone readings could not be measured."
+        }
+        return text
+    }
+
     static func gap(_ gap: HistoryGap) -> String {
         switch gap {
         case .notImported:

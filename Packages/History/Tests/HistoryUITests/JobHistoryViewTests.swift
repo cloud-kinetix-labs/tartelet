@@ -9,10 +9,11 @@ import XCTest
 /// `TARTELET_HISTORY_SNAPSHOT_DIR` set, also writes PNGs of synthetic data for review.
 @MainActor
 final class JobHistoryViewTests: XCTestCase {
-    /// The settings window's content, and the capacity review sheet's content below its tab picker.
-    private let sizes = [NSSize(width: 650, height: 400), NSSize(width: 600, height: 340)]
+    /// The capacity review sheet's width, where the pane scrolls between the fixed picker and footer.
+    /// The height leaves room for every row and a few gaps; more gaps scroll.
+    private let sizes = [NSSize(width: 600, height: 560)]
 
-    func testEveryStateFitsTheSettingsWindowInLightAndDark() throws {
+    func testEveryStateFitsTheReviewSheetInLightAndDark() throws {
         for (name, report) in try reports() {
             for size in sizes {
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
@@ -28,6 +29,21 @@ final class JobHistoryViewTests: XCTestCase {
             }
             }
         }
+    }
+
+    func testResourceLineSaysSampledAndNamesWhatIsUnknown() {
+        XCTAssertTrue(HistoryFormat.resources(nil).contains("no samples yet"))
+        var ledger = JobHistoryLedger(host: "example-host", recordingSince: Date(timeIntervalSince1970: 0))
+        ledger.recordResources(
+            ResourceSample(pressure: .warning, swapUsedBytes: nil, cloneGrowthBytes: [.macOS: 3 << 30], unmeasuredClones: 1),
+            at: Date(timeIntervalSince1970: 3600)
+        )
+        let text = HistoryFormat.resources(JobHistoryReport(ledger: ledger, now: Date(timeIntervalSince1970: 7200)).resources)
+        XCTAssertEqual(
+            text,
+            "Highest of 1 samples at starts, not complete peaks: pressure warning · swap unread · largest clone growth "
+                + "macOS 3.0 GiB, Linux unmeasured. 1 running clone readings could not be measured."
+        )
     }
 
     func testFormatsMatchTheSampleNotation() {
@@ -79,9 +95,27 @@ final class JobHistoryViewTests: XCTestCase {
         }
         for job in jobs where job.ranHere {
             let slot = "guest-\(job.jobID)"
-            for (kind, date) in [(VirtualMachineLifecycleEvent.Kind.started, job.createdAt), (.exited, job.completedAt ?? job.createdAt)] {
+            let exited = job.completedAt ?? job.createdAt
+            for (kind, date) in [
+                (VirtualMachineLifecycleEvent.Kind.admitted, job.createdAt.addingTimeInterval(-40)),
+                (.started, job.createdAt),
+                (.runnerLaunched, job.createdAt.addingTimeInterval(Double(30 + job.jobID % 20))),
+                (.exited, exited),
+                (.deleted, exited.addingTimeInterval(12))
+            ] {
                 ledger.record(LifecycleRecord(date: date, pool: job.pool ?? .linux, event: VirtualMachineLifecycleEvent(kind: kind, slot: slot, template: "template")))
             }
+        }
+        for hour in 0 ..< 14 * 24 where hour % 5 == 0 {
+            ledger.recordResources(
+                ResourceSample(
+                    pressure: hour % 45 == 0 ? .warning : .normal,
+                    swapUsedBytes: UInt64(hour % 7) << 29,
+                    cloneGrowthBytes: [.macOS: UInt64(8 + hour % 9) << 30, .linux: UInt64(3 + hour % 5) << 30],
+                    unmeasuredClones: 0
+                ),
+                at: start.addingTimeInterval(Double(hour) * 3600)
+            )
         }
         ledger.apply(JobImport(
             date: now,

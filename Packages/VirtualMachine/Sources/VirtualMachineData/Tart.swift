@@ -27,12 +27,27 @@ public struct Tart {
         if !FileManager.default.fileExists(atPath: cacheFolder.path) {
             try FileManager.default.createDirectory(atPath: cacheFolder.path, withIntermediateDirectories: true)
         }
-        var runArgs =  ["run", "--dir=cache:\(cacheFolder.path())"]
-        if let tartRunOptions = ProcessInfo.processInfo.environment["TARTELET_RUN_OPTIONS"] {
-            runArgs.append(tartRunOptions)
+        let runHelp = try? await executeCommand(withArguments: ["run", "--help"])
+        try await executeCommand(withArguments: Self.runArguments(
+            name: name,
+            cacheFolder: cacheFolder,
+            runHelp: runHelp,
+            extraOptions: ProcessInfo.processInfo.environment["TARTELET_RUN_OPTIONS"]
+        ))
+    }
+
+    /// A runner guest runs workflow code it does not trust, so it never shares the host's clipboard.
+    /// Tart shares it by default; a Tart too old to offer `--no-clipboard` gets no option it would reject.
+    static func runArguments(name: String, cacheFolder: URL, runHelp: String?, extraOptions: String?) -> [String] {
+        var arguments = ["run", "--dir=cache:\(cacheFolder.path())"]
+        if runHelp?.contains("--no-clipboard") == true {
+            arguments.append("--no-clipboard")
         }
-        runArgs.append(name)
-        try await executeCommand(withArguments: runArgs)
+        if let extraOptions {
+            arguments.append(extraOptions)
+        }
+        arguments.append(name)
+        return arguments
     }
 
     public func delete(name: String) async throws {

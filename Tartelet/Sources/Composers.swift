@@ -24,7 +24,14 @@ enum Composers {
             homeProvider: SettingsTartHomeProvider(settingsStore: settingsStore),
             shell: ProcessShell()
         ),
-        logger: logger(subsystem: "HostCapacityAdmission")
+        logger: logger(subsystem: "HostCapacityAdmission"),
+        // History keeps the peaks of the snapshots admission reads anyway; nothing extra is measured.
+        observeSnapshot: { snapshot in
+            let sample = ResourceSample(snapshot)
+            Task { @MainActor in
+                jobHistory.recordResources(sample)
+            }
+        }
     )
 
     /// The Linux count is capped by the host's cores so a mistyped count cannot create unbounded start tasks;
@@ -146,7 +153,13 @@ private extension Composers {
                             configuration: SettingsGitHubActionsRunnerConfiguration(
                                 settingsStore: settingsStore,
                                 pool: pool
-                            )
+                            ),
+                            didLaunchRunner: { name in
+                                Task { @MainActor in
+                                    let template = settingsStore[pool: pool, \.virtualMachine].name
+                                    jobHistory.record(VirtualMachineLifecycleEvent(kind: .runnerLaunched, slot: name, template: template), pool: pool)
+                                }
+                            }
                         )
                     ])
                 )

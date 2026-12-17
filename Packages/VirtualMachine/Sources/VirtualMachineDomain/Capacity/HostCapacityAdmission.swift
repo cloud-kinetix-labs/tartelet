@@ -38,6 +38,7 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission {
     private let logger: Logger
     private let sleep: @Sendable (Duration) async throws -> Void
     private let recheckInterval: Duration
+    private let observeSnapshot: @Sendable (HostSnapshot) -> Void
     private var reservations: [String: (claim: AdmissionClaim, guest: ManagedGuest)] = [:]
 
     var reservedSlots: [String] {
@@ -49,8 +50,10 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission {
         policy: CapacityPolicy = CapacityPolicy(),
         logger: Logger,
         recheckInterval: Duration = .seconds(30),
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        observeSnapshot: @escaping @Sendable (HostSnapshot) -> Void = { _ in }
     ) {
+        self.observeSnapshot = observeSnapshot
         self.snapshotProvider = snapshotProvider
         self.policy = policy
         self.logger = logger
@@ -72,6 +75,7 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission {
             let spec: GuestSpec?
             do {
                 let snapshot = try await snapshotProvider.snapshot(template: template)
+                observeSnapshot(snapshot)
                 // No suspension between evaluating and reserving, so concurrent starts see each other's reservations.
                 let committed = reservations.filter { $0.key != slot }.map(\.value.guest)
                 decision = policy.evaluate(snapshot, committed: committed, proposed: [snapshot.template])

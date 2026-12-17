@@ -19,10 +19,45 @@ public struct JobHistoryLedger: Codable, Equatable, Sendable {
     /// The single contiguous period of each repository that was read completely.
     public internal(set) var coverage: [String: DateInterval] = [:]
     public internal(set) var lastImport: ImportSummary?
+    /// Hourly peaks of the snapshots admission read before starts, oldest first.
+    public internal(set) var resources: [ResourceHour] = []
+
+    private enum CodingKeys: String, CodingKey {
+        case host, recordingSince, jobs, lifecycle, coverage, lastImport, resources
+    }
 
     public init(host: String, recordingSince: Date) {
         self.host = host
         self.recordingSince = recordingSince
+    }
+
+    /// Files saved before resource samples existed have no `resources` key.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        host = try container.decode(String.self, forKey: .host)
+        recordingSince = try container.decode(Date.self, forKey: .recordingSince)
+        jobs = try container.decode([JobRecord].self, forKey: .jobs)
+        lifecycle = try container.decode([LifecycleRecord].self, forKey: .lifecycle)
+        coverage = try container.decode([String: DateInterval].self, forKey: .coverage)
+        lastImport = try container.decodeIfPresent(ImportSummary.self, forKey: .lastImport)
+        resources = try container.decodeIfPresent([ResourceHour].self, forKey: .resources) ?? []
+    }
+
+    /// Returns whether a peak or the hour changed, so a caller can skip saving a sample that adds only a count.
+    @discardableResult
+    public mutating func recordResources(_ sample: ResourceSample, at date: Date) -> Bool {
+        let hour = ResourceHour.start(of: date)
+        if let index = resources.lastIndex(where: { $0.hour == hour }) {
+            let before = resources[index]
+            resources[index].add(sample, at: date)
+            return !resources[index].hasSamePeaks(as: before)
+        } else {
+            var entry = ResourceHour(hour: hour, at: date)
+            entry.add(sample, at: date)
+            resources.append(entry)
+            resources.sort { $0.hour < $1.hour }
+            return true
+        }
     }
 
     public mutating func record(_ record: LifecycleRecord) {
@@ -89,6 +124,7 @@ public struct JobHistoryLedger: Codable, Equatable, Sendable {
             }
             return DateInterval(start: max(interval.start, cutoff), end: interval.end)
         }
+        resources.removeAll { $0.last < cutoff }
         recordingSince = max(recordingSince, cutoff)
     }
 

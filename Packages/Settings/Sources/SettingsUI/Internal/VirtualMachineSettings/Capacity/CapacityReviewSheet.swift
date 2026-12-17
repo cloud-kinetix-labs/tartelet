@@ -1,11 +1,14 @@
+import HistoryDomain
+import HistoryUI
 import SwiftUI
 import VirtualMachineDomain
 
-/// The sheet's sections. A later section (such as History) adds a case here and a branch in `CapacityReviewSheet.body`.
+/// The sheet's sections. A later section adds a case here and a branch in `CapacityReviewSheet.body`.
 enum CapacityReviewTab: CaseIterable, Identifiable {
     case overview
     case memory
     case storage
+    case history
 
     var id: Self {
         self
@@ -19,6 +22,8 @@ enum CapacityReviewTab: CaseIterable, Identifiable {
             L10n.Settings.Capacity.Tab.memory
         case .storage:
             L10n.Settings.Capacity.Tab.storage
+        case .history:
+            L10n.Settings.Capacity.Tab.history
         }
     }
 }
@@ -28,14 +33,23 @@ enum CapacityReviewTab: CaseIterable, Identifiable {
 /// The title, section picker and footer stay fixed; only the section's content scrolls.
 struct CapacityReviewSheet: View {
     let estimate: CapacityEstimate
+    let allocation: AllocationReview?
     let onUse: (_ macOS: Int, _ linux: Int) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    /// Absent only where no history is provided, as in a host that renders the sheet alone.
+    @Environment(JobHistory.self) private var history: JobHistory?
     @State private var tab: CapacityReviewTab
     @State private var macOSCount: Int?
 
-    init(estimate: CapacityEstimate, tab: CapacityReviewTab = .overview, onUse: @escaping (_ macOS: Int, _ linux: Int) -> Void) {
+    init(
+        estimate: CapacityEstimate,
+        tab: CapacityReviewTab = .overview,
+        allocation: AllocationReview? = nil,
+        onUse: @escaping (_ macOS: Int, _ linux: Int) -> Void
+    ) {
         self.estimate = estimate
+        self.allocation = allocation
         self.onUse = onUse
         _tab = State(initialValue: tab)
     }
@@ -82,13 +96,29 @@ struct CapacityReviewSheet: View {
                     CapacityMemoryDetail(memory: estimate.memory)
                 case .storage:
                     CapacityStorageDetail(estimate: estimate)
+                case .history:
+                    ScrollView {
+                        if let history {
+                            JobHistoryView(history: history, allocation: allocation)
+                        } else {
+                            Text(L10n.Settings.Capacity.Tab.history)
+                                .foregroundStyle(.secondary)
+                                .padding(20)
+                        }
+                    }
                 }
             }
             .frame(maxHeight: .infinity)
             Divider()
-            footer
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
+            Group {
+                if tab == .history {
+                    historyFooter
+                } else {
+                    footer
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
         .frame(width: 600, height: 440)
     }
@@ -106,6 +136,17 @@ private extension CapacityReviewSheet {
             summary += " · " + L10n.Settings.Capacity.Host.external(count)
         }
         return summary
+    }
+
+    /// History saves through its own review, so the estimate's mix and Use stay out of it, and its
+    /// Return and Escape belong to that review.
+    var historyFooter: some View {
+        HStack {
+            Spacer()
+            Button(L10n.Settings.Capacity.close) {
+                dismiss()
+            }
+        }
     }
 
     var footer: some View {

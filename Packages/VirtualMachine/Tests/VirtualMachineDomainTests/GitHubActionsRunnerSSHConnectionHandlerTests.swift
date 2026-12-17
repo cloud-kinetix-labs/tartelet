@@ -18,6 +18,28 @@ final class GitHubActionsRunnerSSHConnectionHandlerTests: XCTestCase {
         XCTAssertEqual(fixture.record("sudo")?.trimmed, "-n shutdown -h now")
     }
 
+    func testOnlyAnAcknowledgedLaunchIsReportedAsReady() async throws {
+        let fixture = try GuestFixture(system: .linux)
+        try fixture.installRunner(.preinstalled)
+        let launched = Recorder<String>()
+        var configuration = FakeRunnerConfiguration()
+        configuration.pool = .linux
+        let handler = GitHubActionsRunnerSSHConnectionHandler(
+            logger: FakeLogger(),
+            client: FakeGitHubClient(),
+            credentialsStore: FakeGitHubCredentialsStore(),
+            configuration: configuration,
+            didLaunchRunner: { launched.append($0) }
+        )
+        try await handler.didConnect(to: virtualMachine, through: GuestFixtureSSHConnection(fixture: fixture))
+        XCTAssertEqual(launched.values, ["trial-template-1"])
+
+        let silent = GuestFixtureSSHConnection(fixture: fixture)
+        silent.stdoutOverride = "launched?\n"
+        try? await handler.didConnect(to: virtualMachine, through: silent)
+        XCTAssertEqual(launched.values, ["trial-template-1"], "an unacknowledged launch is not readiness")
+    }
+
     func testLinuxGuestLaunchesDetachedUserServiceWithLinuxPackage() async throws {
         for machine in ["aarch64", "arm64"] {
             let fixture = try GuestFixture(system: .linux, unameMachine: machine)

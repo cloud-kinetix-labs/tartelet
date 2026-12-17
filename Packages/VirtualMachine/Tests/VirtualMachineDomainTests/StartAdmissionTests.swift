@@ -89,6 +89,29 @@ final class StartAdmissionTests: XCTestCase {
         let reserved = await admission.reservedSlots
         XCTAssertEqual(reserved, ["fleet-1"])
     }
+
+    func testEveryCapacityCheckHandsItsSnapshotToTheObserverOnly() async throws {
+        var pressured = HostSnapshot.dedicated()
+        pressured.memoryPressure = .warning
+        let observed = Recorder<MemoryPressure>()
+        let provider = FakeSnapshotProvider(pressured)
+        let admission = HostCapacityAdmission(
+            snapshotProvider: provider,
+            logger: SilentLogger(),
+            sleep: { _ in try await Task.sleep(for: .milliseconds(2)) },
+            observeSnapshot: { observed.append($0.memoryPressure) }
+        )
+        let start = Task { try await admission.admit(slot: "fleet-1") }
+        try await waitUntil { await provider.calls >= 2 }
+        await provider.set(.dedicated())
+        _ = try await start.value
+        let calls = await provider.calls
+        XCTAssertEqual(observed.values.count, calls)
+        XCTAssertEqual(observed.values.first, .warning)
+        XCTAssertEqual(observed.values.suffix(2), [.normal, .normal])
+        _ = try await admission.read(templates: [RunnerPool.macOS: "template"])
+        XCTAssertEqual(observed.values.count, calls, "an estimate is not a start and is not sampled")
+    }
 }
 
 actor FakeSnapshotProvider: HostSnapshotProvider {

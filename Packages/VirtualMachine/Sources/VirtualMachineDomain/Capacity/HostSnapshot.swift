@@ -35,7 +35,7 @@ public enum GuestInventory: Equatable, Sendable {
     case unknown(String)
 }
 
-public enum MemoryPressure: String, Sendable {
+public enum MemoryPressure: String, Codable, Sendable {
     case normal
     case warning
     case critical
