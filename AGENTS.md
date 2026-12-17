@@ -4,6 +4,8 @@ macOS menu bar app that runs GitHub Actions jobs in ephemeral Tart virtual machi
 
 Build, test, lint, the read-only host capacity probe and the macOS/Linux runner pool entry points: `.agents/memory/build-and-test.md`.
 
+Job history (what is collected, retention, GitHub access, data limits, where the History pane plugs in): `.agents/memory/job-history.md`.
+
 ## Traps
 
 - The runner tests in `Packages/VirtualMachine/Tests` execute the generated start command in a real local zsh or bash with stubbed `uname`, `curl`, `sudo`, `open` and `systemd-run`. That command ends with `sudo -n shutdown -h now`. A system `/etc/zshenv` that resets `PATH` (nix-darwin does) makes zsh use the host's real tools, so `GuestFixture` refuses to run unless every stub wins, under `-c` and under a shebang. Never weaken that check.
