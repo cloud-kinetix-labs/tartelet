@@ -1,3 +1,4 @@
+import AppKit
 import ShellDomain
 @testable import VirtualMachineData
 import VirtualMachineDomain
@@ -26,7 +27,7 @@ final class ManualMachineHostTests: XCTestCase {
 
     func testShutdownIsAskedOfTheGuestSystemAndNeverOfTart() async throws {
         let shell = RecordingShell()
-        let host = TartManualMachineHost(shell: shell, launchProcess: { _, _, _ in StubLaunch() }, activate: { _ in true })
+        let host = TartManualMachineHost(shell: shell, launchProcess: { _, _, _ in StubLaunch() }, activate: { _ in .requested })
         let id = ManualMachineID(library: "/tmp/library", name: "desk")
         try await host.requestShutdown(id, os: .linux)
         try await host.requestShutdown(id, os: .macOS)
@@ -40,10 +41,38 @@ final class ManualMachineHostTests: XCTestCase {
         } catch {}
     }
 
+    func testShowWindowDecidesFromTheAppMacOSListsForThatProcess() {
+        let regular = FakeWindowApp(isFinishedLaunching: true, activationPolicy: .regular)
+        var requested: [ObjectIdentifier] = []
+        func decide(_ app: FakeWindowApp?, accepts: Bool = true) -> TartManualMachineHost.WindowActivation {
+            TartManualMachineHost.windowActivation(of: app) { requested.append(ObjectIdentifier($0)); return accepts }
+        }
+        XCTAssertEqual(decide(nil), .notInThisSession)
+        XCTAssertEqual(decide(FakeWindowApp(isFinishedLaunching: false, activationPolicy: .prohibited)), .stillOpening)
+        XCTAssertEqual(decide(FakeWindowApp(isFinishedLaunching: true, activationPolicy: .prohibited)), .withoutWindow)
+        XCTAssertEqual(decide(FakeWindowApp(isFinishedLaunching: true, activationPolicy: .accessory)), .withoutWindow)
+        XCTAssertTrue(requested.isEmpty, "only a regular, launched app is ever asked to come forward")
+        XCTAssertEqual(decide(regular), .requested)
+        XCTAssertEqual(decide(regular), .requested, "a repeated Show asks again")
+        XCTAssertEqual(decide(regular, accepts: false), .declined)
+        XCTAssertEqual(requested, Array(repeating: ObjectIdentifier(regular), count: 3))
+        let reasons = [.notInThisSession, .stillOpening, .withoutWindow, .declined].map { TartManualMachineHost.WindowActivation.reason($0)(for: "desk") }
+        XCTAssertEqual(Set(reasons).count, 4, "each outcome has its own explanation")
+        XCTAssertFalse(reasons[0].contains("without a window"), "an unlisted process is not reported as a guest without a desktop")
+    }
+
+    func testShutdownAnswersAreReadOnlyFromTheMarkedLine() {
+        XCTAssertEqual(TartManualMachineHost.ShutdownAnswer(output: "noise\ntartelet-shutdown: accepted\n"), .accepted)
+        XCTAssertEqual(TartManualMachineHost.ShutdownAnswer(output: "tartelet-shutdown: busy"), .busy)
+        XCTAssertEqual(TartManualMachineHost.ShutdownAnswer(output: "tartelet-shutdown: denied\n"), .denied)
+        XCTAssertNil(TartManualMachineHost.ShutdownAnswer(output: "accepted"))
+        XCTAssertNil(TartManualMachineHost.ShutdownAnswer(output: ""))
+    }
+
     func testLaunchKeepsTheClipboardOffAndUsesTheMachinesOwnLibrary() async throws {
         let shell = RecordingShell(runHelp: "  --no-clipboard  Disable clipboard sharing")
         let launches = LaunchRecorder()
-        let host = TartManualMachineHost(shell: shell, launchProcess: { launches.append($1, $2); return StubLaunch() }, activate: { _ in true })
+        let host = TartManualMachineHost(shell: shell, launchProcess: { launches.append($1, $2); return StubLaunch() }, activate: { _ in .requested })
         try await host.launch(ManualMachineID(library: "/tmp/library", name: "desk"))
         XCTAssertEqual(launches.values.map(\.arguments), [["run", "--no-clipboard", "desk"]])
         XCTAssertEqual(launches.values.first?.environment, ["TART_HOME": "/tmp/library"])
@@ -52,7 +81,7 @@ final class ManualMachineHostTests: XCTestCase {
     func testLaunchIsRefusedWhenTartCannotKeepTheClipboardPrivate() async throws {
         for help in ["", "  --no-graphics  Don't open a UI window"] {
             let launches = LaunchRecorder()
-            let host = TartManualMachineHost(shell: RecordingShell(runHelp: help), launchProcess: { launches.append($1, $2); return StubLaunch() }, activate: { _ in true })
+            let host = TartManualMachineHost(shell: RecordingShell(runHelp: help), launchProcess: { launches.append($1, $2); return StubLaunch() }, activate: { _ in .requested })
             do {
                 _ = try await host.launch(ManualMachineID(library: "/tmp/library", name: "desk"))
                 XCTFail("a launch that could share the clipboard must be refused")
@@ -101,6 +130,9 @@ private final class RecordingShell: Shell, @unchecked Sendable {
         if executablePath == "/usr/bin/which" || executablePath.hasSuffix("/sh") || executablePath.hasSuffix("/zsh") {
             return "/opt/test/bin/tart\n"
         }
+        if arguments.first == "exec" {
+            return "tartelet-shutdown: accepted\n"
+        }
         return arguments == ["run", "--help"] ? runHelp : ""
     }
 }
@@ -115,6 +147,16 @@ private final class LaunchRecorder: @unchecked Sendable {
 
     func append(_ arguments: [String], _ environment: [String: String]) {
         lock.withLock { stored.append((arguments, environment)) }
+    }
+}
+
+private final class FakeWindowApp: TartWindowApplication {
+    let isFinishedLaunching: Bool
+    let activationPolicy: NSApplication.ActivationPolicy
+
+    init(isFinishedLaunching: Bool, activationPolicy: NSApplication.ActivationPolicy) {
+        self.isFinishedLaunching = isFinishedLaunching
+        self.activationPolicy = activationPolicy
     }
 }
 
