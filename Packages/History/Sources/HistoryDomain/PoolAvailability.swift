@@ -13,17 +13,37 @@ public struct PoolAvailability: Equatable, Sendable {
     public private(set) var heldSeconds: TimeInterval = 0
     /// Starts of a pool that was never seen stopping, as when the app quit or crashed with it running.
     public private(set) var discontinuities = 0
+    public private(set) var guestStarts = 0
+    /// Guests whose runner acknowledged its launch.
+    public private(set) var runnerLaunches = 0
+    /// Guests that exited without acknowledging a runner launch.
+    public private(set) var unconfirmedLaunches = 0
+    public private(set) var cloneFailures = 0
+    public private(set) var deleteFailures = 0
+    /// Admission to running guest: clone and boot.
+    public private(set) var medianProvisioning: TimeInterval?
+    /// Running guest to acknowledged runner launch: SSH, setup and runner install.
+    public private(set) var medianReadiness: TimeInterval?
+    /// Exit to confirmed deletion, before the slot can be admitted again.
+    public private(set) var medianRecycle: TimeInterval?
 
     private struct SlotState {
         var heldAt: Date?
         var admittedAt: Date?
         var startedAt: Date?
         var exitedAt: Date?
+        var launched = false
     }
 
     init(_ records: [LifecycleRecord], span: DateInterval) {
         var onlineSince: Date?
         var lastDate: Date?
+        var provisioning: [TimeInterval] = []
+        var readiness: [TimeInterval] = []
+        var recycle: [TimeInterval] = []
+        func within(_ date: Date) -> Bool {
+            span.contains(date)
+        }
         var slots: [String: SlotState] = [:]
         func add(_ keyPath: WritableKeyPath<Self, TimeInterval>, from start: Date?, to end: Date) {
             guard let start else {
@@ -60,16 +80,46 @@ public struct PoolAvailability: Equatable, Sendable {
                 slots[slot]?.admittedAt = date
             case .cloneFailed:
                 slots[slot]?.admittedAt = nil
+                if within(date) {
+                    cloneFailures += 1
+                }
             case .started:
                 add(\.provisioningSeconds, from: slots[slot]?.admittedAt, to: date)
+                if within(date) {
+                    guestStarts += 1
+                    if let admittedAt = slots[slot]?.admittedAt {
+                        provisioning.append(date.timeIntervalSince(admittedAt))
+                    }
+                }
                 slots[slot, default: SlotState()].admittedAt = nil
                 slots[slot]?.startedAt = date
+                slots[slot]?.launched = false
+            case .runnerLaunched:
+                if let startedAt = slots[slot]?.startedAt, slots[slot]?.launched == false {
+                    slots[slot]?.launched = true
+                    if within(date) {
+                        runnerLaunches += 1
+                        readiness.append(date.timeIntervalSince(startedAt))
+                    }
+                }
             case .exited:
                 add(\.guestSeconds, from: slots[slot]?.startedAt, to: date)
+                if within(date), slots[slot]?.startedAt != nil, slots[slot]?.launched == false {
+                    unconfirmedLaunches += 1
+                }
                 slots[slot, default: SlotState()].startedAt = nil
+                slots[slot]?.launched = false
                 slots[slot]?.exitedAt = date
             case .deleted, .deleteFailed:
                 add(\.cleanupSeconds, from: slots[slot]?.exitedAt, to: date)
+                if within(date) {
+                    if let exitedAt = slots[slot]?.exitedAt {
+                        recycle.append(date.timeIntervalSince(exitedAt))
+                    }
+                    if record.event.kind == .deleteFailed {
+                        deleteFailures += 1
+                    }
+                }
                 slots[slot]?.exitedAt = nil
             }
             lastDate = date
@@ -78,5 +128,8 @@ public struct PoolAvailability: Equatable, Sendable {
             closeAll(at: span.end)
         }
         offlineSeconds = max(0, span.duration - onlineSeconds)
+        medianProvisioning = PoolHistory.nearestRank(0.5, of: provisioning.sorted())
+        medianReadiness = PoolHistory.nearestRank(0.5, of: readiness.sorted())
+        medianRecycle = PoolHistory.nearestRank(0.5, of: recycle.sorted())
     }
 }

@@ -73,6 +73,15 @@ public final class JobHistory {
         refreshReport()
     }
 
+    /// Keeps the peaks of a snapshot admission already read. Takes no measurement of its own, and
+    /// saves only when a peak or the hour changes, so a start held for hours does not rewrite the file.
+    public func recordResources(_ sample: ResourceSample) {
+        if ledger.recordResources(sample, at: now()) {
+            persist()
+            refreshReport()
+        }
+    }
+
     public func importJobs() async {
         guard !isImporting else {
             return

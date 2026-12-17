@@ -21,6 +21,8 @@ public struct JobHistoryReport: Equatable, Sendable {
     public let pools: [PoolHistory]
     /// Why the figures are incomplete, most fundamental first.
     public let gaps: [HistoryGap]
+    /// Peaks among resource samples taken before starts in the period; nil when none were taken.
+    public let resources: ResourcePeaks?
 
     public subscript(pool: RunnerPool) -> PoolHistory {
         pools.first { $0.pool == pool } ?? PoolHistory(pool: pool)
@@ -40,6 +42,7 @@ public struct JobHistoryReport: Equatable, Sendable {
             history.availability = availabilitySpan.map { PoolAvailability(ledger.lifecycle.filter { $0.pool == pool }, span: $0) }
             return history
         }
+        resources = ResourcePeaks(ledger.resources, within: availabilitySpan ?? window)
         var gaps = Self.importGaps(ledger.lastImport?.outcome)
         if let coverage, coverage.duration < window.duration - 60 {
             gaps.append(.shortCoverage(coverage.duration))

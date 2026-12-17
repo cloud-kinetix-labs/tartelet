@@ -2,8 +2,9 @@ import HistoryDomain
 import SwiftUI
 import VirtualMachineDomain
 
-/// The History pane: status, one row per pool and what evidence is missing. Sized for the
-/// 650 × 450 settings window. Importing is the only action; replay arrives with recommendations.
+/// The History pane: status, demand and guest evidence per pool, sampled resource peaks and what
+/// evidence is missing. Shown as a scrolling tab of the capacity review sheet. Importing is the only
+/// action; replay arrives with recommendations.
 public struct JobHistoryView: View {
     private let history: JobHistory
 
@@ -49,10 +50,15 @@ public struct JobHistoryContent: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             poolTable
-            Text("Waits run from job creation to start, a proxy for when a job became eligible. Resource peaks are not measured yet.")
+            Text("Waits run from job creation to start, a proxy for when a job became eligible.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            guestTable
+            Text(HistoryFormat.resources(report.resources))
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(HistoryFormat.resources(report.resources))
             missingEvidence
         }
         .padding(20)
@@ -113,22 +119,55 @@ private extension JobHistoryContent {
         }
     }
 
+    /// Medians per guest from this host's own lifecycle events. Ready means the runner acknowledged
+    /// its launch; only a job GitHub assigns proves it registered.
+    var guestTable: some View {
+        Grid(alignment: .trailing, horizontalSpacing: 14, verticalSpacing: 6) {
+            GridRow {
+                Text("Guests").gridColumnAlignment(.leading)
+                Text("Starts")
+                Text("Provision")
+                Text("Ready")
+                Text("Recycle")
+                Text("Unconfirmed")
+                Text("Down h")
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+            Divider()
+            ForEach(report.pools, id: \.pool) { pool in
+                let availability = pool.availability
+                GridRow {
+                    Text(pool.pool.title).fontWeight(.medium)
+                    Text(availability.map { "\($0.guestStarts)" } ?? "—")
+                    Text(HistoryFormat.wait(availability?.medianProvisioning))
+                    Text(HistoryFormat.wait(availability?.medianReadiness))
+                    Text(HistoryFormat.wait(availability?.medianRecycle))
+                    Text(availability.map { "\($0.unconfirmedLaunches)" } ?? "—")
+                    Text(availability.map { HistoryFormat.hours($0.offlineSeconds) } ?? "—")
+                }
+                .monospacedDigit()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(HistoryFormat.spokenGuests(pool))
+            }
+        }
+    }
+
     @ViewBuilder
     var missingEvidence: some View {
         let items = (storageProblem.map { [$0] } ?? []) + report.gaps.map(HistoryFormat.gap)
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Missing evidence").font(.subheadline.weight(.semibold))
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(items, id: \.self) { item in
-                            Label(item, systemImage: "exclamationmark.circle")
-                                .font(.callout)
-                                .labelStyle(GapLabelStyle())
-                        }
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(items, id: \.self) { item in
+                        Label(item, systemImage: "exclamationmark.circle")
+                            .font(.callout)
+                            .labelStyle(GapLabelStyle())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityElement(children: .contain)
         }

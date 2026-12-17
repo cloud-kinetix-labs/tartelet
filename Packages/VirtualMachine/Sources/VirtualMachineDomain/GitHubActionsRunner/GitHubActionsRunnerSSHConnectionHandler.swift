@@ -29,17 +29,21 @@ public struct GitHubActionsRunnerSSHConnectionHandler: VirtualMachineSSHConnecti
     private let client: GitHubClient
     private let credentialsStore: GitHubCredentialsStore
     private let configuration: GitHubActionsRunnerConfiguration
+    private let didLaunchRunner: @Sendable (String) -> Void
 
+    /// `didLaunchRunner` receives the virtual machine's name once the guest acknowledges the launch.
     public init(
         logger: Logger,
         client: GitHubClient,
         credentialsStore: GitHubCredentialsStore,
-        configuration: GitHubActionsRunnerConfiguration
+        configuration: GitHubActionsRunnerConfiguration,
+        didLaunchRunner: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.logger = logger
         self.client = client
         self.credentialsStore = credentialsStore
         self.configuration = configuration
+        self.didLaunchRunner = didLaunchRunner
     }
 
     public func didConnect(to virtualMachine: VirtualMachine, through connection: SSHConnection) async throws {
@@ -98,6 +102,7 @@ public struct GitHubActionsRunnerSSHConnectionHandler: VirtualMachineSSHConnecti
             )
         }
         logger.info("Started the runner on the \(guest) guest \(virtualMachine.name)")
+        didLaunchRunner(virtualMachine.name)
     }
 
     private func runnerName(for virtualMachine: VirtualMachine) -> String {

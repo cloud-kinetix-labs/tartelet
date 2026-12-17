@@ -11,6 +11,8 @@ public struct VirtualMachineLifecycleEvent: Equatable, Sendable {
         case admitted
         case cloneFailed
         case started
+        /// The guest acknowledged that its runner launched. Registration is still proved only by GitHub assigning it a job.
+        case runnerLaunched
         case exited
         case deleted
         case deleteFailed
