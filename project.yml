@@ -22,6 +22,16 @@ targets:
       path: scripts/swiftlint.sh
       basedOnDependencyAnalysis: false
     dependencies:
+      # The agent command ships inside the bundle, beside the app binary rather than in MacOS/, where on a
+      # case-insensitive volume `tartelet` and `Tartelet` would be the same file.
+      - target: TarteletCLI
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
+      - package: Control
+        products: [ControlData, ControlDomain, ControlProtocol]
       - package: FileSystem
         products: [FileSystemData, FileSystemDomain]
       - package: GitHub
@@ -44,7 +54,22 @@ targets:
         products: [SSHData, SSHDomain]
       - package: VirtualMachine
         products: [VirtualMachineData, VirtualMachineDomain]
+  TarteletCLI:
+    type: tool
+    platform: macOS
+    sources: [TarteletCLI]
+    settings:
+      base:
+        PRODUCT_NAME: tartelet
+        PRODUCT_MODULE_NAME: TarteletCLI
+        # The command never touches the Keychain, so it takes none of the app's entitlements.
+        CODE_SIGN_ENTITLEMENTS: ""
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: Control
+        products: [ControlClient]
 localPackages:
+  - Packages/Control
   - Packages/FileSystem
   - Packages/GitHub
   - Packages/History

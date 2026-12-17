@@ -1,0 +1,308 @@
+import Foundation
+import VirtualMachineDomain
+
+// The JSON shapes agents read. Domain types are not Codable, so each read is projected here; reasons and
+// refusals are the domain's own descriptions, the same strings the Settings window shows.
+
+enum Secret: String, Encodable {
+    case set
+    case unset
+
+    init(isSet: Bool) {
+        self = isSet ? .set : .unset
+    }
+}
+
+struct StatusProjection: Encodable {
+    struct Pool: Encodable {
+        var template: String?
+        var count: Int
+        var maximum: Int
+        var started: Bool
+        var stopping: Bool
+        var heldStarts: [String: [String]]
+        var startRefusal: String?
+        var configuration: String
+        var instruction: String?
+        var sshLogin: Secret
+        var runner: Runner
+    }
+
+    struct Runner: Encodable {
+        var name: String
+        var labels: String
+        var group: String
+        var disableDefaultLabels: Bool
+        var disableUpdates: Bool
+    }
+
+    struct GitHub: Encodable {
+        var scope: String
+        var organization: String?
+        var owner: String?
+        var repository: String?
+        var appID: Secret
+        var privateKey: Secret
+    }
+
+    /// Nil when no Tart Home is chosen; `selectedLibrary` is then Tart's default.
+    var tartHome: String?
+    var selectedLibrary: String
+    var startPoolsAtLaunch: Bool
+    var pools: [String: Pool]
+    var gitHub: GitHub
+}
+
+struct SpecProjection: Encodable {
+    var os: String
+    var cpus: Int
+    var memoryBytes: UInt64
+
+    init(_ spec: GuestSpec) {
+        os = spec.os.rawValue
+        cpus = spec.cpuCount
+        memoryBytes = spec.memoryBytes
+    }
+}
+
+struct CapacityProjection: Encodable {
+    struct Template: Encodable {
+        var name: String?
+        var readable: Bool
+        var spec: SpecProjection?
+    }
+
+    struct Decision: Encodable {
+        /// `admit`, `hold`, or `templateMissing` while a pool with a count has no readable template.
+        var state: String
+        var reasons: [String]
+    }
+
+    struct LinuxFit: Encodable {
+        /// `fits`, `macOSDoesNotFit`, `templateMissing` or `unknown`.
+        var state: String
+        var count: Int?
+        var limit: String?
+        var reasons: [String]?
+    }
+
+    struct Usage: Encodable {
+        var resource: String
+        var device: String?
+        var roles: [String]?
+        var reserved: UInt64
+        var external: UInt64
+        var committed: UInt64
+        var proposed: UInt64
+        var available: UInt64
+        var remaining: Int64
+        var blocksStart: Bool
+    }
+
+    struct Guest: Encodable {
+        var directory: String
+        var name: String?
+        var spec: SpecProjection
+        var writtenBytes: UInt64?
+    }
+
+    struct Storage: Encodable {
+        var role: String
+        var volume: String
+        var container: String
+        var containerFreeBytes: UInt64
+        var volumeAvailableBytes: UInt64
+    }
+
+    struct Host: Encodable {
+        var cpus: Int
+        var memoryBytes: UInt64
+        var memoryPressure: String
+        var swapUsedBytes: UInt64?
+        var managedDirectory: String
+        var guestsKnown: Bool
+        var guestsUnknownReason: String?
+        var runningGuests: [Guest]
+        var storage: [Storage]
+    }
+
+    struct Managed: Encodable {
+        var name: String
+        var spec: SpecProjection
+    }
+
+    var counts: [String: Int]
+    /// True when the counts came from flags rather than the saved settings.
+    var whatIf: Bool
+    var maximum: [String: Int]
+    var templates: [String: Template]
+    var decision: Decision
+    var firstExhausted: String?
+    var linuxFit: LinuxFit
+    var conditions: [String]
+    var externalGuestCount: Int?
+    var usage: [Usage]
+    var host: Host
+    var reservations: [Managed]
+
+    init(_ estimate: CapacityEstimate, templates names: [RunnerPool: String], isWhatIf: Bool) {
+        let reading = estimate.reading
+        let snapshot = reading.snapshot
+        counts = Self.keyed(estimate.counts)
+        whatIf = isWhatIf
+        maximum = Self.keyed(estimate.maximumCounts)
+        templates = Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { pool in
+            (pool.rawValue, Template(name: names[pool], readable: reading.templates[pool] != nil, spec: reading.templates[pool].map(SpecProjection.init)))
+        })
+        switch estimate.decision {
+        case .admit:
+            decision = Decision(state: "admit", reasons: [])
+        case let .hold(reasons):
+            decision = Decision(state: "hold", reasons: reasons.map(\.description))
+        case nil:
+            let missing = RunnerPool.allCases.filter { (estimate.counts[$0] ?? 0) > 0 && reading.templates[$0] == nil }
+            decision = Decision(state: "templateMissing", reasons: missing.map { "\($0.title) has a count but no readable template" })
+        }
+        firstExhausted = estimate.firstExhausted?.description
+        linuxFit = Self.linuxFit(estimate.linuxFit(macOSCount: estimate.counts[.macOS] ?? 0))
+        conditions = estimate.conditions.map(\.description)
+        externalGuestCount = estimate.externalGuestCount
+        usage = estimate.usage.map(Self.usage)
+        var guestsUnknownReason: String?
+        var runningGuests: [Guest] = []
+        switch snapshot.guests {
+        case let .known(guests):
+            runningGuests = guests.map { Guest(directory: $0.vmDirectory, name: $0.displayName, spec: SpecProjection($0.spec), writtenBytes: $0.writtenBytes) }
+        case let .unknown(reason):
+            guestsUnknownReason = reason
+        }
+        host = Host(
+            cpus: snapshot.physicalCPUCount,
+            memoryBytes: snapshot.physicalMemoryBytes,
+            memoryPressure: snapshot.memoryPressure.rawValue,
+            swapUsedBytes: snapshot.swapUsedBytes,
+            managedDirectory: snapshot.managedVirtualMachinesDirectory,
+            guestsKnown: guestsUnknownReason == nil,
+            guestsUnknownReason: guestsUnknownReason,
+            runningGuests: runningGuests,
+            storage: StorageRole.allCases.compactMap { role in
+                snapshot.storage[role].map { location in
+                    Storage(
+                        role: role.rawValue, volume: location.volume, container: location.container,
+                        containerFreeBytes: location.containerFreeBytes, volumeAvailableBytes: location.volumeAvailableBytes
+                    )
+                }
+            }
+        )
+        reservations = reading.committed.map { Managed(name: $0.name, spec: SpecProjection($0.spec)) }
+    }
+
+    private static func keyed(_ counts: [RunnerPool: Int]) -> [String: Int] {
+        Dictionary(uniqueKeysWithValues: counts.map { ($0.key.rawValue, $0.value) })
+    }
+
+    private static func linuxFit(_ fit: CapacityEstimate.LinuxFit) -> LinuxFit {
+        switch fit {
+        case let .fits(count, .shortfall(shortfall)):
+            LinuxFit(state: "fits", count: count, limit: shortfall.description)
+        case let .fits(count, .poolMaximum(maximum)):
+            LinuxFit(state: "fits", count: count, limit: "Linux allows at most \(maximum) virtual machines")
+        case let .macOSDoesNotFit(shortfalls):
+            LinuxFit(state: "macOSDoesNotFit", reasons: shortfalls.map(\.description))
+        case let .templateMissing(pool):
+            LinuxFit(state: "templateMissing", reasons: ["\(pool.title) has no readable template"])
+        case let .unknown(reason):
+            LinuxFit(state: "unknown", reasons: [reason.description])
+        }
+    }
+
+    private static func usage(_ row: ResourceUsage) -> Usage {
+        var usage = Usage(
+            resource: "", reserved: row.reserved, external: row.external, committed: row.committed,
+            proposed: row.proposed, available: row.available, remaining: row.remaining, blocksStart: row.blocksStart
+        )
+        switch row.resource {
+        case .cpu:
+            usage.resource = "cpu"
+        case .memory:
+            usage.resource = "memory"
+        case .macOSGuests:
+            usage.resource = "macOSGuests"
+        case let .storage(device, roles):
+            usage.resource = "storage"
+            usage.device = device
+            usage.roles = roles.map(\.rawValue)
+        }
+        return usage
+    }
+}
+
+struct ManualMachinesProjection: Encodable {
+    struct Machine: Encodable {
+        var name: String
+        var library: String
+        var ownership: String
+        var state: String
+        var stateDetail: String?
+        var inSelectedLibrary: Bool
+        var spec: SpecProjection?
+        /// Actions the Settings window would offer now.
+        var available: [String]
+        /// Why each other action is not offered, in the Settings window's words.
+        var unavailable: [String: String]
+    }
+
+    struct Guest: Encodable {
+        var name: String?
+        var directory: String
+        var spec: SpecProjection
+    }
+
+    var selectedLibrary: String
+    var machines: [Machine]
+    var otherGuests: [Guest]
+    var storeProblem: String?
+
+    @MainActor
+    init(_ manualMachines: ManualMachines) {
+        selectedLibrary = ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library
+        machines = manualMachines.machines.map { machine in
+            let actions: [(String, ManualMachineAction)] = [("open", .open), ("start", .start), ("shutDown", .shutDown)]
+            let (state, detail) = Self.state(machine.state)
+            return Machine(
+                name: machine.id.name,
+                library: machine.id.library,
+                ownership: machine.ownership.rawValue,
+                state: state,
+                stateDetail: detail,
+                inSelectedLibrary: machine.isInSelectedLibrary,
+                spec: machine.spec.map(SpecProjection.init),
+                available: actions.filter { machine.unavailableReason($0.1) == nil }.map(\.0),
+                unavailable: Dictionary(uniqueKeysWithValues: actions.compactMap { name, action in machine.unavailableReason(action).map { (name, $0) } })
+            )
+        }
+        otherGuests = manualMachines.otherGuests.map { Guest(name: $0.displayName, directory: $0.vmDirectory, spec: SpecProjection($0.spec)) }
+        storeProblem = manualMachines.storeProblem
+    }
+
+    private static func state(_ state: ManualMachineState) -> (String, String?) {
+        switch state {
+        case .running:
+            ("running", nil)
+        case .stopped:
+            ("stopped", nil)
+        case .suspended:
+            ("suspended", nil)
+        case .starting:
+            ("starting", nil)
+        case .stopping:
+            ("stopping", nil)
+        case .missing:
+            ("missing", nil)
+        case .libraryUnavailable:
+            ("libraryUnavailable", nil)
+        case let .unknown(reason):
+            ("unknown", reason)
+        }
+    }
+}

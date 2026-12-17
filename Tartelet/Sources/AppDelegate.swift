@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = Composers.controlServer.start()
         beginObservingAppIconVisibility()
         Task { @MainActor in
             await Composers.jobHistory.load()
@@ -36,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Composers.controlServer.stop()
         Composers.editor.stop()
         for pool in RunnerPool.allCases {
             Composers.pools.stop(pool)
