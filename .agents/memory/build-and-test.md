@@ -24,6 +24,8 @@
   confidence, or a Virtualization.framework process no Tart guest accounts for, makes the inventory unknown and holds starts.
 - Settings: the macOS pool reads the original `UserDefaults` keys and Keychain service; Linux uses `linux.*` keys and its own
   Keychain service. Read either pool through `settingsStore[pool:, \.field]`. There is no migration step to repeat.
+  A Mac count of 0 is saved as `macOS.disabled`, never as 0 in `numberOfVirtualMachines`: the previous release reads that key
+  and only offers one or two Macs, so a downgrade gets the last Mac count back.
 - Fleet tests drive `FakeHost` (`VirtualMachineFleetAdmissionTests.swift`): `hold("clone"|"delete")`/`resume`, `failingClonePrefix`,
   `finish(name)`. A drain waits for every guest that was cloned, including one not yet running, so tests that drain must keep
   finishing guests until the fleet stops.
