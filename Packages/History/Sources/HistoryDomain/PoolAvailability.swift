@@ -27,7 +27,7 @@ public struct PoolAvailability: Equatable, Sendable {
     /// Exit to confirmed deletion, before the slot can be admitted again.
     public private(set) var medianRecycle: TimeInterval?
 
-    private struct SlotState {
+    fileprivate struct SlotState {
         var heldAt: Date?
         var admittedAt: Date?
         var startedAt: Date?
@@ -35,101 +35,138 @@ public struct PoolAvailability: Equatable, Sendable {
         var launched = false
     }
 
-    init(_ records: [LifecycleRecord], span: DateInterval) {
+    /// The pool's state while its records are replayed in date order.
+    fileprivate struct Progress {
+        let span: DateInterval
         var onlineSince: Date?
         var lastDate: Date?
+        var slots: [String: SlotState] = [:]
         var provisioning: [TimeInterval] = []
         var readiness: [TimeInterval] = []
         var recycle: [TimeInterval] = []
+
         func within(_ date: Date) -> Bool {
             span.contains(date)
         }
-        var slots: [String: SlotState] = [:]
-        func add(_ keyPath: WritableKeyPath<Self, TimeInterval>, from start: Date?, to end: Date) {
-            guard let start else {
-                return
-            }
-            let clipped = min(end, span.end).timeIntervalSince(max(start, span.start))
-            self[keyPath: keyPath] += max(0, clipped)
-        }
-        func closeAll(at date: Date) {
-            add(\.onlineSeconds, from: onlineSince, to: date)
-            for state in slots.values {
-                add(\.guestSeconds, from: state.startedAt, to: date)
-            }
-            onlineSince = nil
-            slots = [:]
-        }
+    }
+
+    init(_ records: [LifecycleRecord], span: DateInterval) {
+        var progress = Progress(span: span)
         for record in records.sorted(by: { $0.date < $1.date }) where record.date <= span.end {
-            let date = record.date
-            let slot = record.event.slot ?? ""
-            switch record.event.kind {
-            case .fleetStarted:
-                if onlineSince != nil {
-                    discontinuities += 1
-                    closeAll(at: lastDate ?? date)
-                }
-                onlineSince = date
-            case .fleetStopped:
-                closeAll(at: date)
-            case .held:
-                slots[slot, default: SlotState()].heldAt = slots[slot]?.heldAt ?? date
-            case .admitted:
-                add(\.heldSeconds, from: slots[slot]?.heldAt, to: date)
-                slots[slot, default: SlotState()].heldAt = nil
-                slots[slot]?.admittedAt = date
-            case .cloneFailed:
-                slots[slot]?.admittedAt = nil
-                if within(date) {
-                    cloneFailures += 1
-                }
-            case .started:
-                add(\.provisioningSeconds, from: slots[slot]?.admittedAt, to: date)
-                if within(date) {
-                    guestStarts += 1
-                    if let admittedAt = slots[slot]?.admittedAt {
-                        provisioning.append(date.timeIntervalSince(admittedAt))
-                    }
-                }
-                slots[slot, default: SlotState()].admittedAt = nil
-                slots[slot]?.startedAt = date
-                slots[slot]?.launched = false
-            case .runnerLaunched:
-                if let startedAt = slots[slot]?.startedAt, slots[slot]?.launched == false {
-                    slots[slot]?.launched = true
-                    if within(date) {
-                        runnerLaunches += 1
-                        readiness.append(date.timeIntervalSince(startedAt))
-                    }
-                }
-            case .exited:
-                add(\.guestSeconds, from: slots[slot]?.startedAt, to: date)
-                if within(date), slots[slot]?.startedAt != nil, slots[slot]?.launched == false {
-                    unconfirmedLaunches += 1
-                }
-                slots[slot, default: SlotState()].startedAt = nil
-                slots[slot]?.launched = false
-                slots[slot]?.exitedAt = date
-            case .deleted, .deleteFailed:
-                add(\.cleanupSeconds, from: slots[slot]?.exitedAt, to: date)
-                if within(date) {
-                    if let exitedAt = slots[slot]?.exitedAt {
-                        recycle.append(date.timeIntervalSince(exitedAt))
-                    }
-                    if record.event.kind == .deleteFailed {
-                        deleteFailures += 1
-                    }
-                }
-                slots[slot]?.exitedAt = nil
-            }
-            lastDate = date
+            apply(record, to: &progress)
+            progress.lastDate = record.date
         }
-        if onlineSince != nil {
-            closeAll(at: span.end)
+        if progress.onlineSince != nil {
+            closeAll(at: span.end, &progress)
         }
         offlineSeconds = max(0, span.duration - onlineSeconds)
-        medianProvisioning = PoolHistory.nearestRank(0.5, of: provisioning.sorted())
-        medianReadiness = PoolHistory.nearestRank(0.5, of: readiness.sorted())
-        medianRecycle = PoolHistory.nearestRank(0.5, of: recycle.sorted())
+        medianProvisioning = PoolHistory.nearestRank(0.5, of: progress.provisioning.sorted())
+        medianReadiness = PoolHistory.nearestRank(0.5, of: progress.readiness.sorted())
+        medianRecycle = PoolHistory.nearestRank(0.5, of: progress.recycle.sorted())
+    }
+}
+
+private extension PoolAvailability {
+    mutating func apply(_ record: LifecycleRecord, to progress: inout Progress) {
+        let date = record.date
+        let slot = record.event.slot ?? ""
+        switch record.event.kind {
+        case .fleetStarted:
+            fleetStarted(at: date, &progress)
+        case .fleetStopped:
+            closeAll(at: date, &progress)
+        case .held:
+            progress.slots[slot, default: SlotState()].heldAt = progress.slots[slot]?.heldAt ?? date
+        case .admitted:
+            add(\.heldSeconds, from: progress.slots[slot]?.heldAt, to: date, in: progress.span)
+            progress.slots[slot, default: SlotState()].heldAt = nil
+            progress.slots[slot]?.admittedAt = date
+        case .cloneFailed:
+            progress.slots[slot]?.admittedAt = nil
+            if progress.within(date) {
+                cloneFailures += 1
+            }
+        case .started:
+            started(slot, at: date, &progress)
+        case .runnerLaunched:
+            runnerLaunched(slot, at: date, &progress)
+        case .exited:
+            exited(slot, at: date, &progress)
+        case .deleted, .deleteFailed:
+            deleted(slot, at: date, failed: record.event.kind == .deleteFailed, &progress)
+        }
+    }
+
+    /// A start without a stop since the last one: the pool was offline from its last record until now.
+    mutating func fleetStarted(at date: Date, _ progress: inout Progress) {
+        if progress.onlineSince != nil {
+            discontinuities += 1
+            closeAll(at: progress.lastDate ?? date, &progress)
+        }
+        progress.onlineSince = date
+    }
+
+    mutating func started(_ slot: String, at date: Date, _ progress: inout Progress) {
+        add(\.provisioningSeconds, from: progress.slots[slot]?.admittedAt, to: date, in: progress.span)
+        if progress.within(date) {
+            guestStarts += 1
+            if let admittedAt = progress.slots[slot]?.admittedAt {
+                progress.provisioning.append(date.timeIntervalSince(admittedAt))
+            }
+        }
+        progress.slots[slot, default: SlotState()].admittedAt = nil
+        progress.slots[slot]?.startedAt = date
+        progress.slots[slot]?.launched = false
+    }
+
+    mutating func runnerLaunched(_ slot: String, at date: Date, _ progress: inout Progress) {
+        guard let startedAt = progress.slots[slot]?.startedAt, progress.slots[slot]?.launched == false else {
+            return
+        }
+        progress.slots[slot]?.launched = true
+        if progress.within(date) {
+            runnerLaunches += 1
+            progress.readiness.append(date.timeIntervalSince(startedAt))
+        }
+    }
+
+    mutating func exited(_ slot: String, at date: Date, _ progress: inout Progress) {
+        add(\.guestSeconds, from: progress.slots[slot]?.startedAt, to: date, in: progress.span)
+        if progress.within(date), progress.slots[slot]?.startedAt != nil, progress.slots[slot]?.launched == false {
+            unconfirmedLaunches += 1
+        }
+        progress.slots[slot, default: SlotState()].startedAt = nil
+        progress.slots[slot]?.launched = false
+        progress.slots[slot]?.exitedAt = date
+    }
+
+    mutating func deleted(_ slot: String, at date: Date, failed: Bool, _ progress: inout Progress) {
+        add(\.cleanupSeconds, from: progress.slots[slot]?.exitedAt, to: date, in: progress.span)
+        if progress.within(date) {
+            if let exitedAt = progress.slots[slot]?.exitedAt {
+                progress.recycle.append(date.timeIntervalSince(exitedAt))
+            }
+            if failed {
+                deleteFailures += 1
+            }
+        }
+        progress.slots[slot]?.exitedAt = nil
+    }
+
+    mutating func closeAll(at date: Date, _ progress: inout Progress) {
+        add(\.onlineSeconds, from: progress.onlineSince, to: date, in: progress.span)
+        for state in progress.slots.values {
+            add(\.guestSeconds, from: state.startedAt, to: date, in: progress.span)
+        }
+        progress.onlineSince = nil
+        progress.slots = [:]
+    }
+
+    mutating func add(_ keyPath: WritableKeyPath<Self, TimeInterval>, from start: Date?, to end: Date, in span: DateInterval) {
+        guard let start else {
+            return
+        }
+        let clipped = min(end, span.end).timeIntervalSince(max(start, span.start))
+        self[keyPath: keyPath] += max(0, clipped)
     }
 }

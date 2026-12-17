@@ -254,18 +254,20 @@ final class ProcessLaunch: ManualLaunch, @unchecked Sendable {
     }
 }
 
+/// One machine in `tart list --format json`.
+private struct TartListEntry: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case name = "Name"
+        case state = "State"
+    }
+
+    let name: String
+    let state: String
+}
+
 enum ManualMachineParsing {
     static func machines(fromTartList data: Data) -> [String: TartMachineState]? {
-        struct Entry: Decodable {
-            enum CodingKeys: String, CodingKey {
-                case name = "Name"
-                case state = "State"
-            }
-
-            let name: String
-            let state: String
-        }
-        guard let entries = try? JSONDecoder().decode([Entry].self, from: data) else {
+        guard let entries = try? JSONDecoder().decode([TartListEntry].self, from: data) else {
             return nil
         }
         var machines: [String: TartMachineState] = [:]

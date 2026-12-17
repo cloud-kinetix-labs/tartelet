@@ -155,6 +155,19 @@ private extension TartHostSnapshotProvider {
     }
 }
 
+/// One machine in `tart get --format json`.
+private struct TartGet: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case os = "OS"
+        case cpu = "CPU"
+        case memory = "Memory"
+    }
+
+    let os: String
+    let cpu: Int
+    let memory: UInt64
+}
+
 enum HostProbeParsing {
     static func memoryPressure(level: Int32) throws -> MemoryPressure {
         switch level {
@@ -170,17 +183,6 @@ enum HostProbeParsing {
     }
 
     static func guestSpec(fromTartGet data: Data) -> GuestSpec? {
-        struct TartGet: Decodable {
-            enum CodingKeys: String, CodingKey {
-                case os = "OS"
-                case cpu = "CPU"
-                case memory = "Memory"
-            }
-
-            let os: String
-            let cpu: Int
-            let memory: UInt64
-        }
         guard let value = try? JSONDecoder().decode(TartGet.self, from: data), let os = GuestOS(rawValue: value.os) else {
             return nil
         }

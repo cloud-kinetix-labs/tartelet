@@ -40,7 +40,8 @@ final class HostProbeParsingTests: XCTestCase {
     // QEMU guests are found by QEMU's own options, whatever the executable is called.
     func testCountsQEMUGuestsByTheirArgumentsAndNotByExecutableName() {
         let processes = """
-          700   650 /Applications/Example VM.app/Contents/MacOS/Example -name guest -machine virt,gic-version=3 -accel hvf -cpu host -smp 6,sockets=1,cores=6,threads=1 -m 8192M -nodefaults -drive if=none,file=/tmp/a.qcow2
+          700   650 /Applications/Example VM.app/Contents/MacOS/Example -name guest -machine virt,gic-version=3 -accel hvf -cpu host \
+        -smp 6,sockets=1,cores=6,threads=1 -m 8192M -nodefaults -drive if=none,file=/tmp/a.qcow2
           710     1 /opt/homebrew/bin/qemu-system-aarch64 -M virt,accel=hvf -m 4G -smp cpus=2 -nographic
           720     1 /opt/homebrew/bin/qemu-system-aarch64 -machine virt -m size=2048 -nographic
           730     1 /usr/bin/ssh -accel-like-flag host

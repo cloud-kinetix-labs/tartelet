@@ -102,13 +102,13 @@ final class ManualMachineProcessTests: XCTestCase {
     func testLinuxShutdownUsesTheGuestsNoninteractivePermissionAndNeverBypassesInhibitors() async throws {
         let home = directory.appending(path: "home").path(percentEncoded: false)
         let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
-        let cases: [(flags: [String], answer: TartManualMachineHost.ShutdownAnswer, calls: [String])] = [
-            (["polkit-denies"], .accepted, ["user systemctl", "root systemctl"]),
-            ([], .accepted, ["user systemctl"]),
-            (["inhibited"], .busy, ["user systemctl"]),
+        let cases = [
+            GuestExample(flags: ["polkit-denies"], answer: .accepted, calls: ["user systemctl", "root systemctl"]),
+            GuestExample(flags: [], answer: .accepted, calls: ["user systemctl"]),
+            GuestExample(flags: ["inhibited"], answer: .busy, calls: ["user systemctl"]),
             // systemctl lists inhibitor locks before it asks logind, so a busy guest is never retried through sudo.
-            (["polkit-denies", "inhibited"], .busy, ["user systemctl"]),
-            (["polkit-denies", "sudo-denied"], .denied, ["user systemctl", "sudo denied"])
+            GuestExample(flags: ["polkit-denies", "inhibited"], answer: .busy, calls: ["user systemctl"]),
+            GuestExample(flags: ["polkit-denies", "sudo-denied"], answer: .denied, calls: ["user systemctl", "sudo denied"])
         ]
         for (index, example) in cases.enumerated() {
             let name = "guest\(index)"
@@ -161,9 +161,8 @@ final class ManualMachineProcessTests: XCTestCase {
         let home = directory.appending(path: "home").path(percentEncoded: false)
         let outcomes: [TartManualMachineHost.WindowActivation] = [.requested, .requested, .stillOpening, .withoutWindow, .declined, .notInThisSession]
         let script = ScriptedActivations(outcomes)
-        let host = TartManualMachineHost(
-            shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false), activate: { script.next($0) }
-        )
+        let tartPath = directory.appending(path: "bin/tart").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: tartPath) { pid in script.next(pid) }
         let machines = ManualMachines(
             host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
             selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
@@ -193,7 +192,16 @@ final class ManualMachineProcessTests: XCTestCase {
         XCTAssertEqual(stillRunning.count, 1, "no request starts a replacement")
     }
 
-    private func installGuestStubs(for name: String, flags: [String]) throws {
+}
+
+private struct GuestExample {
+    let flags: [String]
+    let answer: TartManualMachineHost.ShutdownAnswer
+    let calls: [String]
+}
+
+private extension ManualMachineProcessTests {
+    func installGuestStubs(for name: String, flags: [String]) throws {
         let guest = directory.appending(path: "home/vms/\(name)")
         let bin = guest.appending(path: "guest-bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
@@ -211,7 +219,7 @@ final class ManualMachineProcessTests: XCTestCase {
     }
 
     // Shell builtins only: PATH holds nothing but these two stubs.
-    private static let systemctlStub = #"""
+    static let systemctlStub = #"""
     #!/bin/sh
     printf '%s systemctl %s\n' "${PRIVILEGED:-user}" "$*" >> "$GUEST/calls"
     if [ -e "$GUEST/inhibited" ]; then
@@ -226,7 +234,7 @@ final class ManualMachineProcessTests: XCTestCase {
     printf stopped > "$GUEST/state"
     """#
 
-    private static let sudoStub = #"""
+    static let sudoStub = #"""
     #!/bin/sh
     [ "$1" = -n ] || exit 98
     shift
@@ -238,7 +246,7 @@ final class ManualMachineProcessTests: XCTestCase {
     PRIVILEGED=root exec "$@"
     """#
 
-    private static let source = #"""
+    static let source = #"""
 // A stand-in for Tart used only by ManualMachineProcessTests. State lives under $TART_HOME/vms/<name>/:
 // `state` holds running or stopped, `exit-now` makes `run` exit at once, `refuse-shutdown` makes a macOS `exec` fail.
 // A Linux request (`exec <name> sh -c ...`) runs in /bin/sh with PATH set to the machine's `guest-bin` stubs only.
