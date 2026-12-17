@@ -16,8 +16,12 @@
   `start(_:numberOfMachines:)`, `stop(_:)` (drain) and `stopImmediately(_:)`; `startRefusals` and each fleet's `heldStarts` explain
   why nothing started. `Composers.pools` wires both fleets to one `HostCapacityAdmission`.
 - Capacity: `CapacityPolicy.evaluate(snapshot, committed:, proposed:)` is the one decision for estimates and admission.
-  `HostCapacityAdmission` charges reservations from both pools; a `ManagedGuest.writtenBytes` of 0 charges the full per-OS write
-  budget, because remaining growth of a running clone is not measured yet.
+  `HostCapacityAdmission` charges reservations from both pools. A running managed clone is charged only its remaining write
+  budget: the snapshot measures what it has written as the APFS private size of its files (`RunningGuest.writtenBytes`; `du`
+  overstates it by the blocks shared with the template). Unmeasured, or more than the budget, charges the full budget.
+- Inventory: Tart guests come from `tart run` processes, QEMU guests from QEMU's own options (`-accel`, `-machine accel=`, a
+  `qemu-system-*` executable) and their `-smp`/`-m`, whatever the app is called. A QEMU guest that cannot be read with
+  confidence, or a Virtualization.framework process no Tart guest accounts for, makes the inventory unknown and holds starts.
 - Settings: the macOS pool reads the original `UserDefaults` keys and Keychain service; Linux uses `linux.*` keys and its own
   Keychain service. Read either pool through `settingsStore[pool:, \.field]`. There is no migration step to repeat.
 - Fleet tests drive `FakeHost` (`VirtualMachineFleetAdmissionTests.swift`): `hold("clone"|"delete")`/`resume`, `failingClonePrefix`,

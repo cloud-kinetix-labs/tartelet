@@ -69,7 +69,11 @@ private extension TartHostSnapshotProvider {
                   ) else {
                 return .unknown("Tart process \(pid) could not be matched to a virtual machine")
             }
-            guests.append(RunningGuest(vmDirectory: vmDirectory, spec: spec))
+            guests.append(RunningGuest(
+                vmDirectory: vmDirectory,
+                spec: spec,
+                writtenBytes: HostProbeParsing.writtenBytes(inVirtualMachineDirectory: vmDirectory)
+            ))
         }
         return HostProbeParsing.inventory(
             tartGuests: guests,
@@ -196,6 +200,30 @@ enum HostProbeParsing {
             }
         }
         return result
+    }
+
+    /// Bytes held only by this guest's files, not shared with the template it was cloned from (APFS private size).
+    /// Nil when any file cannot be measured, so the full write budget stays charged.
+    static func writtenBytes(inVirtualMachineDirectory path: String) -> UInt64? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else {
+            return nil
+        }
+        var total: UInt64 = 0
+        for name in names {
+            var list = attrlist()
+            list.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+            list.forkattr = attrgroup_t(ATTR_CMNEXT_PRIVATESIZE)
+            // The kernel packs a 4-byte length followed by the 8-byte off_t.
+            var buffer = [UInt8](repeating: 0, count: 16)
+            let options = UInt32(FSOPT_ATTR_CMN_EXTENDED | FSOPT_NOFOLLOW)
+            let status = getattrlist((path as NSString).appendingPathComponent(name), &list, &buffer, buffer.count, options)
+            let privateSize = buffer.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: Int64.self) }
+            guard status == 0, privateSize >= 0 else {
+                return nil
+            }
+            total += UInt64(privateSize)
+        }
+        return total
     }
 
     static func virtualMachineDirectory(fromLsof output: String) -> String? {

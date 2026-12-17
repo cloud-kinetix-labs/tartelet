@@ -1,4 +1,5 @@
 @testable import VirtualMachineData
+import Darwin
 import ShellData
 import VirtualMachineDomain
 import XCTest
@@ -134,6 +135,28 @@ final class HostProbeParsingTests: XCTestCase {
             HostProbeParsing.inventory(tartGuests: [guest], virtualizationProcessCount: 2, otherGuests: [], unreadableProcessIDs: []),
             .unknown("1 virtual machine(s) are running outside Tart")
         )
+    }
+
+    // Tart clones share the template's blocks, so only bytes the clone has written since cloning count.
+    func testMeasuresOnlyBytesAClonedGuestHasWritten() throws {
+        let root = FileManager.default.temporaryDirectory.appending(component: "written-\(UUID().uuidString)")
+        let template = root.appending(component: "template")
+        let clone = root.appending(component: "clone")
+        try FileManager.default.createDirectory(at: template, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data(repeating: 7, count: 16 << 20).write(to: template.appending(component: "disk.img"))
+        try Data(repeating: 1, count: 1 << 20).write(to: template.appending(component: "nvram.bin"))
+        XCTAssertEqual(clonefile(template.path(percentEncoded: false), clone.path(percentEncoded: false), 0), 0)
+        XCTAssertEqual(HostProbeParsing.writtenBytes(inVirtualMachineDirectory: clone.path(percentEncoded: false)), 0)
+
+        let disk = try FileHandle(forWritingTo: clone.appending(component: "disk.img"))
+        try disk.seek(toOffset: 4 << 20)
+        try disk.write(contentsOf: Data(repeating: 9, count: 2 << 20))
+        try disk.close()
+        let written = try XCTUnwrap(HostProbeParsing.writtenBytes(inVirtualMachineDirectory: clone.path(percentEncoded: false)))
+        XCTAssertGreaterThanOrEqual(written, 2 << 20)
+        XCTAssertLessThan(written, 4 << 20)
+        XCTAssertNil(HostProbeParsing.writtenBytes(inVirtualMachineDirectory: root.appending(component: "missing").path()))
     }
 
     func testResolvesSharedContainerAndQuota() throws {

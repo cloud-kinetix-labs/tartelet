@@ -106,6 +106,33 @@ final class CapacityPolicyTests: XCTestCase {
         XCTAssertEqual(policy.evaluate(snapshot, committed: [fresh], proposed: [.mac]).shortfalls.map(\.required), [68 * .gib])
     }
 
+    func testRunningCloneIsChargedOnlyItsMeasuredRemainingGrowth() {
+        let vms = StorageLocation(volume: "disk5s1", container: "disk5", containerFreeBytes: 60 * .gib, volumeAvailableBytes: 60 * .gib)
+        var running = RunningGuest.managed("fleet-1", .mac)
+        running.writtenBytes = 20 * .gib
+        let snapshot = HostSnapshot.dedicated(guests: [running], storage: [.virtualMachines: vms, .cache: .roomy, .startup: .roomy])
+        let reservation = ManagedGuest(name: "fleet-1", spec: .mac)
+        // The 20 GiB already written has left free space: 4 GiB still to come + 24 GiB new Mac + 20 GiB held free.
+        XCTAssertEqual(policy.storageDemand(snapshot, committed: [reservation], proposed: [.mac])[.virtualMachines], 48 * .gib)
+        XCTAssertEqual(policy.evaluate(snapshot, committed: [reservation], proposed: [.mac]), .admit)
+    }
+
+    func testUnmeasuredOrImplausibleGrowthChargesTheFullBudget() {
+        let pending = ManagedGuest(name: "fleet-1", spec: .mac)
+        let unmeasured = HostSnapshot.dedicated(guests: [.managed("fleet-1", .mac)])
+        XCTAssertEqual(policy.storageDemand(unmeasured, committed: [pending], proposed: [])[.virtualMachines], 44 * .gib)
+        // More than the budget means the measurement or the budget is wrong, so neither is trusted to lower the charge.
+        var overgrown = RunningGuest.managed("fleet-1", .mac)
+        overgrown.writtenBytes = 30 * .gib
+        let snapshot = HostSnapshot.dedicated(guests: [overgrown])
+        XCTAssertEqual(policy.storageDemand(snapshot, committed: [pending], proposed: [])[.virtualMachines], 44 * .gib)
+        // An external guest's growth is never credited to a managed reservation.
+        var external = RunningGuest.external("fleet-1", .mac)
+        external.writtenBytes = 20 * .gib
+        let elsewhere = HostSnapshot.dedicated(guests: [external])
+        XCTAssertEqual(policy.storageDemand(elsewhere, committed: [pending], proposed: [])[.virtualMachines], 44 * .gib)
+    }
+
     func testMemoryPressureMissingVolumeAndUnknownInventoryHoldWithReasons() {
         var snapshot = HostSnapshot.dedicated()
         snapshot.memoryPressure = .warning

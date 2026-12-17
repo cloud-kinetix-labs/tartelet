@@ -148,9 +148,17 @@ public struct CapacityPolicy: Sendable {
         committed: [ManagedGuest],
         proposed: [GuestSpec]
     ) -> [StorageRole: UInt64] {
+        let measured: [String: UInt64] = {
+            guard case let .known(guests) = snapshot.guests else {
+                return [:]
+            }
+            return Dictionary(guests.compactMap { guest in guest.writtenBytes.map { (guest.vmDirectory, $0) } }) { max($0, $1) }
+        }()
         let outstanding = committed.reduce(UInt64(0)) { sum, guest in
             let budget = peakDiskWriteBytes[guest.spec.os] ?? 0
-            return sum + (budget > guest.writtenBytes ? budget - guest.writtenBytes : 0)
+            let written = measured[snapshot.managedVirtualMachinesDirectory + "/" + guest.name] ?? guest.writtenBytes
+            // Writes beyond the budget mean the budget or the measurement is wrong, so the full budget stays charged.
+            return sum + (written <= budget ? budget - written : budget)
         }
         let incoming = proposed.reduce(UInt64(0)) { $0 + (peakDiskWriteBytes[$1.os] ?? 0) }
         return [

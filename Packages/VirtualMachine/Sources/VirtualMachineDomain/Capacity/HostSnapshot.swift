@@ -20,10 +20,13 @@ public struct GuestSpec: Equatable, Sendable {
 public struct RunningGuest: Equatable, Sendable {
     public var vmDirectory: String
     public var spec: GuestSpec
+    /// Bytes the guest's clone has written since it was cloned, which free space already reflects. Nil when not measured.
+    public var writtenBytes: UInt64?
 
-    public init(vmDirectory: String, spec: GuestSpec) {
+    public init(vmDirectory: String, spec: GuestSpec, writtenBytes: UInt64? = nil) {
         self.vmDirectory = vmDirectory
         self.spec = spec
+        self.writtenBytes = writtenBytes
     }
 }
 
