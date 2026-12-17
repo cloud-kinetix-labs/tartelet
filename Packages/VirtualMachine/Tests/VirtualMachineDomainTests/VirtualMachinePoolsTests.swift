@@ -84,6 +84,49 @@ final class VirtualMachinePoolsTests: XCTestCase {
         setup.stopAll()
     }
 
+    func testConcurrentReplacementsInBothPoolsStayWithinOneHostBudget() async throws {
+        let setup = await PoolsSetup()
+        setup.pools.start(.macOS, numberOfMachines: 2)
+        // The host fits two Macs and four Linux guests, so the fifth Linux start waits for capacity.
+        setup.pools.start(.linux, numberOfMachines: 5)
+        try await waitUntil { setup.host.running.count == 6 && setup.pools.fleet(.linux).heldStarts.count == 1 }
+        let original = await setup.admission.reservedSlots
+        let peaks = Peaks()
+        let sampler = Task.detached { [host = setup.host, admission = setup.admission] in
+            while !Task.isCancelled {
+                peaks.record(running: host.running, reserved: await admission.reservedSlots.count)
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+        }
+
+        setup.host.hold("delete")
+        setup.host.hold("clone")
+        for name in ["mac-1", "mac-2", "linux-1", "linux-3"] {
+            setup.host.finish(name)
+        }
+        try await waitUntil { setup.host.running == ["linux-2", "linux-4"] }
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(setup.host.events.filter { $0.hasPrefix("clone") }.count, 6, "No replacement may start before its predecessor is deleted")
+        let whileDeleting = await setup.admission.reservedSlots
+        XCTAssertEqual(whileDeleting, original, "A guest still being deleted keeps its capacity from the other pool")
+
+        setup.host.resume("delete")
+        try await waitUntil { setup.host.events.filter { $0.hasPrefix("delete") }.count == 4 }
+        try await waitUntil { await setup.admission.reservedSlots.count == 6 }
+        setup.host.resume("clone")
+        // Which start wins the freed capacity is a race; the budget is not.
+        try await waitUntil { setup.host.running.count == 6 && setup.host.events.filter { $0.hasPrefix("clone") }.count == 10 }
+        try await Task.sleep(for: .milliseconds(30))
+        sampler.cancel()
+
+        XCTAssertEqual(setup.host.running.count, 6)
+        XCTAssertEqual(setup.host.clones("linux-2") + setup.host.clones("linux-4"), 2, "Running jobs are never replaced")
+        XCTAssertLessThanOrEqual(peaks.running, 6)
+        XCTAssertLessThanOrEqual(peaks.macOS, 2)
+        XCTAssertLessThanOrEqual(peaks.reserved, 6)
+        setup.stopAll()
+    }
+
     func testExternalMacsBlockTheMacPoolButNotLinux() async throws {
         let snapshot = HostSnapshot.dedicated(guests: [.external("qa-1", .mac), .external("qa-2", .mac)])
         let setup = await PoolsSetup(snapshot: snapshot)
@@ -195,6 +238,23 @@ private struct PoolsSetup {
     func stopAll() {
         for pool in RunnerPool.allCases {
             pools.stopImmediately(pool)
+        }
+    }
+}
+
+private final class Peaks: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values = (running: 0, macOS: 0, reserved: 0)
+
+    var running: Int { lock.withLock { values.running } }
+    var macOS: Int { lock.withLock { values.macOS } }
+    var reserved: Int { lock.withLock { values.reserved } }
+
+    func record(running names: Set<String>, reserved: Int) {
+        lock.withLock {
+            values.running = max(values.running, names.count)
+            values.macOS = max(values.macOS, names.filter { $0.hasPrefix("mac") }.count)
+            values.reserved = max(values.reserved, reserved)
         }
     }
 }

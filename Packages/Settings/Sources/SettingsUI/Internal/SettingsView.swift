@@ -12,6 +12,7 @@ struct SettingsView<SettingsStoreType: SettingsStore & Observable>: View {
     let virtualMachinesSourceNameRepository: VirtualMachineSourceNameRepository
     let logExporter: LogExporter
     let maximumLinuxCount: Int
+    let readCapacity: HostCapacityReader
     let isSettingsEnabled: Bool
     let isPoolSettingsEnabled: (RunnerPool) -> Bool
 
@@ -29,6 +30,7 @@ struct SettingsView<SettingsStoreType: SettingsStore & Observable>: View {
                 credentialsStores: virtualMachineSSHCredentialsStores,
                 virtualMachinesSourceNameRepository: virtualMachinesSourceNameRepository,
                 maximumLinuxCount: maximumLinuxCount,
+                readCapacity: readCapacity,
                 isSettingsEnabled: isSettingsEnabled,
                 isPoolSettingsEnabled: isPoolSettingsEnabled
             )

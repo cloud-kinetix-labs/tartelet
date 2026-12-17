@@ -44,6 +44,7 @@ struct TarteletApp: App {
             ),
             pools: Composers.pools,
             maximumLinuxCount: Composers.maximumLinuxCount,
+            readCapacity: { try await Composers.admission.read(templates: $0) },
             editor: Composers.editor
         )
     }

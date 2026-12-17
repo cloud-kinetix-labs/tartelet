@@ -1,6 +1,8 @@
 public enum GuestOS: String, Sendable {
     case macOS = "darwin"
     case linux
+    /// A guest outside Tart, such as a QEMU virtual machine, whose system is not known. It never counts as macOS.
+    case other
 }
 
 public struct GuestSpec: Equatable, Sendable {
@@ -18,10 +20,13 @@ public struct GuestSpec: Equatable, Sendable {
 public struct RunningGuest: Equatable, Sendable {
     public var vmDirectory: String
     public var spec: GuestSpec
+    /// Bytes the guest's clone has written since it was cloned, which free space already reflects. Nil when not measured.
+    public var writtenBytes: UInt64?
 
-    public init(vmDirectory: String, spec: GuestSpec) {
+    public init(vmDirectory: String, spec: GuestSpec, writtenBytes: UInt64? = nil) {
         self.vmDirectory = vmDirectory
         self.spec = spec
+        self.writtenBytes = writtenBytes
     }
 }
 
@@ -67,6 +72,8 @@ public struct HostSnapshot: Equatable, Sendable {
     public var storage: [StorageRole: StorageLocation]
     public var managedVirtualMachinesDirectory: String
     public var template: GuestSpec
+    /// Swap macOS has already allocated; nil when it could not be read. Its bytes already reduced the startup volume's free space.
+    public var swapUsedBytes: UInt64?
 
     public init(
         physicalCPUCount: Int,
@@ -75,7 +82,8 @@ public struct HostSnapshot: Equatable, Sendable {
         guests: GuestInventory,
         storage: [StorageRole: StorageLocation],
         managedVirtualMachinesDirectory: String,
-        template: GuestSpec
+        template: GuestSpec,
+        swapUsedBytes: UInt64? = nil
     ) {
         self.physicalCPUCount = physicalCPUCount
         self.physicalMemoryBytes = physicalMemoryBytes
@@ -84,10 +92,12 @@ public struct HostSnapshot: Equatable, Sendable {
         self.storage = storage
         self.managedVirtualMachinesDirectory = managedVirtualMachinesDirectory
         self.template = template
+        self.swapUsedBytes = swapUsedBytes
     }
 }
 
 public protocol HostSnapshotProvider: Sendable {
     /// Reads the host fresh, with `template` describing the guest that is about to be cloned.
     func snapshot(template: String) async throws -> HostSnapshot
+    func guestSpec(template: String) async throws -> GuestSpec
 }

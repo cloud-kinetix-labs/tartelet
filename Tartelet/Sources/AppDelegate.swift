@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         beginObservingAppIconVisibility()
+        Task { @MainActor in
+            await Composers.jobHistory.load()
+        }
         if Composers.settingsStore.startVirtualMachinesOnLaunch {
             for pool in RunnerPool.allCases {
                 Composers.pools.start(pool, numberOfMachines: Composers.settingsStore[pool: pool, \.numberOfVirtualMachines])

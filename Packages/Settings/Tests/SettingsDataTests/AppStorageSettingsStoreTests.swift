@@ -18,6 +18,37 @@ final class AppStorageSettingsStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testUsingSuggestedCountsChangesOnlyBothCountsForTheNextStart() {
+        let store = AppStorageSettingsStore(userDefaults: defaults)
+        store[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
+        store[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
+        store[pool: .macOS, \.numberOfVirtualMachines] = 2
+        store[pool: .linux, \.numberOfVirtualMachines] = 4
+        store[pool: .linux, \.runnerLabels] = "tartelet-linux,arm64"
+
+        store.useCounts([.macOS: 2, .linux: 1])
+
+        // A fresh store reads what the next start reads.
+        let reloaded = AppStorageSettingsStore(userDefaults: defaults)
+        XCTAssertEqual(reloaded[pool: .macOS, \.numberOfVirtualMachines], 2)
+        XCTAssertEqual(reloaded[pool: .linux, \.numberOfVirtualMachines], 1)
+        XCTAssertEqual(reloaded[pool: .macOS, \.virtualMachine], .virtualMachine("mac-template"))
+        XCTAssertEqual(reloaded[pool: .linux, \.virtualMachine], .virtualMachine("linux-template"))
+        XCTAssertEqual(reloaded[pool: .linux, \.runnerLabels], "tartelet-linux,arm64")
+    }
+
+    func testUsingASuggestionWithoutMacsKeepsTheCountThePreviousReleaseReads() {
+        let store = AppStorageSettingsStore(userDefaults: defaults)
+        store[pool: .macOS, \.numberOfVirtualMachines] = 2
+
+        store.useCounts([.macOS: 0, .linux: 3])
+
+        XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults)[pool: .macOS, \.numberOfVirtualMachines], 0)
+        XCTAssertEqual(defaults.integer(forKey: "numberOfVirtualMachines"), 2, "a downgrade must find one or two Macs")
+        store.useCounts([.macOS: 1, .linux: 3])
+        XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults)[pool: .macOS, \.numberOfVirtualMachines], 1)
+    }
+
     func testUpgradeKeepsTheMacSetupAndStartsLinuxAtZero() {
         let legacy = legacyMacSettings()
         legacy.forEach { defaults.set($0.value, forKey: $0.key) }
@@ -62,9 +93,28 @@ final class AppStorageSettingsStoreTests: XCTestCase {
 
         XCTAssertEqual(store[pool: .macOS, \.virtualMachine], .unknown)
         XCTAssertEqual(store[pool: .macOS, \.runnerLabels], "tartelet")
-        XCTAssertEqual(defaults.object(forKey: "numberOfVirtualMachines") as? Int, 0)
+        XCTAssertEqual(store[pool: .macOS, \.numberOfVirtualMachines], 0)
         XCTAssertNil(defaults.object(forKey: "virtualMachine"), "A Linux change must not touch the original Mac keys")
         XCTAssertEqual(store[pool: .linux, \.virtualMachine], .virtualMachine("ubuntu"))
+    }
+
+    // The previous release reads only "numberOfVirtualMachines" and offers one or two Macs, so zero must never be written there.
+    func testDisablingTheMacPoolKeepsTheCountThePreviousReleaseReads() {
+        legacyMacSettings().forEach { defaults.set($0.value, forKey: $0.key) }
+        let store = AppStorageSettingsStore(userDefaults: defaults)
+
+        store[pool: .macOS, \.numberOfVirtualMachines] = 0
+        XCTAssertEqual(defaults.object(forKey: "numberOfVirtualMachines") as? Int, 2)
+        XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults)[pool: .macOS, \.numberOfVirtualMachines], 0)
+
+        store[pool: .macOS, \.numberOfVirtualMachines] = 1
+        XCTAssertEqual(defaults.object(forKey: "numberOfVirtualMachines") as? Int, 1)
+        XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults)[pool: .macOS, \.numberOfVirtualMachines], 1)
+    }
+
+    func testAZeroWrittenByAnEarlierBuildStillReadsAsDisabled() {
+        defaults.set(0, forKey: "numberOfVirtualMachines")
+        XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults)[pool: .macOS, \.numberOfVirtualMachines], 0)
     }
 }
 

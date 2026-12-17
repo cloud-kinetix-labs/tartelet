@@ -43,3 +43,12 @@ public extension SettingsStore {
         set { self[keyPath: Self.settings(for: pool)[keyPath: keyPath]] = newValue }
     }
 }
+
+public extension SettingsStore {
+    /// Saves an accepted estimate. Only the counts change, and they take effect at each pool's next start.
+    func useCounts(_ counts: [RunnerPool: Int]) {
+        for (pool, count) in counts {
+            self[pool: pool, \.numberOfVirtualMachines] = count
+        }
+    }
+}

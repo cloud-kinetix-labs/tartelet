@@ -2,6 +2,8 @@ import FileSystemData
 import Foundation
 import GitHubData
 import GitHubDomain
+import HistoryData
+import HistoryDomain
 import Keychain
 import LoggingData
 import LoggingDomain
@@ -33,6 +35,31 @@ enum Composers {
         macOS: fleet(for: .macOS),
         linux: fleet(for: .linux),
         customRunnerName: { settingsStore[pool: $0, \.runnerName] }
+    )
+
+    /// Local job history. Lifecycle events are recorded as fleets run; GitHub jobs are read only
+    /// when the History pane asks, with a token limited to reading Actions.
+    @MainActor static let jobHistory = JobHistory(
+        host: Host.current().localizedName ?? "This Mac",
+        store: FileJobHistoryStore(
+            fileURL: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "History/job-history.json")
+        ),
+        client: NetworkingGitHubClient(
+            credentialsStore: gitHubCredentialsStore,
+            networkingService: URLSessionNetworkingService(logger: logger(subsystem: "JobHistory"))
+        ),
+        runnerScope: { settingsStore.githubRunnerScope },
+        routing: {
+            RunnerPool.allCases.map { pool in
+                PoolRouting.configured(
+                    pool: pool,
+                    labels: settingsStore[pool: pool, \.runnerLabels],
+                    disableDefaultLabels: settingsStore[pool: pool, \.runnerDisableDefaultLabels],
+                    runnerName: settingsStore[pool: pool, \.runnerName],
+                    templateName: settingsStore[pool: pool, \.virtualMachine].name
+                )
+            }
+        }
     )
 
     static let editor = VirtualMachineEditor(
@@ -124,8 +151,22 @@ private extension Composers {
                     ])
                 )
             ),
-            maximumNumberOfMachines: pool == .macOS ? 2 : maximumLinuxCount
+            maximumNumberOfMachines: pool == .macOS ? 2 : maximumLinuxCount,
+            recordLifecycle: { event in recordLifecycle(event, pool: pool) }
         )
+    }
+
+    /// Fleets report on the main actor; anything else is hopped there, so recording never blocks a start.
+    private static func recordLifecycle(_ event: VirtualMachineLifecycleEvent, pool: RunnerPool) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                jobHistory.record(event, pool: pool)
+            }
+        } else {
+            Task { @MainActor in
+                jobHistory.record(event, pool: pool)
+            }
+        }
     }
 
     private static func keychain(logger: Logger) -> Keychain {

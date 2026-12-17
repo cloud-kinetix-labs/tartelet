@@ -1,0 +1,149 @@
+import Foundation
+import GitHubDomain
+import HistoryDomain
+import VirtualMachineDomain
+
+let routing = [
+    PoolRouting(pool: .macOS, labels: ["mac-label"], runnerNamePrefix: "mac-template-"),
+    PoolRouting(pool: .linux, labels: ["linux-label-a", "linux-label-b"], runnerNamePrefix: "linux-template-")
+]
+
+func date(_ string: String) -> Date {
+    ISO8601DateFormatter().date(from: string)!
+}
+
+func job(
+    _ id: Int,
+    run: Int = 1,
+    attempt: Int = 1,
+    status: String = "completed",
+    conclusion: String? = "success",
+    created: String,
+    started: String? = nil,
+    completed: String? = nil,
+    labels: [String] = ["linux-label-a"],
+    runner: String? = "worker 1"
+) -> GitHubWorkflowJob {
+    GitHubWorkflowJob(
+        id: id,
+        runID: run,
+        runAttempt: attempt,
+        workflowName: "CI",
+        status: status,
+        conclusion: conclusion,
+        createdAt: date(created),
+        startedAt: started.map(date),
+        completedAt: completed.map(date),
+        labels: labels,
+        runnerName: runner
+    )
+}
+
+/// Serves repositories, runs and jobs from memory, one page of `pageSize` at a time.
+final class FakeHistoryClient: GitHubJobHistoryClient, @unchecked Sendable {
+    var tokenError: Error?
+    var repositories: [String] = ["example-org/app"]
+    /// Jobs by repository and run.
+    var runs: [String: [Int: [GitHubWorkflowJob]]] = [:]
+    /// Runs GitHub claims exist beyond those it returns, as when its 1,000-result search limit applies.
+    var hiddenRuns: [String: Int] = [:]
+    var repositoryErrors: [String: Error] = [:]
+    /// Failures still to return for a run's jobs page, keyed by "repository#run#page".
+    var jobPageFailures: [String: Int] = [:]
+    var pageSize = 2
+    private(set) var runQueries: [String: Date] = [:]
+
+    func getHistoryAccessToken(runnerScope: GitHubRunnerScope) async throws -> GitHubAppAccessToken {
+        if let tokenError {
+            throw tokenError
+        }
+        return GitHubAppAccessToken("history")
+    }
+
+    func getRepositories(with token: GitHubAppAccessToken, runnerScope: GitHubRunnerScope, page: Int) async throws -> GitHubPage<String> {
+        GitHubPage(items: slice(repositories, page: page), totalCount: repositories.count)
+    }
+
+    func getWorkflowRunIDs(with token: GitHubAppAccessToken, repository: String, createdSince: Date, page: Int) async throws -> GitHubPage<Int> {
+        if let error = repositoryErrors[repository] {
+            throw error
+        }
+        runQueries[repository] = createdSince
+        let ids = (runs[repository] ?? [:])
+            .filter { $0.value.contains { $0.createdAt >= createdSince } }
+            .keys.sorted(by: >)
+        return GitHubPage(items: slice(ids, page: page), totalCount: ids.count + (hiddenRuns[repository] ?? 0))
+    }
+
+    func getJobs(with token: GitHubAppAccessToken, repository: String, runID: Int, page: Int) async throws -> GitHubPage<GitHubWorkflowJob> {
+        let key = "\(repository)#\(runID)#\(page)"
+        if let remaining = jobPageFailures[key], remaining > 0 {
+            jobPageFailures[key] = remaining - 1
+            throw URLError(.networkConnectionLost)
+        }
+        let jobs = runs[repository]?[runID] ?? []
+        return GitHubPage(items: slice(jobs, page: page), totalCount: jobs.count)
+    }
+
+    private func slice<T>(_ items: [T], page: Int) -> [T] {
+        Array(items.dropFirst((page - 1) * pageSize).prefix(pageSize))
+    }
+}
+
+struct SampleFixture: Decodable {
+    struct Run: Decodable {
+        let id: Int
+        let jobs: [Job]
+    }
+
+    struct Job: Decodable {
+        // swiftlint:disable identifier_name
+        let id: Int
+        let run_id: Int
+        let run_attempt: Int
+        let status: String
+        let conclusion: String?
+        let created_at: String
+        let started_at: String?
+        let completed_at: String?
+        let labels: [String]
+        let runner_name: String?
+        // swiftlint:enable identifier_name
+    }
+
+    let repository: String
+    let importedAt: String
+    let runs: [Run]
+
+    static func load() throws -> SampleFixture {
+        let url = Bundle.module.url(forResource: "anonymized-sample", withExtension: "json", subdirectory: "Fixtures")!
+        return try JSONDecoder().decode(SampleFixture.self, from: Data(contentsOf: url))
+    }
+
+    var jobsByRun: [Int: [GitHubWorkflowJob]] {
+        Dictionary(uniqueKeysWithValues: runs.map { run in
+            (run.id, run.jobs.map {
+                job(
+                    $0.id,
+                    run: $0.run_id,
+                    attempt: $0.run_attempt,
+                    status: $0.status,
+                    conclusion: $0.conclusion,
+                    created: $0.created_at,
+                    started: $0.started_at,
+                    completed: $0.completed_at,
+                    labels: $0.labels,
+                    runner: $0.runner_name
+                )
+            })
+        })
+    }
+}
+
+func lifecycle(_ kind: VirtualMachineLifecycleEvent.Kind, _ pool: RunnerPool, _ at: String, slot: String? = nil) -> LifecycleRecord {
+    LifecycleRecord(
+        date: date(at),
+        pool: pool,
+        event: VirtualMachineLifecycleEvent(kind: kind, slot: slot, template: "\(pool.rawValue)-template")
+    )
+}
