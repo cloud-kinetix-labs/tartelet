@@ -47,7 +47,7 @@ final class HostProbeParsingTests: XCTestCase {
         """
         let result = HostProbeParsing.virtualMachineProcesses(processes)
         XCTAssertEqual(result.otherGuests, [
-            RunningGuest(vmDirectory: "process 700", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 << 30)),
+            RunningGuest(vmDirectory: "process 700", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 << 30), displayName: "guest"),
             RunningGuest(vmDirectory: "process 710", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30)),
             RunningGuest(vmDirectory: "process 720", spec: GuestSpec(os: .other, cpuCount: 1, memoryBytes: 2 << 30))
         ])

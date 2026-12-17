@@ -193,7 +193,7 @@ enum HostProbeParsing {
     /// Reads `ps -axo pid=,ppid=,args=`. Arguments are only parsed here, never logged or returned.
     static func virtualMachineProcesses(_ processList: String) -> VirtualMachineProcesses {
         var result = VirtualMachineProcesses()
-        var qemuProcesses: [(pid: Int32, parent: Int32, spec: GuestSpec?)] = []
+        var qemuProcesses: [(pid: Int32, parent: Int32, spec: GuestSpec?, name: String?)] = []
         for line in processList.split(separator: "\n") {
             let fields = line.split(separator: " ", maxSplits: 2)
             guard fields.count == 3, let pid = Int32(fields[0]), let parent = Int32(fields[1]) else {
@@ -205,14 +205,14 @@ enum HostProbeParsing {
             } else if arguments.count > 1, arguments[0].hasSuffix("/tart"), arguments[1] == "run" {
                 result.tartRunProcessIDs.append(pid)
             } else if isQEMU(arguments) {
-                qemuProcesses.append((pid, parent, qemuGuestSpec(arguments)))
+                qemuProcesses.append((pid, parent, qemuGuestSpec(arguments), qemuDisplayName(arguments)))
             }
         }
         // A launcher that stays the parent of its QEMU process repeats the same arguments; count the child only.
         let qemuParents = Set(qemuProcesses.map(\.parent))
         for process in qemuProcesses where !qemuParents.contains(process.pid) {
             if let spec = process.spec {
-                result.otherGuests.append(RunningGuest(vmDirectory: "process \(process.pid)", spec: spec))
+                result.otherGuests.append(RunningGuest(vmDirectory: "process \(process.pid)", spec: spec, displayName: process.name))
             } else {
                 result.unreadableProcessIDs.append(process.pid)
             }

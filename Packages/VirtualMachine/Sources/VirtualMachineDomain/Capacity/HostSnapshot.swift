@@ -22,11 +22,14 @@ public struct RunningGuest: Equatable, Sendable {
     public var spec: GuestSpec
     /// Bytes the guest's clone has written since it was cloned, which free space already reflects. Nil when not measured.
     public var writtenBytes: UInt64?
+    /// A name safe to show for a guest outside Tart, taken from QEMU's `-name` option; nil when it has none.
+    public var displayName: String?
 
-    public init(vmDirectory: String, spec: GuestSpec, writtenBytes: UInt64? = nil) {
+    public init(vmDirectory: String, spec: GuestSpec, writtenBytes: UInt64? = nil, displayName: String? = nil) {
         self.vmDirectory = vmDirectory
         self.spec = spec
         self.writtenBytes = writtenBytes
+        self.displayName = displayName
     }
 }
 

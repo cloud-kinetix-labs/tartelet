@@ -43,6 +43,22 @@ extension HostProbeParsing {
         return GuestSpec(os: .other, cpuCount: cpuCount, memoryBytes: memoryBytes)
     }
 
+    /// The guest's `-name` (or its `guest=` part), only when it is a short plain name; nothing else is ever shown.
+    static func qemuDisplayName(_ arguments: [Substring]) -> String? {
+        let options = arguments.map(normalizedOption)
+        guard let index = options.firstIndex(of: "-name"), arguments.indices.contains(index + 1) else {
+            return nil
+        }
+        let value = arguments[index + 1].split(separator: ",", omittingEmptySubsequences: false)
+            .first { $0.hasPrefix("guest=") }.map { $0.dropFirst("guest=".count) }
+            ?? arguments[index + 1].split(separator: ",", omittingEmptySubsequences: false).first.flatMap { $0.contains("=") ? nil : $0 }
+        guard let name = value, (1 ... 40).contains(name.count),
+              name.allSatisfy({ ($0.isLetter || $0.isNumber || " ._-".contains($0)) && $0.isASCII }) else {
+            return nil
+        }
+        return String(name)
+    }
+
     /// The most CPUs the guest can use: `maxcpus` or the topology when they exceed the CPUs online at boot.
     static func qemuCPUCount(_ value: Substring) -> Int? {
         var counts: [Int] = []
