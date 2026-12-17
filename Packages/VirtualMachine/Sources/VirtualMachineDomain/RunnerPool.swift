@@ -1,7 +1,7 @@
 import GitHubDomain
 
 /// The two independently sized runner pools that share one host, GitHub connection and Tart library.
-public enum RunnerPool: String, CaseIterable, Identifiable, Sendable {
+public enum RunnerPool: String, CaseIterable, Codable, Identifiable, Sendable {
     case macOS
     case linux
 
