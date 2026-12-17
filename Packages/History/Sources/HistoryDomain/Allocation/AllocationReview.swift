@@ -41,6 +41,8 @@ public final class AllocationReview {
     private let readCapacity: () async throws -> AllocationCapacity
     private let save: (RunnerMix) throws -> Void
     private let advisor: AllocationAdvisor
+    /// The import and period the shown advice replayed; a later import makes it stale.
+    private var replayed: (lastImport: Date?, coverage: DateInterval?)
 
     /// - Parameters:
     ///   - readCapacity: A fresh, read-only reading of the host and the admission's reservations.
@@ -72,6 +74,7 @@ public final class AllocationReview {
             isWorking = false
         }
         let history = history()
+        replayed = Self.identity(history)
         let current = currentCounts()
         let limits = limits()
         let advisor = advisor
@@ -141,6 +144,10 @@ public final class AllocationReview {
 }
 
 private extension AllocationReview {
+    static func identity(_ history: AllocationHistory) -> (lastImport: Date?, coverage: DateInterval?) {
+        (history.report.lastImport, history.coverage)
+    }
+
     func details(_ advice: AllocationAdvice, proposed: RunnerMix) async -> AllocationReviewDetails {
         let current = currentCounts()
         let unknown = MixFit(requirements: nil, shortfalls: [], conditions: ["Host capacity could not be read"])
@@ -155,6 +162,10 @@ private extension AllocationReview {
         }
         let blocker: String? = if current != advice.current {
             "The saved counts changed to \(current) after the replay. Replay again before saving."
+        } else if Self.identity(history()) != replayed {
+            "The history changed after the replay. Replay again before saving."
+        } else if RunnerPool.allCases.contains(where: { limits()[$0]?.contains(proposed[$0]) != true }) {
+            "The suggestion is outside the counts each pool allows now. Replay again before saving."
         } else if let condition = proposedFit.conditions.first {
             "Capacity cannot be checked now: \(condition)."
         } else if let shortfall = proposedFit.shortfalls.first {

@@ -38,6 +38,54 @@ final class JobHistoryTests: XCTestCase {
         XCTAssertEqual(history.storageProblem, "History could not be saved: disk full")
     }
 
+    func testRecordingForTheWholeWindowThenImportingGivesValidatedAdvice() async throws {
+        let synthetic = SyntheticHistory.ledger()
+        let client = FakeHistoryClient()
+        client.pageSize = 100
+        client.runs["example-org/app"] = Dictionary(grouping: synthetic.jobs.map(Self.workflowJob), by: \.runID)
+        var saved = JobHistoryLedger(host: "test-host", recordingSince: SyntheticHistory.start.addingTimeInterval(-2 * 86400))
+        for pool in RunnerPool.allCases {
+            saved.record(LifecycleRecord(
+                date: SyntheticHistory.start.addingTimeInterval(-86400),
+                pool: pool,
+                event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")
+            ))
+        }
+        let history = makeHistory(store: MemoryStore(saved), client: client, now: SyntheticHistory.end)
+
+        await history.load()
+        await history.importJobs()
+        let replayed = history.allocationHistory()
+        let advice = AllocationAdvisor().advise(
+            replayed,
+            current: RunnerMix(macOS: 1, linux: 5),
+            limits: SyntheticHistory.limits,
+            fit: SyntheticHistory.capacity().fit
+        )
+
+        XCTAssertEqual(replayed.coverage, DateInterval(start: SyntheticHistory.start, end: SyntheticHistory.end), "retention keeps exactly the window")
+        XCTAssertEqual(advice.reasons, [])
+        XCTAssertEqual(advice.suggestion?.proposed, RunnerMix(macOS: 2, linux: 4))
+    }
+
+    private static func workflowJob(_ record: JobRecord) -> GitHubWorkflowJob {
+        let isMac = record.pool == .macOS
+        let slot = record.runnerName?.split(separator: "-").last.map(String.init) ?? "1"
+        return GitHubWorkflowJob(
+            id: record.jobID,
+            runID: record.runID,
+            runAttempt: record.runAttempt,
+            workflowName: "CI",
+            status: "completed",
+            conclusion: "success",
+            createdAt: record.createdAt,
+            startedAt: record.startedAt,
+            completedAt: record.completedAt,
+            labels: isMac ? ["mac-label"] : ["linux-label-a"],
+            runnerName: (isMac ? "mac-template-" : "linux-template-") + slot
+        )
+    }
+
     private func makeHistory(store: MemoryStore, client: FakeHistoryClient, now: Date) -> JobHistory {
         JobHistory(
             host: "test-host",

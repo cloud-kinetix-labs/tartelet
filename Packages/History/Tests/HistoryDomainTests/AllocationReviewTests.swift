@@ -9,17 +9,22 @@ final class AllocationReviewTests: XCTestCase {
         var capacity = SyntheticHistory.capacity()
         var saves: [RunnerMix] = []
         var failSave = false
+        var ledger = SyntheticHistory.ledger()
+        var limits = SyntheticHistory.limits
     }
 
     private struct SaveFailed: LocalizedError {
         var errorDescription: String? { "disk full" }
     }
 
-    private func review(_ host: Host, ledger: JobHistoryLedger = SyntheticHistory.ledger()) -> AllocationReview {
-        AllocationReview(
-            history: { AllocationHistory(ledger: ledger, now: SyntheticHistory.end) },
+    private func review(_ host: Host, ledger: JobHistoryLedger? = nil) -> AllocationReview {
+        if let ledger {
+            host.ledger = ledger
+        }
+        return AllocationReview(
+            history: { AllocationHistory(ledger: host.ledger, now: SyntheticHistory.end) },
             currentCounts: { host.counts },
-            limits: { SyntheticHistory.limits },
+            limits: { host.limits },
             readCapacity: { host.capacity },
             save: { mix in
                 if host.failSave {
@@ -104,6 +109,35 @@ final class AllocationReviewTests: XCTestCase {
             return XCTFail("\(model.phase)")
         }
         XCTAssertEqual(details.blocker, "The saved counts changed to 1 macOS, 3 Linux after the replay. Replay again before saving.")
+    }
+
+    func testHistoryImportedSinceTheReplayMakesTheSuggestionStale() async {
+        let host = Host()
+        let model = review(host)
+        await model.replay()
+        await model.review()
+        let reimported = DateInterval(start: SyntheticHistory.end.addingTimeInterval(-86400), end: SyntheticHistory.end)
+        host.ledger.apply(JobImport(date: SyntheticHistory.end.addingTimeInterval(1), jobs: [], covered: ["example-org/app": reimported], outcome: .complete))
+        await model.confirm()
+        XCTAssertEqual(host.saves, [])
+        guard case let .reviewing(_, details) = model.phase else {
+            return XCTFail("\(model.phase)")
+        }
+        XCTAssertEqual(details.blocker, "The history changed after the replay. Replay again before saving.")
+    }
+
+    func testASuggestionOutsideTheCountsAPoolAllowsNowCannotBeSaved() async {
+        let host = Host()
+        let model = review(host)
+        await model.replay()
+        await model.review()
+        host.limits[.macOS] = 0 ... 1
+        await model.confirm()
+        XCTAssertEqual(host.saves, [])
+        guard case let .reviewing(_, details) = model.phase else {
+            return XCTFail("\(model.phase)")
+        }
+        XCTAssertEqual(details.blocker, "The suggestion is outside the counts each pool allows now. Replay again before saving.")
     }
 
     func testWithheldAdviceHasNothingToReview() async {
