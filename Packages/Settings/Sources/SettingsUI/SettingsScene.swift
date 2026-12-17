@@ -8,30 +8,33 @@ import VirtualMachineDomain
 public struct SettingsScene<SettingsStoreType: SettingsStore & Observable>: Scene {
     private let settingsStore: SettingsStoreType
     private let gitHubCredentialsStore: GitHubCredentialsStore
-    private let virtualMachineSSHCredentialsStore: VirtualMachineSSHCredentialsStore
+    private let virtualMachineSSHCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let virtualMachinesSourceNameRepository: VirtualMachineSourceNameRepository
     private let logExporter: LogExporter
-    private let fleet: VirtualMachineFleet
+    private let pools: VirtualMachinePools
+    private let maximumLinuxCount: Int
     private let editor: VirtualMachineEditor
     private var isSettingsEnabled: Bool {
-        !fleet.isStarted && !editor.isStarted
+        !pools.isAnyStarted && !editor.isStarted
     }
 
     public init(
         settingsStore: SettingsStoreType,
         gitHubCredentialsStore: GitHubCredentialsStore,
-        virtualMachineSSHCredentialsStore: VirtualMachineSSHCredentialsStore,
+        virtualMachineSSHCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
         virtualMachinesSourceNameRepository: VirtualMachineSourceNameRepository,
         logExporter: LogExporter,
-        fleet: VirtualMachineFleet,
+        pools: VirtualMachinePools,
+        maximumLinuxCount: Int,
         editor: VirtualMachineEditor
     ) {
         self.settingsStore = settingsStore
         self.gitHubCredentialsStore = gitHubCredentialsStore
-        self.virtualMachineSSHCredentialsStore = virtualMachineSSHCredentialsStore
+        self.virtualMachineSSHCredentialsStores = virtualMachineSSHCredentialsStores
         self.virtualMachinesSourceNameRepository = virtualMachinesSourceNameRepository
         self.logExporter = logExporter
-        self.fleet = fleet
+        self.pools = pools
+        self.maximumLinuxCount = maximumLinuxCount
         self.editor = editor
     }
 
@@ -40,10 +43,14 @@ public struct SettingsScene<SettingsStoreType: SettingsStore & Observable>: Scen
             SettingsView(
                 settingsStore: settingsStore,
                 gitHubCredentialsStore: gitHubCredentialsStore,
-                virtualMachineSSHCredentialsStore: virtualMachineSSHCredentialsStore,
+                virtualMachineSSHCredentialsStores: virtualMachineSSHCredentialsStores,
                 virtualMachinesSourceNameRepository: virtualMachinesSourceNameRepository,
                 logExporter: logExporter,
-                isSettingsEnabled: isSettingsEnabled
+                maximumLinuxCount: maximumLinuxCount,
+                isSettingsEnabled: isSettingsEnabled,
+                isPoolSettingsEnabled: { pool in
+                    !pools.fleet(pool).isStarted && !(pool == .macOS && editor.isStarted)
+                }
             )
         }
     }

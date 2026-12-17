@@ -80,8 +80,8 @@ final class HostProbeParsingTests: XCTestCase {
         guard let home = environment["TARTELET_LIVE_PROBE_HOME"], let template = environment["TARTELET_LIVE_PROBE_TEMPLATE"] else {
             throw XCTSkip("Live probe not requested")
         }
-        let provider = TartHostSnapshotProvider(homeProvider: FixedHome(url: URL(filePath: home)), shell: ProcessShell(), templateName: { template })
-        let snapshot = try await provider.snapshot()
+        let provider = TartHostSnapshotProvider(homeProvider: FixedHome(url: URL(filePath: home)), shell: ProcessShell())
+        let snapshot = try await provider.snapshot(template: template)
         print("LIVE snapshot:", snapshot)
         print("LIVE decision:", CapacityPolicy().evaluate(snapshot, committed: [], proposed: [snapshot.template]))
     }

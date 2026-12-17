@@ -1,5 +1,6 @@
 import GitHubDomain
 import SwiftUI
+import VirtualMachineDomain
 
 public protocol SettingsStore: AnyObject {
     var applicationUIMode: ApplicationUIMode { get set }
@@ -14,4 +15,11 @@ public protocol SettingsStore: AnyObject {
     var gitHubRunnerName: String { get set }
     var gitHubRunnerDisableDefaultLabels: Bool { get set }
     var githubRunnerScope: GitHubRunnerScope { get set }
+    var linuxVirtualMachine: VirtualMachine { get set }
+    var numberOfLinuxVirtualMachines: Int { get set }
+    var linuxGitHubRunnerDisableUpdates: Bool { get set }
+    var linuxGitHubRunnerLabels: String { get set }
+    var linuxGitHubRunnerGroup: String { get set }
+    var linuxGitHubRunnerName: String { get set }
+    var linuxGitHubRunnerDisableDefaultLabels: Bool { get set }
 }

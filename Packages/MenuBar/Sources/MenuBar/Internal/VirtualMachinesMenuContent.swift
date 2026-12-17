@@ -3,33 +3,45 @@ import SwiftUI
 import VirtualMachineDomain
 
 struct VirtualMachinesMenuContent: View {
+    struct Pool {
+        let pool: RunnerPool
+        let configurationState: ConfigurationState
+        let virtualMachineState: VirtualMachineState
+        /// Held starts and refused starts, shown under the pool's control.
+        let notes: [String]
+    }
+
     enum Action {
-        case startFleet
-        case stopFleet
+        case startPool(RunnerPool)
+        case stopPool(RunnerPool)
         case startEditor
     }
 
-    let configurationState: ConfigurationState
-    let virtualMachineState: VirtualMachineState
-    let heldStartReasons: [String]
+    let pools: [Pool]
+    let editorConfigurationState: ConfigurationState
+    let editorVirtualMachineState: VirtualMachineState
     let onSelect: (Action) -> Void
 
     var body: some View {
-        FleetMenuBarItem(
-            configurationState: configurationState,
-            virtualMachineState: virtualMachineState,
-            heldStartReasons: heldStartReasons,
-            startFleet: {
-                onSelect(.startFleet)
-            },
-            stopFleet: {
-                onSelect(.stopFleet)
+        ForEach(pools, id: \.pool) { pool in
+            Section(pool.pool.title) {
+                FleetMenuBarItem(
+                    configurationState: pool.configurationState,
+                    virtualMachineState: pool.virtualMachineState,
+                    heldStartReasons: pool.notes,
+                    startFleet: {
+                        onSelect(.startPool(pool.pool))
+                    },
+                    stopFleet: {
+                        onSelect(.stopPool(pool.pool))
+                    }
+                )
             }
-        )
+        }
         Divider()
         EditorMenuBarItem(
-            configurationState: configurationState,
-            virtualMachineState: virtualMachineState
+            configurationState: editorConfigurationState,
+            virtualMachineState: editorVirtualMachineState
         ) {
             onSelect(.startEditor)
         }

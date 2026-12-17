@@ -4,15 +4,12 @@ import ShellDomain
 import VirtualMachineDomain
 
 enum HostSnapshotError: LocalizedError, Equatable {
-    case noTemplateSelected
     case unreadableGuest(String)
     case unknownMemoryPressure(Int32)
     case sysctlFailed(String)
 
     var errorDescription: String? {
         switch self {
-        case .noTemplateSelected:
-            return "No virtual machine template is selected"
         case let .unreadableGuest(name):
             return "Could not read the size of \(name)"
         case let .unknownMemoryPressure(level):
@@ -29,25 +26,19 @@ enum HostSnapshotError: LocalizedError, Equatable {
 public struct TartHostSnapshotProvider: HostSnapshotProvider, @unchecked Sendable {
     private let homeProvider: TartHomeProvider
     private let shell: Shell
-    private let templateName: @Sendable () -> String?
     private let startupVolumePath: String
 
     public init(
         homeProvider: TartHomeProvider,
         shell: Shell,
-        templateName: @escaping @Sendable () -> String?,
         startupVolumePath: String = "/System/Volumes/VM"
     ) {
         self.homeProvider = homeProvider
         self.shell = shell
-        self.templateName = templateName
         self.startupVolumePath = startupVolumePath
     }
 
-    public func snapshot() async throws -> HostSnapshot {
-        guard let templateName = templateName() else {
-            throw HostSnapshotError.noTemplateSelected
-        }
+    public func snapshot(template templateName: String) async throws -> HostSnapshot {
         let home = homeProvider.homeFolderURL ?? FileManager.default.homeDirectoryForCurrentUser.appending(component: ".tart")
         let homePath = home.path(percentEncoded: false)
         return HostSnapshot(

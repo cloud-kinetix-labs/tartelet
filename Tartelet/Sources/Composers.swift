@@ -1,4 +1,5 @@
 import FileSystemData
+import Foundation
 import GitHubData
 import GitHubDomain
 import Keychain
@@ -15,58 +16,23 @@ import VirtualMachineDomain
 enum Composers {
     static let settingsStore = AppStorageSettingsStore()
 
-    static let fleet = VirtualMachineFleet(
-        logger: logger(subsystem: "VirtualMachineFleet"),
-        admission: HostCapacityAdmission(
-            snapshotProvider: TartHostSnapshotProvider(
-                homeProvider: SettingsTartHomeProvider(settingsStore: settingsStore),
-                shell: ProcessShell(),
-                templateName: {
-                    if case let .virtualMachine(name) = settingsStore.virtualMachine {
-                        name
-                    } else {
-                        nil
-                    }
-                }
-            ),
-            logger: logger(subsystem: "HostCapacityAdmission")
+    /// One admission for every pool, so both pools and their pending starts share one host budget.
+    static let admission = HostCapacityAdmission(
+        snapshotProvider: TartHostSnapshotProvider(
+            homeProvider: SettingsTartHomeProvider(settingsStore: settingsStore),
+            shell: ProcessShell()
         ),
-        baseVirtualMachine: SSHConnectingVirtualMachine(
-            logger: logger(subsystem: "SSHConnectingVirtualMachine"),
-            virtualMachine: SettingsVirtualMachine(
-                tart: Tart(
-                    homeProvider: SettingsTartHomeProvider(
-                        settingsStore: settingsStore
-                    ),
-                    shell: ProcessShell()
-                ),
-                settingsStore: settingsStore
-            ),
-            sshClient: VirtualMachineSSHClient(
-                logger: logger(subsystem: "VirtualMachineSSHClient"),
-                client: CitadelSSHClient(
-                    logger: logger(subsystem: "CitadelSSHClient")
-                ),
-                ipAddressReader: RetryingVirtualMachineIPAddressReader(),
-                credentialsStore: virtualMachineSSHCredentialsStore,
-                connectionHandler: CompositeVirtualMachineSSHConnectionHandler([
-                    PostBootScriptSSHConnectionHandler(),
-                    GitHubActionsRunnerSSHConnectionHandler(
-                        logger: logger(subsystem: "GitHubActionsRunnerSSHConnectionHandler"),
-                        client: NetworkingGitHubClient(
-                            credentialsStore: gitHubCredentialsStore,
-                            networkingService: URLSessionNetworkingService(
-                                logger: logger(subsystem: "URLSessionNetworkingService")
-                            )
-                        ),
-                        credentialsStore: gitHubCredentialsStore,
-                        configuration: SettingsGitHubActionsRunnerConfiguration(
-                            settingsStore: settingsStore
-                        )
-                    )
-                ])
-            )
-        )
+        logger: logger(subsystem: "HostCapacityAdmission")
+    )
+
+    /// The Linux count is capped by the host's cores so a mistyped count cannot create unbounded start tasks;
+    /// the admission still decides how many actually fit.
+    static let maximumLinuxCount = ProcessInfo.processInfo.processorCount
+
+    static let pools = VirtualMachinePools(
+        macOS: fleet(for: .macOS),
+        linux: fleet(for: .linux),
+        customRunnerName: { settingsStore[pool: $0, \.runnerName] }
     )
 
     static let editor = VirtualMachineEditor(
@@ -89,12 +55,21 @@ enum Composers {
         serviceName: "Tartelet GitHub Account"
     )
 
-    static let virtualMachineSSHCredentialsStore = KeychainVirtualMachineSSHCredentialsStore(
-        keychain: keychain(
-            logger: logger(subsystem: "KeychainVirtualMachineSSHCredentialsStore")
+    /// The macOS pool keeps the original Keychain service, so an upgrade or a downgrade finds its login.
+    static let virtualMachineSSHCredentialsStores: [RunnerPool: KeychainVirtualMachineSSHCredentialsStore] = [
+        .macOS: KeychainVirtualMachineSSHCredentialsStore(
+            keychain: keychain(
+                logger: logger(subsystem: "KeychainVirtualMachineSSHCredentialsStore")
+            ),
+            serviceName: "Tartelet Virtual Machine SSH Credentials"
         ),
-        serviceName: "Tartelet Virtual Machine SSH Credentials"
-    )
+        .linux: KeychainVirtualMachineSSHCredentialsStore(
+            keychain: keychain(
+                logger: logger(subsystem: "KeychainVirtualMachineSSHCredentialsStore")
+            ),
+            serviceName: "Tartelet Linux Virtual Machine SSH Credentials"
+        )
+    ]
 
     static func logger(subsystem: String) -> Logger {
         FileLogger(
@@ -107,6 +82,52 @@ enum Composers {
 }
 
 private extension Composers {
+    private static func fleet(for pool: RunnerPool) -> VirtualMachineFleet {
+        VirtualMachineFleet(
+            logger: logger(subsystem: "VirtualMachineFleet.\(pool.rawValue)"),
+            admission: admission,
+            baseVirtualMachine: SSHConnectingVirtualMachine(
+                logger: logger(subsystem: "SSHConnectingVirtualMachine"),
+                virtualMachine: SettingsVirtualMachine(
+                    tart: Tart(
+                        homeProvider: SettingsTartHomeProvider(
+                            settingsStore: settingsStore
+                        ),
+                        shell: ProcessShell()
+                    ),
+                    settingsStore: settingsStore,
+                    pool: pool
+                ),
+                sshClient: VirtualMachineSSHClient(
+                    logger: logger(subsystem: "VirtualMachineSSHClient"),
+                    client: CitadelSSHClient(
+                        logger: logger(subsystem: "CitadelSSHClient")
+                    ),
+                    ipAddressReader: RetryingVirtualMachineIPAddressReader(),
+                    credentialsStore: virtualMachineSSHCredentialsStores[pool]!,
+                    connectionHandler: CompositeVirtualMachineSSHConnectionHandler([
+                        PostBootScriptSSHConnectionHandler(),
+                        GitHubActionsRunnerSSHConnectionHandler(
+                            logger: logger(subsystem: "GitHubActionsRunnerSSHConnectionHandler"),
+                            client: NetworkingGitHubClient(
+                                credentialsStore: gitHubCredentialsStore,
+                                networkingService: URLSessionNetworkingService(
+                                    logger: logger(subsystem: "URLSessionNetworkingService")
+                                )
+                            ),
+                            credentialsStore: gitHubCredentialsStore,
+                            configuration: SettingsGitHubActionsRunnerConfiguration(
+                                settingsStore: settingsStore,
+                                pool: pool
+                            )
+                        )
+                    ])
+                )
+            ),
+            maximumNumberOfMachines: pool == .macOS ? 2 : maximumLinuxCount
+        )
+    }
+
     private static func keychain(logger: Logger) -> Keychain {
         Keychain(logger: logger, accessGroup: "566MC7D8D4.dk.shape.Tartelet")
     }

@@ -7,6 +7,7 @@ private enum GitHubActionsRunnerSSHConnectionHandlerError: LocalizedError {
     case organizationNameUnavailable
     case invalidRunnerURL
     case launchNotAcknowledged(virtualMachineName: String)
+    case guestOutsidePool(virtualMachineName: String, guest: String, pool: String)
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +17,9 @@ private enum GitHubActionsRunnerSSHConnectionHandlerError: LocalizedError {
             return "The runner URL is invalid. Ensure the organization name is correct"
         case let .launchNotAcknowledged(virtualMachineName):
             return "The virtual machine named \(virtualMachineName) did not confirm that the runner started"
+        case let .guestOutsidePool(virtualMachineName, guest, pool):
+            return "The virtual machine named \(virtualMachineName) runs \(guest), so it cannot join the \(pool) pool."
+            + " Select a \(pool) template for this pool"
         }
     }
 }
@@ -40,6 +44,15 @@ public struct GitHubActionsRunnerSSHConnectionHandler: VirtualMachineSSHConnecti
 
     public func didConnect(to virtualMachine: VirtualMachine, through connection: SSHConnection) async throws {
         let guest = try await detectGuest(of: virtualMachine, through: connection)
+        guard guest.platform == configuration.pool.platform else {
+            let error = GitHubActionsRunnerSSHConnectionHandlerError.guestOutsidePool(
+                virtualMachineName: virtualMachine.name,
+                guest: "\(guest)",
+                pool: configuration.pool.title
+            )
+            logger.error("Not starting a runner: \(error.localizedDescription)")
+            throw error
+        }
         let runnerURL = try await getRunnerURL()
         let appAccessToken = try await client.getAppAccessToken(runnerScope: configuration.runnerScope)
         let runnerDownloadURL = try await client.getRunnerDownloadURL(

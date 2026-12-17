@@ -88,5 +88,6 @@ public struct HostSnapshot: Equatable, Sendable {
 }
 
 public protocol HostSnapshotProvider: Sendable {
-    func snapshot() async throws -> HostSnapshot
+    /// Reads the host fresh, with `template` describing the guest that is about to be cloned.
+    func snapshot(template: String) async throws -> HostSnapshot
 }

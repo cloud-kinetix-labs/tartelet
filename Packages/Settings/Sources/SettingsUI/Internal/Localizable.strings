@@ -15,6 +15,7 @@
 "settings.virtual_machine.unknown" = "Unknown";
 "settings.virtual_machine.no_virtual_machines_available" = "Use the Tart CLI to create a virtual machine.";
 "settings.virtual_machine.count" = "Number of Machines";
+"settings.virtual_machine.count.zero" = "None";
 "settings.virtual_machine.count.one" = "One";
 "settings.virtual_machine.count.two" = "Two";
 "settings.virtual_machine.ssh" = "SSH";
@@ -44,6 +45,8 @@
 "settings.github_runner.disableDefaultLabels" = "Disable default labels"
 "settings.github_runner.disableUpdates" = "Disable runner auto-update";
 "settings.github_runner.disableUpdates.subtitle" = "This is meant to be used when a fixed version is pre-installed, otherwise Tartelet will install the latest version when the VM starts.";
+"settings.github_runner.pool" = "Pool";
+"settings.virtual_machine.count.footer" = "Each pool starts with its saved number of machines the next time it starts. A start the host cannot fit waits until it can; the saved number never changes on its own.";
 "settings.github_runner.labels" = "Labels";
 "settings.github_runner.labels.prompt" = "comma,separated,list";
 "settings.github_runner.labels.footer" = "Comma-separated list of labels.";

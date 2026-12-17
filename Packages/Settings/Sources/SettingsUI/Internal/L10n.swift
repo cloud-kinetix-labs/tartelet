@@ -85,6 +85,8 @@ internal enum L10n {
       }
     }
     internal enum GithubRunner {
+      /// Pool
+      internal static let pool = L10n.tr("Localizable", "settings.github_runner.pool", fallback: "Pool")
       /// Disable runner auto-update
       internal static let disableUpdates = L10n.tr("Localizable", "settings.github_runner.disableUpdates", fallback: "Disable runner auto-update")
       /// Group
@@ -135,6 +137,10 @@ internal enum L10n {
       /// Unknown
       internal static let unknown = L10n.tr("Localizable", "settings.virtual_machine.unknown", fallback: "Unknown")
       internal enum Count {
+        /// Each pool starts with its saved number of machines the next time it starts. ...
+        internal static let footer = L10n.tr("Localizable", "settings.virtual_machine.count.footer", fallback: "Each pool starts with its saved number of machines the next time it starts. A start the host cannot fit waits until it can; the saved number never changes on its own.")
+        /// None
+        internal static let zero = L10n.tr("Localizable", "settings.virtual_machine.count.zero", fallback: "None")
         /// One
         internal static let one = L10n.tr("Localizable", "settings.virtual_machine.count.one", fallback: "One")
         /// Two

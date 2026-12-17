@@ -33,7 +33,7 @@ final class StartAdmissionTests: XCTestCase {
         XCTAssertEqual(reports.values, [[.memoryPressure(.warning)]])
         await provider.set(.dedicated())
         let callsAtRecovery = await provider.calls
-        try await start.value
+        _ = try await start.value
         let callsAtAdmission = await provider.calls
         XCTAssertGreaterThanOrEqual(callsAtAdmission - callsAtRecovery, 2)
         let reserved = await admission.reservedSlots
@@ -69,13 +69,13 @@ final class StartAdmissionTests: XCTestCase {
         var snapshot = HostSnapshot.dedicated()
         snapshot.physicalMemoryBytes = 16 * .gib
         let admission = HostCapacityAdmission(snapshotProvider: FakeSnapshotProvider(snapshot), logger: SilentLogger(), sleep: { _ in try await Task.sleep(for: .milliseconds(2)) })
-        try await admission.admit(slot: "fleet-1")
+        let first = try await admission.admit(slot: "fleet-1")
         let second = Task { try await admission.admit(slot: "fleet-2") }
         try await Task.sleep(for: .milliseconds(20))
         var reserved = await admission.reservedSlots
         XCTAssertEqual(reserved, ["fleet-1"])
-        await admission.release(slot: "fleet-1")
-        try await second.value
+        await admission.release(first)
+        _ = try await second.value
         reserved = await admission.reservedSlots
         XCTAssertEqual(reserved, ["fleet-2"])
     }
@@ -109,9 +109,17 @@ actor FakeSnapshotProvider: HostSnapshotProvider {
         current = snapshot
     }
 
-    func snapshot() async throws -> HostSnapshot {
+    /// Template specs by name; any other template uses the snapshot's own template.
+    var templates: [String: GuestSpec] = [:]
+
+    func setTemplates(_ templates: [String: GuestSpec]) {
+        self.templates = templates
+    }
+
+    func snapshot(template: String) async throws -> HostSnapshot {
         calls += 1
-        let value = script.isEmpty || calls % 2 == 1 ? current : script[0]
+        var value = script.isEmpty || calls % 2 == 1 ? current : script[0]
+        value.template = templates[template] ?? value.template
         if delay {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -142,6 +150,18 @@ final class Recorder<Value>: @unchecked Sendable {
 
     func append(_ value: Value) {
         lock.withLock { storage.append(value) }
+    }
+}
+
+extension VirtualMachineStartAdmission {
+    @discardableResult
+    func admit(slot: String) async throws -> AdmissionClaim {
+        try await admit(slot: slot, template: "fleet") { _ in }
+    }
+
+    @discardableResult
+    func admit(slot: String, onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void) async throws -> AdmissionClaim {
+        try await admit(slot: slot, template: "fleet", onHold: onHold)
     }
 }
 
