@@ -152,6 +152,7 @@ final class StartAdmissionTests: XCTestCase {
 
 actor FakeSnapshotProvider: HostSnapshotProvider {
     private(set) var calls = 0
+    private(set) var hostReads = 0
     private var current: HostSnapshot
     private var script: [HostSnapshot]
     private let fallbackTemplate: GuestSpec
@@ -209,7 +210,8 @@ actor FakeSnapshotProvider: HostSnapshotProvider {
     }
 
     func hostSnapshot() async throws -> HostSnapshot {
-        current
+        hostReads += 1
+        return current
     }
 }
 

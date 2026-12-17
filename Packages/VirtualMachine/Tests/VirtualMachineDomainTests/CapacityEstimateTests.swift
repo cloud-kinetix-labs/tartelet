@@ -207,8 +207,10 @@ final class CapacityEstimateTests: XCTestCase {
         let admission = HostCapacityAdmission(snapshotProvider: provider, logger: SilentLogger(), sleep: { _ in })
         let reading = try await admission.read(templates: [.macOS: "missing", .linux: "missing"])
         XCTAssertEqual(reading.templates, [:])
-        // The host is read exactly as a start reads it.
+        // The host comes from the provider's template-less read, which no start uses.
         XCTAssertEqual(reading.snapshot, .dedicated(guests: [.external("qa-1", .qaMac)]))
+        let hostReads = await provider.hostReads
+        XCTAssertEqual(hostReads, 1)
         XCTAssertEqual(reading.committed, [])
         let counts = [RunnerPool.macOS: 1, .linux: 2]
         let estimate = CapacityEstimate(reading: reading, counts: counts, maximumCounts: [.macOS: 2, .linux: 18])

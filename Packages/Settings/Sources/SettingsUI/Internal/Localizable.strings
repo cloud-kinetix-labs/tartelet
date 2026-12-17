@@ -74,8 +74,8 @@
 "settings.capacity.on_hold" = "Starts are on hold";
 "settings.capacity.nothing_to_start" = "No machines are set to start";
 "settings.capacity.template_missing" = "Select a %@ template to estimate this pool.";
-"settings.capacity.no_template" = "Select a template to see how many guests fit";
-"settings.capacity.guests_use" = "Guests now use %d of %d cores and %@ of %@ memory.";
+"settings.capacity.no_template" = "Select a template to see how many guests fit.";
+"settings.capacity.guests_use" = "Guests now use %d of %d cores and %@ of %@ memory";
 "settings.capacity.free" = "%@ free on the %@";
 "settings.capacity.uses" = "Uses %d of %d cores and %@ of %@ memory.";
 "settings.capacity.offer" = "%@ fit.";

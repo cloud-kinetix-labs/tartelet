@@ -162,15 +162,22 @@ extension CapacitySummaryLabel {
         let linux = estimate.counts[.linux] ?? 0
         let mix = CapacityText.counts(macOS: macOS, linux: linux)
         let conditions = estimate.conditions.map(CapacityText.hold)
-        guard let decision = estimate.decision else {
-            let noTemplate = estimate.reading.templates.isEmpty
-            let pool = RunnerPool.allCases.first { (estimate.counts[$0] ?? 0) > 0 && estimate.reading.templates[$0] == nil } ?? .linux
-            let missing = L10n.Settings.Capacity.templateMissing(pool.title)
+        if estimate.reading.templates.isEmpty {
             self.init(
                 symbol: "questionmark.circle.fill",
                 tint: .secondary,
-                headline: noTemplate ? L10n.Settings.Capacity.noTemplate : missing,
-                details: (noTemplate ? [Self.hostCapacity(estimate)] : []) + conditions
+                headline: L10n.Settings.Capacity.noTemplate,
+                details: [Self.hostCapacity(estimate)] + conditions
+            )
+            return
+        }
+        guard let decision = estimate.decision else {
+            let pool = RunnerPool.allCases.first { (estimate.counts[$0] ?? 0) > 0 && estimate.reading.templates[$0] == nil } ?? .linux
+            self.init(
+                symbol: "questionmark.circle.fill",
+                tint: .secondary,
+                headline: L10n.Settings.Capacity.templateMissing(pool.title),
+                details: conditions
             )
             return
         }
