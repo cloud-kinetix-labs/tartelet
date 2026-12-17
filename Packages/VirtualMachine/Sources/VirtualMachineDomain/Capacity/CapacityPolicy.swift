@@ -56,7 +56,60 @@ public struct CapacityShortfall: Equatable, Sendable, CustomStringConvertible {
     }
 }
 
-public enum CapacityHoldReason: Equatable, Sendable, CustomStringConvertible {
+/// One resource as the policy sees it. Storage has no external share: bytes other guests wrote already reduced free space.
+public struct ResourceUsage: Equatable, Sendable {
+    public var resource: CapacityResource
+    /// Held back for the host: CPU and memory reserves, or storage kept free, cache growth and startup allowances.
+    public var reserved: UInt64
+    /// Guests Tartelet does not manage.
+    public var external: UInt64
+    /// Managed guests already running or starting. For storage, only their remaining write budget.
+    public var committed: UInt64
+    public var proposed: UInt64
+    public var available: UInt64
+
+    public init(resource: CapacityResource, reserved: UInt64, external: UInt64, committed: UInt64, proposed: UInt64, available: UInt64) {
+        self.resource = resource
+        self.reserved = reserved
+        self.external = external
+        self.committed = committed
+        self.proposed = proposed
+        self.available = available
+    }
+
+    public var managed: UInt64 {
+        committed + proposed
+    }
+
+    public var guests: UInt64 {
+        external + managed
+    }
+
+    public var needed: UInt64 {
+        reserved + guests
+    }
+
+    public var remaining: Int64 {
+        Int64(available) - Int64(needed)
+    }
+
+    /// CPU, memory and macOS slots block only a start that asks for them; storage reserves block any start.
+    public var blocksStart: Bool {
+        guard needed > available else {
+            return false
+        }
+        if case .storage = resource {
+            return true
+        }
+        return proposed > 0
+    }
+
+    public var shortfall: CapacityShortfall {
+        CapacityShortfall(resource: resource, required: needed, available: available, isReserveBreached: needed - proposed > available)
+    }
+}
+
+public enum CapacityHoldReason:Equatable, Sendable, CustomStringConvertible {
     case memoryPressure(MemoryPressure)
     case missingVolume(StorageRole)
     case inventoryUnknown(String)
@@ -86,7 +139,7 @@ public enum CapacityDecision: Equatable, Sendable {
 
 /// The single decision used both to estimate a fleet and to admit each start.
 /// Default budgets are conservative placeholders until measured on representative jobs.
-public struct CapacityPolicy: Sendable {
+public struct CapacityPolicy: Equatable, Sendable {
     public var hostCPUReserve: Int
     public var hostMemoryReserveBytes: UInt64
     public var maximumMacOSGuests: Int
@@ -120,27 +173,41 @@ public struct CapacityPolicy: Sendable {
         evaluate(snapshot, committed: committed, proposed: proposed)
     }
 
-    public func evaluate(_ snapshot: HostSnapshot, committed: [ManagedGuest], proposed: [GuestSpec]) -> CapacityDecision {
-        guard !proposed.isEmpty else {
-            return .admit
-        }
+    /// Holds that do not depend on how many guests are proposed.
+    public func conditions(_ snapshot: HostSnapshot) -> [CapacityHoldReason] {
         var reasons: [CapacityHoldReason] = []
         if snapshot.memoryPressure != .normal {
             reasons.append(.memoryPressure(snapshot.memoryPressure))
         }
-        let missingRoles = StorageRole.allCases.filter { snapshot.storage[$0] == nil }
-        reasons += missingRoles.map(CapacityHoldReason.missingVolume)
-        switch snapshot.guests {
-        case let .unknown(reason):
+        reasons += StorageRole.allCases.filter { snapshot.storage[$0] == nil }.map(CapacityHoldReason.missingVolume)
+        if case let .unknown(reason) = snapshot.guests {
             reasons.append(.inventoryUnknown(reason))
-        case let .known(guests):
-            let external = externalGuests(guests, snapshot: snapshot, committed: committed)
-            reasons += computeShortfalls(external: external, committed: committed, proposed: proposed, snapshot: snapshot)
-            if missingRoles.isEmpty {
-                reasons += storageShortfalls(snapshot, committed: committed, proposed: proposed)
-            }
         }
+        return reasons
+    }
+
+    public func evaluate(_ snapshot: HostSnapshot, committed: [ManagedGuest], proposed: [GuestSpec]) -> CapacityDecision {
+        guard !proposed.isEmpty else {
+            return .admit
+        }
+        let reasons = conditions(snapshot) + usage(snapshot, committed: committed, proposed: proposed)
+            .filter(\.blocksStart)
+            .map { .shortfall($0.shortfall) }
         return reasons.isEmpty ? .admit : .hold(reasons)
+    }
+
+    /// What each resource needs and has. CPU, memory and macOS slots need a known inventory; storage needs every volume.
+    /// The same rows decide admission, so an estimate built from them cannot disagree with a start.
+    public func usage(_ snapshot: HostSnapshot, committed: [ManagedGuest], proposed: [GuestSpec]) -> [ResourceUsage] {
+        guard case let .known(guests) = snapshot.guests else {
+            return []
+        }
+        let external = externalGuests(guests, snapshot: snapshot, committed: committed)
+        var rows = computeUsage(external: external, committed: committed.map(\.spec), proposed: proposed, snapshot: snapshot)
+        if StorageRole.allCases.allSatisfy({ snapshot.storage[$0] != nil }) {
+            rows += storageUsage(snapshot, committed: committed, proposed: proposed)
+        }
+        return rows
     }
 
     public func storageDemand(
@@ -148,106 +215,95 @@ public struct CapacityPolicy: Sendable {
         committed: [ManagedGuest],
         proposed: [GuestSpec]
     ) -> [StorageRole: UInt64] {
-        let outstanding = committed.reduce(UInt64(0)) { sum, guest in
-            let budget = peakDiskWriteBytes[guest.spec.os] ?? 0
-            return sum + (budget > guest.writtenBytes ? budget - guest.writtenBytes : 0)
-        }
-        let incoming = proposed.reduce(UInt64(0)) { $0 + (peakDiskWriteBytes[$1.os] ?? 0) }
-        return [
-            .virtualMachines: outstanding + incoming + cleanupHeadroomBytes,
-            .cache: cacheGrowthBytes,
-            .startup: startupHeadroomBytes + swapGrowthAllowanceBytes
-        ]
+        storageDemandParts(committed: committed, proposed: proposed).mapValues(\.total)
+    }
+
+    /// Remaining write budget of each managed guest; a guest that has written more than its budget owes nothing.
+    public func outstandingWrites(_ guest: ManagedGuest) -> UInt64 {
+        let budget = peakDiskWriteBytes[guest.spec.os] ?? 0
+        return budget > guest.writtenBytes ? budget - guest.writtenBytes : 0
     }
 }
 
-private extension CapacityPolicy {
+extension CapacityPolicy {
     func externalGuests(_ guests: [RunningGuest], snapshot: HostSnapshot, committed: [ManagedGuest]) -> [GuestSpec] {
         let managedDirectories = Set(committed.map { snapshot.managedVirtualMachinesDirectory + "/" + $0.name })
         return guests.filter { !managedDirectories.contains($0.vmDirectory) }.map(\.spec)
     }
+}
 
-    func computeShortfalls(
-        external: [GuestSpec],
-        committed: [ManagedGuest],
-        proposed: [GuestSpec],
-        snapshot: HostSnapshot
-    ) -> [CapacityHoldReason] {
-        let current = external + committed.map(\.spec)
-        let checks: [(CapacityResource, UInt64, UInt64, UInt64)] = [
-            (
-                .cpu,
-                UInt64(hostCPUReserve) + current.reduce(0) { $0 + UInt64($1.cpuCount) },
-                proposed.reduce(0) { $0 + UInt64($1.cpuCount) },
-                UInt64(snapshot.physicalCPUCount)
-            ),
-            (
-                .memory,
-                hostMemoryReserveBytes + current.reduce(0) { $0 + $1.memoryBytes },
-                proposed.reduce(0) { $0 + $1.memoryBytes },
-                snapshot.physicalMemoryBytes
-            ),
-            (
-                .macOSGuests,
-                UInt64(current.filter { $0.os == .macOS }.count),
-                UInt64(proposed.filter { $0.os == .macOS }.count),
-                UInt64(maximumMacOSGuests)
-            )
-        ]
-        return checks.compactMap { resource, base, incoming, capacity in
-            guard incoming > 0, base + incoming > capacity else {
-                return nil
-            }
-            return .shortfall(CapacityShortfall(
-                resource: resource,
-                required: base + incoming,
-                available: capacity,
-                isReserveBreached: base > capacity
-            ))
+private extension CapacityPolicy {
+    struct StorageDemandParts {
+        var reserved: UInt64 = 0
+        var committed: UInt64 = 0
+        var proposed: UInt64 = 0
+
+        var total: UInt64 {
+            reserved + committed + proposed
         }
     }
 
-    func storageShortfalls(_ snapshot: HostSnapshot, committed: [ManagedGuest], proposed: [GuestSpec]) -> [CapacityHoldReason] {
-        let demand = storageDemand(snapshot, committed: committed, proposed: proposed)
-        let baseDemand = storageDemand(snapshot, committed: committed, proposed: [])
-        var shortfalls: [CapacityHoldReason] = []
-        // A quota only matters when it leaves less than the container's shared free space.
-        let scopes: [(device: String, available: UInt64, roles: [StorageRole])] = {
-            var scopes: [(String, UInt64, [StorageRole])] = []
-            for role in StorageRole.allCases {
-                guard let location = snapshot.storage[role] else {
-                    continue
-                }
-                if let index = scopes.firstIndex(where: { $0.0 == location.container }) {
-                    scopes[index].2.append(role)
-                } else {
-                    scopes.append((location.container, location.containerFreeBytes, [role]))
-                }
-            }
-            for role in StorageRole.allCases {
-                guard let location = snapshot.storage[role], location.volumeAvailableBytes < location.containerFreeBytes else {
-                    continue
-                }
-                if let index = scopes.firstIndex(where: { $0.0 == location.volume }) {
-                    scopes[index].2.append(role)
-                } else {
-                    scopes.append((location.volume, location.volumeAvailableBytes, [role]))
-                }
-            }
-            return scopes
-        }()
-        for scope in scopes {
-            let required = scope.roles.reduce(UInt64(0)) { $0 + (demand[$1] ?? 0) }
-            let base = scope.roles.reduce(UInt64(0)) { $0 + (baseDemand[$1] ?? 0) }
-            if required > scope.available {
-                shortfalls.append(.shortfall(CapacityShortfall(
-                    resource: .storage(device: scope.device, roles: scope.roles),
-                    required: required,
-                    available: scope.available,
-                    isReserveBreached: base > scope.available
-                )))
+    func storageDemandParts(committed: [ManagedGuest], proposed: [GuestSpec]) -> [StorageRole: StorageDemandParts] {
+        [
+            .virtualMachines: StorageDemandParts(
+                reserved: cleanupHeadroomBytes,
+                committed: committed.reduce(0) { $0 + outstandingWrites($1) },
+                proposed: proposed.reduce(0) { $0 + (peakDiskWriteBytes[$1.os] ?? 0) }
+            ),
+            .cache: StorageDemandParts(reserved: cacheGrowthBytes),
+            .startup: StorageDemandParts(reserved: startupHeadroomBytes + swapGrowthAllowanceBytes)
+        ]
+    }
+
+    func computeUsage(external: [GuestSpec], committed: [GuestSpec], proposed: [GuestSpec], snapshot: HostSnapshot) -> [ResourceUsage] {
+        let measures: [(CapacityResource, UInt64, UInt64, (GuestSpec) -> UInt64)] = [
+            (.cpu, UInt64(hostCPUReserve), UInt64(snapshot.physicalCPUCount), { UInt64($0.cpuCount) }),
+            (.memory, hostMemoryReserveBytes, snapshot.physicalMemoryBytes, { $0.memoryBytes }),
+            (.macOSGuests, 0, UInt64(maximumMacOSGuests), { $0.os == .macOS ? 1 : 0 })
+        ]
+        return measures.map { resource, reserved, available, measure in
+            ResourceUsage(
+                resource: resource,
+                reserved: reserved,
+                external: external.reduce(0) { $0 + measure($1) },
+                committed: committed.reduce(0) { $0 + measure($1) },
+                proposed: proposed.reduce(0) { $0 + measure($1) },
+                available: available
+            )
+        }
+    }
+
+    func storageUsage(_ snapshot: HostSnapshot, committed: [ManagedGuest], proposed: [GuestSpec]) -> [ResourceUsage] {
+        let demand = storageDemandParts(committed: committed, proposed: proposed)
+        // Roles on one APFS container share its free space. A quota only matters when it leaves less than that.
+        var scopes: [(device: String, available: UInt64, roles: [StorageRole])] = []
+        func add(_ role: StorageRole, device: String, available: UInt64) {
+            if let index = scopes.firstIndex(where: { $0.device == device }) {
+                scopes[index].roles.append(role)
+            } else {
+                scopes.append((device, available, [role]))
             }
         }
-        return shortfalls
+        for role in StorageRole.allCases {
+            if let location = snapshot.storage[role] {
+                add(role, device: location.container, available: location.containerFreeBytes)
+            }
+        }
+        for role in StorageRole.allCases {
+            if let location = snapshot.storage[role], location.volumeAvailableBytes < location.containerFreeBytes {
+                add(role, device: location.volume, available: location.volumeAvailableBytes)
+            }
+        }
+        return scopes.map { scope in
+            let parts = scope.roles.compactMap { demand[$0] }
+            return ResourceUsage(
+                resource: .storage(device: scope.device, roles: scope.roles),
+                reserved: parts.reduce(0) { $0 + $1.reserved },
+                external: 0,
+                committed: parts.reduce(0) { $0 + $1.committed },
+                proposed: parts.reduce(0) { $0 + $1.proposed },
+                available: scope.available
+            )
+        }
     }
 }

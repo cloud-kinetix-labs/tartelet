@@ -21,6 +21,324 @@ internal enum L10n {
     internal static let githubRunner = L10n.tr("Localizable", "settings.github_runner", fallback: "Runner")
     /// Virtual Machine
     internal static let virtualMachine = L10n.tr("Localizable", "settings.virtual_machine", fallback: "Virtual Machine")
+    internal enum Capacity {
+      /// Capacity Estimate
+      internal static let title = L10n.tr("Localizable", "settings.capacity.title", fallback: "Capacity Estimate")
+      /// Review Estimate…
+      internal static let review = L10n.tr("Localizable", "settings.capacity.review", fallback: "Review Estimate…")
+      /// Reading host capacity…
+      internal static let reading = L10n.tr("Localizable", "settings.capacity.reading", fallback: "Reading host capacity…")
+      /// Capacity can't be estimated
+      internal static let unavailable = L10n.tr("Localizable", "settings.capacity.unavailable", fallback: "Capacity can't be estimated")
+      /// %d macOS and %d Linux
+      internal static func counts(_ p1: Int, _ p2: Int) -> String {
+        return L10n.tr("Localizable", "settings.capacity.counts", p1, p2, fallback: "%d macOS and %d Linux")
+      }
+      /// %@ fit
+      internal static func fits(_ p1: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.fits", String(describing: p1), fallback: "%@ fit")
+      }
+      /// %@ don't fit
+      internal static func doesNotFit(_ p1: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.does_not_fit", String(describing: p1), fallback: "%@ don't fit")
+      }
+      /// Starts are on hold
+      internal static let onHold = L10n.tr("Localizable", "settings.capacity.on_hold", fallback: "Starts are on hold")
+      /// No machines are set to start
+      internal static let nothingToStart = L10n.tr("Localizable", "settings.capacity.nothing_to_start", fallback: "No machines are set to start")
+      /// Select a %@ template to estimate this pool.
+      internal static func templateMissing(_ p1: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.template_missing", String(describing: p1), fallback: "Select a %@ template to estimate this pool.")
+      }
+      /// Uses %d of %d cores and %@ of %@ memory.
+      internal static func uses(_ p1: Int, _ p2: Int, _ p3: Any, _ p4: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.uses", p1, p2, String(describing: p3), String(describing: p4), fallback: "Uses %d of %d cores and %@ of %@ memory.")
+      }
+      /// %@ fit.
+      internal static func offer(_ p1: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.offer", String(describing: p1), fallback: "%@ fit.")
+      }
+      /// Best fit: %@.
+      internal static func bestFit(_ p1: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.best_fit", String(describing: p1), fallback: "Best fit: %@.")
+      }
+      /// The macOS count doesn't fit. %@
+      internal static func macosDoesNotFit(_ p1: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.macos_does_not_fit", String(describing: p1), fallback: "The macOS count doesn't fit. %@")
+      }
+      /// %@ GiB
+      internal static func gib(_ p1: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.gib", String(describing: p1), fallback: "%@ GiB")
+      }
+      /// %d cores · %@ memory · memory pressure %@
+      internal static func host(_ p1: Int, _ p2: Any, _ p3: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.host", p1, String(describing: p2), String(describing: p3), fallback: "%d cores · %@ memory · memory pressure %@")
+      }
+      /// Runs out first
+      internal static let firstExhausted = L10n.tr("Localizable", "settings.capacity.first_exhausted", fallback: "Runs out first")
+      /// macOS
+      internal static let macosCount = L10n.tr("Localizable", "settings.capacity.macos_count", fallback: "macOS")
+      /// Can't suggest a Linux count. %@
+      internal static func cannotSuggest(_ p1: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.cannot_suggest", String(describing: p1), fallback: "Can't suggest a Linux count. %@")
+      }
+      /// Use %@
+      internal static func use(_ p1: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.use", String(describing: p1), fallback: "Use %@")
+      }
+      /// Cancel
+      internal static let cancel = L10n.tr("Localizable", "settings.capacity.cancel", fallback: "Cancel")
+      internal enum Shortfall {
+        /// Needs %d CPU cores; the host has %d.
+        internal static func cpu(_ p1: Int, _ p2: Int) -> String {
+          return L10n.tr("Localizable", "settings.capacity.shortfall.cpu", p1, p2, fallback: "Needs %d CPU cores; the host has %d.")
+        }
+        /// Needs %@ of memory; the host has %@.
+        internal static func memory(_ p1: Any, _ p2: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.shortfall.memory", String(describing: p1), String(describing: p2), fallback: "Needs %@ of memory; the host has %@.")
+        }
+        /// macOS allows %d guests per host; this mix needs %d.
+        internal static func macos(_ p1: Int, _ p2: Int) -> String {
+          return L10n.tr("Localizable", "settings.capacity.shortfall.macos", p1, p2, fallback: "macOS allows %d guests per host; this mix needs %d.")
+        }
+        /// The %@ needs %@; %@ free, %@ short.
+        internal static func storage(_ p1: Any, _ p2: Any, _ p3: Any, _ p4: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.shortfall.storage", String(describing: p1), String(describing: p2), String(describing: p3), String(describing: p4), fallback: "The %@ needs %@; %@ free, %@ short.")
+        }
+      }
+      internal enum Next {
+        /// Another Linux guest would need %d CPU cores; the host has %d.
+        internal static func cpu(_ p1: Int, _ p2: Int) -> String {
+          return L10n.tr("Localizable", "settings.capacity.next.cpu", p1, p2, fallback: "Another Linux guest would need %d CPU cores; the host has %d.")
+        }
+        /// Another Linux guest would need %@ of memory; the host has %@.
+        internal static func memory(_ p1: Any, _ p2: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.next.memory", String(describing: p1), String(describing: p2), fallback: "Another Linux guest would need %@ of memory; the host has %@.")
+        }
+        /// It needs %@ of the %@ free on the %@; another Linux guest would need %@.
+        internal static func storage(_ p1: Any, _ p2: Any, _ p3: Any, _ p4: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.next.storage", String(describing: p1), String(describing: p2), String(describing: p3), String(describing: p4), fallback: "It needs %@ of the %@ free on the %@; another Linux guest would need %@.")
+        }
+        /// That is the Linux pool's maximum.
+        internal static let poolMaximum = L10n.tr("Localizable", "settings.capacity.next.pool_maximum", fallback: "That is the Linux pool's maximum.")
+      }
+      internal enum Hold {
+        /// Memory pressure is %@. New starts wait until it recovers.
+        internal static func pressure(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.hold.pressure", String(describing: p1), fallback: "Memory pressure is %@. New starts wait until it recovers.")
+        }
+        /// The %@ volume can't be found, so storage can't be checked.
+        internal static func missingVolume(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.hold.missing_volume", String(describing: p1), fallback: "The %@ volume can't be found, so storage can't be checked.")
+        }
+        /// Running guests are unknown, so CPU and memory can't be checked. %@
+        internal static func inventory(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.hold.inventory", String(describing: p1), fallback: "Running guests are unknown, so CPU and memory can't be checked. %@")
+        }
+        /// Host capacity can't be read. %@
+        internal static func snapshot(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.hold.snapshot", String(describing: p1), fallback: "Host capacity can't be read. %@")
+        }
+      }
+      internal enum Pressure {
+        /// normal
+        internal static let normal = L10n.tr("Localizable", "settings.capacity.pressure.normal", fallback: "normal")
+        /// warning
+        internal static let warning = L10n.tr("Localizable", "settings.capacity.pressure.warning", fallback: "warning")
+        /// critical
+        internal static let critical = L10n.tr("Localizable", "settings.capacity.pressure.critical", fallback: "critical")
+      }
+      internal enum Role {
+        /// VM library
+        internal static let virtualMachines = L10n.tr("Localizable", "settings.capacity.role.virtual_machines", fallback: "VM library")
+        /// Tart cache
+        internal static let cache = L10n.tr("Localizable", "settings.capacity.role.cache", fallback: "Tart cache")
+        /// startup drive
+        internal static let startup = L10n.tr("Localizable", "settings.capacity.role.startup", fallback: "startup drive")
+      }
+      internal enum Drive {
+        /// shared drive
+        internal static let shared = L10n.tr("Localizable", "settings.capacity.drive.shared", fallback: "shared drive")
+        /// VM drive
+        internal static let virtualMachines = L10n.tr("Localizable", "settings.capacity.drive.virtual_machines", fallback: "VM drive")
+        /// Tart cache drive
+        internal static let cache = L10n.tr("Localizable", "settings.capacity.drive.cache", fallback: "Tart cache drive")
+        /// startup drive
+        internal static let startup = L10n.tr("Localizable", "settings.capacity.drive.startup", fallback: "startup drive")
+      }
+      internal enum Tab {
+        /// Overview
+        internal static let overview = L10n.tr("Localizable", "settings.capacity.tab.overview", fallback: "Overview")
+        /// Memory & Swap
+        internal static let memory = L10n.tr("Localizable", "settings.capacity.tab.memory", fallback: "Memory & Swap")
+        /// VM Storage
+        internal static let storage = L10n.tr("Localizable", "settings.capacity.tab.storage", fallback: "VM Storage")
+      }
+      internal enum Host {
+        /// guests from other apps: %d
+        internal static func external(_ p1: Int) -> String {
+          return L10n.tr("Localizable", "settings.capacity.host.external", p1, fallback: "guests from other apps: %d")
+        }
+      }
+      internal enum Column {
+        /// Resource
+        internal static let resource = L10n.tr("Localizable", "settings.capacity.column.resource", fallback: "Resource")
+        /// Needed
+        internal static let needed = L10n.tr("Localizable", "settings.capacity.column.needed", fallback: "Needed")
+        /// Available
+        internal static let available = L10n.tr("Localizable", "settings.capacity.column.available", fallback: "Available")
+        /// Remaining
+        internal static let remaining = L10n.tr("Localizable", "settings.capacity.column.remaining", fallback: "Remaining")
+      }
+      internal enum Resource {
+        /// CPU cores
+        internal static let cpu = L10n.tr("Localizable", "settings.capacity.resource.cpu", fallback: "CPU cores")
+        /// Memory
+        internal static let memory = L10n.tr("Localizable", "settings.capacity.resource.memory", fallback: "Memory")
+        /// macOS guests
+        internal static let macos = L10n.tr("Localizable", "settings.capacity.resource.macos", fallback: "macOS guests")
+      }
+      internal enum Part {
+        /// host reserve %@
+        internal static func reserve(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.part.reserve", String(describing: p1), fallback: "host reserve %@")
+        }
+        /// other apps %@
+        internal static func external(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.part.external", String(describing: p1), fallback: "other apps %@")
+        }
+        /// running %@
+        internal static func running(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.part.running", String(describing: p1), fallback: "running %@")
+        }
+        /// new %@
+        internal static func new(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.part.new", String(describing: p1), fallback: "new %@")
+        }
+      }
+      internal enum Overview {
+        /// The same check runs again before every start. An estimate never starts a guest.
+        internal static let footer = L10n.tr("Localizable", "settings.capacity.overview.footer", fallback: "The same check runs again before every start. An estimate never starts a guest.")
+      }
+      internal enum Memory {
+        /// Swap
+        internal static let swap = L10n.tr("Localizable", "settings.capacity.memory.swap", fallback: "Swap")
+        /// Swap in use now
+        internal static let swapUsed = L10n.tr("Localizable", "settings.capacity.memory.swap_used", fallback: "Swap in use now")
+        /// Allowance for further growth
+        internal static let swapGrowth = L10n.tr("Localizable", "settings.capacity.memory.swap_growth", fallback: "Allowance for further growth")
+        /// Startup drive needs (conservative)
+        internal static let startupNeed = L10n.tr("Localizable", "settings.capacity.memory.startup_need", fallback: "Startup drive needs (conservative)")
+        /// %@ of %@ free
+        internal static func ofFree(_ p1: Any, _ p2: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.memory.of_free", String(describing: p1), String(describing: p2), fallback: "%@ of %@ free")
+        }
+        /// macOS manages swap; Tartelet never sets or reserves it. Free space already includes swap in use.
+        internal static let swapFooter = L10n.tr("Localizable", "settings.capacity.memory.swap_footer", fallback: "macOS manages swap; Tartelet never sets or reserves it. Free space already includes swap in use.")
+        /// Memory
+        internal static let section = L10n.tr("Localizable", "settings.capacity.memory.section", fallback: "Memory")
+        /// Memory for virtual machines
+        internal static let budget = L10n.tr("Localizable", "settings.capacity.memory.budget", fallback: "Memory for virtual machines")
+        /// %@ of %@ after the host reserve
+        internal static func budgetValue(_ p1: Any, _ p2: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.memory.budget_value", String(describing: p1), String(describing: p2), fallback: "%@ of %@ after the host reserve")
+        }
+        /// Guests need
+        internal static let guests = L10n.tr("Localizable", "settings.capacity.memory.guests", fallback: "Guests need")
+        /// Unknown
+        internal static let unknown = L10n.tr("Localizable", "settings.capacity.memory.unknown", fallback: "Unknown")
+        /// Overcommit Examples
+        internal static let scenarios = L10n.tr("Localizable", "settings.capacity.memory.scenarios", fallback: "Overcommit Examples")
+        /// Conservative
+        internal static let conservative = L10n.tr("Localizable", "settings.capacity.memory.conservative", fallback: "Conservative")
+        /// %d%% overcommit
+        internal static func overcommit(_ p1: Int) -> String {
+          return L10n.tr("Localizable", "settings.capacity.memory.overcommit", p1, fallback: "%d%% overcommit")
+        }
+        /// %@ for VMs · %@ on the startup drive
+        internal static func scenarioDetail(_ p1: Any, _ p2: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.memory.scenario_detail", String(describing: p1), String(describing: p2), fallback: "%@ for VMs · %@ on the startup drive")
+        }
+        /// Used for starts
+        internal static let used = L10n.tr("Localizable", "settings.capacity.memory.used", fallback: "Used for starts")
+        /// Untested
+        internal static let untested = L10n.tr("Localizable", "settings.capacity.memory.untested", fallback: "Untested")
+        /// Only the conservative budget admits guests or suggests counts. Higher overcommit is untested.
+        internal static let scenariosFooter = L10n.tr("Localizable", "settings.capacity.memory.scenarios_footer", fallback: "Only the conservative budget admits guests or suggests counts. Higher overcommit is untested.")
+      }
+      internal enum Storage {
+        /// Free Space
+        internal static let free = L10n.tr("Localizable", "settings.capacity.storage.free", fallback: "Free Space")
+        /// %@ needed · %@ free
+        internal static func needValue(_ p1: Any, _ p2: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.storage.need_value", String(describing: p1), String(describing: p2), fallback: "%@ needed · %@ free")
+        }
+        /// %@ short
+        internal static func short(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.storage.short", String(describing: p1), fallback: "%@ short")
+        }
+        /// The VM library and the startup drive are on the same drive, so %@ + %@ = %@ must fit in its free space.
+        internal static func shared(_ p1: Any, _ p2: Any, _ p3: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.storage.shared", String(describing: p1), String(describing: p2), String(describing: p3), fallback: "The VM library and the startup drive are on the same drive, so %@ + %@ = %@ must fit in its free space.")
+        }
+        /// The VM library and the startup drive are on different drives; each needs its own free space.
+        internal static let separate = L10n.tr("Localizable", "settings.capacity.storage.separate", fallback: "The VM library and the startup drive are on different drives; each needs its own free space.")
+        /// VM Library Needs
+        internal static let vmNeeds = L10n.tr("Localizable", "settings.capacity.storage.vm_needs", fallback: "VM Library Needs")
+        /// %@ guests
+        internal static func pool(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.storage.pool", String(describing: p1), fallback: "%@ guests")
+        }
+        /// %d × %@
+        internal static func perGuest(_ p1: Int, _ p2: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.storage.per_guest", p1, String(describing: p2), fallback: "%d × %@")
+        }
+        /// Shared Tart cache
+        internal static let cache = L10n.tr("Localizable", "settings.capacity.storage.cache", fallback: "Shared Tart cache")
+        /// Held free for cleanup
+        internal static let heldFree = L10n.tr("Localizable", "settings.capacity.storage.held_free", fallback: "Held free for cleanup")
+        /// VM library total
+        internal static let vmTotal = L10n.tr("Localizable", "settings.capacity.storage.vm_total", fallback: "VM library total")
+        /// Startup Drive Needs
+        internal static let startupNeeds = L10n.tr("Localizable", "settings.capacity.storage.startup_needs", fallback: "Startup Drive Needs")
+        /// System headroom
+        internal static let startupHeadroom = L10n.tr("Localizable", "settings.capacity.storage.startup_headroom", fallback: "System headroom")
+        /// Further swap growth
+        internal static let swap = L10n.tr("Localizable", "settings.capacity.storage.swap", fallback: "Further swap growth")
+        /// Startup drive total
+        internal static let startupTotal = L10n.tr("Localizable", "settings.capacity.storage.startup_total", fallback: "Startup drive total")
+        /// Growth per guest is a conservative budget, not measured on this host. Installed images and swap already reduced free space.
+        internal static let footer = L10n.tr("Localizable", "settings.capacity.storage.footer", fallback: "Growth per guest is a conservative budget, not measured on this host. Installed images and swap already reduced free space.")
+        /// Running guests still charged their whole budget: %d. Their growth so far isn't measured.
+        internal static func unmeasured(_ p1: Int) -> String {
+          return L10n.tr("Localizable", "settings.capacity.storage.unmeasured", p1, fallback: "Running guests still charged their whole budget: %d. Their growth so far isn't measured.")
+        }
+        /// Storage can't be estimated. %@
+        internal static func missing(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.storage.missing", String(describing: p1), fallback: "Storage can't be estimated. %@")
+        }
+      }
+      internal enum Pools {
+        /// Pools
+        internal static let title = L10n.tr("Localizable", "settings.capacity.pools.title", fallback: "Pools")
+        /// %@ template
+        internal static func template(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.pools.template", String(describing: p1), fallback: "%@ template")
+        }
+        /// %@ machines
+        internal static func count(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.pools.count", String(describing: p1), fallback: "%@ machines")
+        }
+        /// SSH…
+        internal static let ssh = L10n.tr("Localizable", "settings.capacity.pools.ssh", fallback: "SSH…")
+        /// Refresh Templates
+        internal static let refresh = L10n.tr("Localizable", "settings.capacity.pools.refresh", fallback: "Refresh Templates")
+        /// %@ SSH login
+        internal static func sshLabel(_ p1: Any) -> String {
+          return L10n.tr("Localizable", "settings.capacity.pools.ssh_label", String(describing: p1), fallback: "%@ SSH login")
+        }
+      }
+    }
     internal enum Documentation {
       /// Find articles on getting started with Tartelet and advanced topics in the documentation.
       internal static let introduction = L10n.tr("Localizable", "settings.documentation.introduction", fallback: "Find articles on getting started with Tartelet and advanced topics in the documentation.")

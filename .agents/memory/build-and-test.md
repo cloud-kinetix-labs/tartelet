@@ -23,3 +23,28 @@
 - Fleet tests drive `FakeHost` (`VirtualMachineFleetAdmissionTests.swift`): `hold("clone"|"delete")`/`resume`, `failingClonePrefix`,
   `finish(name)`. A drain waits for every guest that was cloned, including one not yet running, so tests that drain must keep
   finishing guests until the fleet stops.
+
+## Capacity estimate and review sheet (ticket 04)
+
+- One decision: `CapacityPolicy.usage(...)` returns per-resource `ResourceUsage` rows (reserve, external, committed, proposed,
+  available); `evaluate` derives its shortfalls from the same rows, so the estimate and admission cannot disagree.
+- `HostCapacityAdmission.read(templates:)` returns a `HostCapacityReading` (snapshot, both template specs, current reservations)
+  and reserves nothing. `CapacityEstimate(reading:counts:maximumCounts:)` is pure: `decision`, `usage`, `firstExhausted`,
+  `linuxFit(macOSCount:)`, `usage(macOSCount:linuxCount:)`, `memory`, `storage`. Reserved guests count toward their pool's count, once.
+- UI: `CapacityEstimateSection` (top of the Virtual Machines tab) and `CapacityReviewSheet` (tabs from `CapacityReviewTab`) in
+  `Packages/Settings/Sources/SettingsUI/Internal/VirtualMachineSettings/Capacity/`. The app injects
+  `readCapacity: { try await Composers.admission.read(templates: $0) }`. Accepting calls `SettingsStore.useCounts(_:)`, which only
+  writes the two counts that the next start reads.
+- Layout rule: at 650 × 450 the Virtual Machines tab must show the estimate, both templates and both counts at once, so both
+  pools share one "Pools" section with one row each and SSH logins live in a per-pool "SSH…" popover. Keep the compact
+  estimate to a headline plus one line, and name drives by what they hold ("shared drive"), never by device identifier.
+  The sheet keeps its title, section picker and footer fixed; only a section's content scrolls.
+- Adding a sheet tab (History, ticket 05): add a case to `CapacityReviewTab` and a branch in `CapacityReviewSheet.body`.
+  Validating a recommended mix (ticket 06): build `CapacityEstimate(reading:counts:)` for the proposed counts and require
+  `decision == .admit`; save with `useCounts`.
+- `SettingsUI/Internal/L10n.swift` is maintained by hand (SwiftGen is not installed); add each key to `Localizable.strings` too
+  and check the file with `plutil -lint`. One missing semicolon makes every Settings string fall back to English.
+- Rendering without a live app: a scratch SwiftPM executable that depends on `Packages/Settings` by path can
+  `@testable import SettingsUI`, host `VirtualMachineSettingsView` or `CapacityReviewSheet` in an `NSWindow` with an
+  `AppStorageSettingsStore` on a throwaway `UserDefaults` suite and a fixed `readCapacity`, and save PNGs with `cacheDisplay`.
+  `cacheDisplay` skips the window background, so paint `windowBackgroundColor` behind the content for dark captures.

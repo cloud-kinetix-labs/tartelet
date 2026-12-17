@@ -13,6 +13,7 @@ public struct SettingsScene<SettingsStoreType: SettingsStore & Observable>: Scen
     private let logExporter: LogExporter
     private let pools: VirtualMachinePools
     private let maximumLinuxCount: Int
+    private let readCapacity: HostCapacityReader
     private let editor: VirtualMachineEditor
     private var isSettingsEnabled: Bool {
         !pools.isAnyStarted && !editor.isStarted
@@ -26,6 +27,7 @@ public struct SettingsScene<SettingsStoreType: SettingsStore & Observable>: Scen
         logExporter: LogExporter,
         pools: VirtualMachinePools,
         maximumLinuxCount: Int,
+        readCapacity: @escaping HostCapacityReader,
         editor: VirtualMachineEditor
     ) {
         self.settingsStore = settingsStore
@@ -35,6 +37,7 @@ public struct SettingsScene<SettingsStoreType: SettingsStore & Observable>: Scen
         self.logExporter = logExporter
         self.pools = pools
         self.maximumLinuxCount = maximumLinuxCount
+        self.readCapacity = readCapacity
         self.editor = editor
     }
 
@@ -47,6 +50,7 @@ public struct SettingsScene<SettingsStoreType: SettingsStore & Observable>: Scen
                 virtualMachinesSourceNameRepository: virtualMachinesSourceNameRepository,
                 logExporter: logExporter,
                 maximumLinuxCount: maximumLinuxCount,
+                readCapacity: readCapacity,
                 isSettingsEnabled: isSettingsEnabled,
                 isPoolSettingsEnabled: { pool in
                     !pools.fleet(pool).isStarted && !(pool == .macOS && editor.isStarted)
