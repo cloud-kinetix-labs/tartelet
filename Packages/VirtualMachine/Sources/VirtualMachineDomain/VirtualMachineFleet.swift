@@ -1,3 +1,4 @@
+import Foundation
 import LoggingDomain
 import Observation
 
@@ -7,55 +8,77 @@ public final class VirtualMachineFleet {
     public private(set) var isStopping = false
     /// Starts waiting for host capacity, keyed by virtual machine name, with the reasons they are held.
     public private(set) var heldStarts: [String: [CapacityHoldReason]] = [:]
+    public var templateName: String {
+        baseVirtualMachine.name
+    }
 
     private let logger: Logger
     private let baseVirtualMachine: VirtualMachine
     private let admission: VirtualMachineStartAdmission
+    private let maximumNumberOfMachines: Int
     private let sleep: (Duration) async throws -> Void
-    private var activeTasks: [String: Task<(), Never>] = [:]
-    private var admittingSlots: Set<String> = []
+    @ObservationIgnored private var slots: [String: Slot] = [:]
+    /// Slots cancelled by an immediate stop whose clone may still be being deleted. A new start of
+    /// the same slot waits for them, so cleanup and a replacement never overlap on one name.
+    @ObservationIgnored private var retiringSlots: [String: Slot] = [:]
 
     public init(
         logger: Logger,
         admission: VirtualMachineStartAdmission,
         baseVirtualMachine: VirtualMachine,
+        maximumNumberOfMachines: Int = 2,
         sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.logger = logger
         self.baseVirtualMachine = baseVirtualMachine
         self.admission = admission
+        self.maximumNumberOfMachines = maximumNumberOfMachines
         self.sleep = sleep
     }
 
-    public func start(numberOfMachines: Int) {
-        guard !isStarted else {
-            return
+    public func slotNames(numberOfMachines: Int) -> [String] {
+        (0 ..< max(numberOfMachines, 0)).map { baseVirtualMachine.name + "-\($0 + 1)" }
+    }
+
+    /// Starts one replacement loop per machine. A count of zero, or above the fleet's limit, starts nothing.
+    @discardableResult
+    public func start(numberOfMachines: Int) -> Bool {
+        guard !isStarted, baseVirtualMachine.canStart else {
+            return false
         }
-        guard baseVirtualMachine.canStart else {
-            return
+        guard numberOfMachines > 0 else {
+            return false
+        }
+        guard numberOfMachines <= maximumNumberOfMachines else {
+            logger.error("Not starting \(numberOfMachines) virtual machines; the limit is \(maximumNumberOfMachines)")
+            return false
         }
         isStarted = true
-        for index in 0 ..< numberOfMachines {
-            let name = baseVirtualMachine.name + "-\(index + 1)"
-            startSequentiallyRunningVirtualMachines(named: name)
+        for name in slotNames(numberOfMachines: numberOfMachines) {
+            startSlot(named: name)
         }
+        return true
     }
 
     public func stopImmediately() {
         isStarted = false
         isStopping = false
         heldStarts = [:]
-        for (_, task) in activeTasks {
-            task.cancel()
+        for (name, slot) in slots {
+            slot.task?.cancel()
+            retiringSlots[name] = slot
         }
-        activeTasks = [:]
+        slots = [:]
     }
 
+    /// Drains the fleet: running jobs finish without replacement, and slots without a guest stop now.
     public func stop() {
+        guard isStarted else {
+            return
+        }
         isStopping = true
-        // Starts still waiting for capacity have no job to finish, so stop them now.
-        for name in admittingSlots {
-            activeTasks[name]?.cancel()
+        for slot in slots.values where !slot.hasGuest {
+            slot.task?.cancel()
         }
     }
 }
@@ -63,6 +86,13 @@ public final class VirtualMachineFleet {
 private extension VirtualMachineFleet {
     private static let initialRetryDelay: Duration = .seconds(5)
     private static let maximumRetryDelay: Duration = .seconds(300)
+
+    private final class Slot {
+        let id = UUID()
+        var task: Task<(), Never>?
+        var hasGuest = false
+        var isAdmitting = false
+    }
 
     private static func retryDelay(afterConsecutiveFailures failures: Int) -> Duration {
         var delay = initialRetryDelay
@@ -72,104 +102,169 @@ private extension VirtualMachineFleet {
         return min(delay, maximumRetryDelay)
     }
 
-    private func startSequentiallyRunningVirtualMachines(named name: String) {
+    private func startSlot(named name: String) {
+        let slot = Slot()
+        let predecessor = retiringSlots[name]?.task
         // Replacement loops run on the main actor, where start and stop are called, so they never mutate fleet state concurrently.
-        let task = Task { @MainActor in
-            var consecutiveFailures = 0
-            while !Task.isCancelled {
-                do {
-                    try await admit(name)
-                    let virtualMachine: VirtualMachine
-                    do {
-                        virtualMachine = try await baseVirtualMachine.clone(named: name)
-                    } catch {
-                        await admission.release(slot: name)
-                        throw error
-                    }
-                    try await runVirtualMachine(virtualMachine)
-                    consecutiveFailures = 0
-                } catch {
-                    // The error has been logged. Retry after a delay that grows with each consecutive
-                    // failure, so a broken image or an unreachable service cannot cause a tight loop.
-                    consecutiveFailures += 1
-                }
-                if isStopping {
-                    break
-                }
-                if consecutiveFailures > 0 && !Task.isCancelled {
-                    let delay = Self.retryDelay(afterConsecutiveFailures: consecutiveFailures)
-                    logger.info("Retrying virtual machine named \(name) in \(delay).")
-                    try? await sleep(delay)
-                }
-            }
+        slot.task = Task { @MainActor in
+            await predecessor?.value
+            await runReplacementLoop(named: name, slot: slot)
             logger.info("Task running virtual machine named \(name) was cancelled.")
-            heldStarts.removeValue(forKey: name)
-            activeTasks.removeValue(forKey: name)
-            if activeTasks.isEmpty {
-                stopImmediately()
+            if retiringSlots[name] === slot {
+                retiringSlots[name] = nil
+            }
+            // A cancelled slot never touches state that now belongs to its successor.
+            if slots[name] === slot {
+                slots[name] = nil
+                heldStarts[name] = nil
+                if slots.isEmpty {
+                    isStarted = false
+                    isStopping = false
+                }
             }
         }
-        activeTasks[name] = task
+        slots[name] = slot
     }
 
     @MainActor
-    private func admit(_ name: String) async throws {
-        admittingSlots.insert(name)
-        defer {
-            admittingSlots.remove(name)
-            heldStarts.removeValue(forKey: name)
+    private func runReplacementLoop(named name: String, slot: Slot) async {
+        var consecutiveFailures = 0
+        while !Task.isCancelled {
+            do {
+                let claim = try await admit(name, slot: slot)
+                try await runGuest(named: name, slot: slot, claim: claim)
+                consecutiveFailures = 0
+            } catch {
+                // The error has been logged. Retry after a delay that grows with each consecutive
+                // failure, so a broken image or an unreachable service cannot cause a tight loop.
+                consecutiveFailures += 1
+            }
+            if isStopping {
+                break
+            }
+            if consecutiveFailures > 0 && !Task.isCancelled {
+                let delay = Self.retryDelay(afterConsecutiveFailures: consecutiveFailures)
+                logger.info("Retrying virtual machine named \(name) in \(delay).")
+                try? await sleep(delay)
+            }
         }
+    }
+
+    @MainActor
+    private func admit(_ name: String, slot: Slot) async throws -> AdmissionClaim {
+        try Task.checkCancellation()
         guard !isStopping else {
             throw CancellationError()
         }
-        try await admission.admit(slot: name) { [weak self] reasons in
+        slot.isAdmitting = true
+        defer {
+            slot.isAdmitting = false
+            if slots[name] === slot {
+                heldStarts[name] = nil
+            }
+        }
+        return try await admission.admit(slot: name) { [weak self] reasons in
             Task { @MainActor in
-                if self?.admittingSlots.contains(name) == true {
-                    self?.heldStarts[name] = reasons
+                if let self, slot.isAdmitting, self.slots[name] === slot {
+                    self.heldStarts[name] = reasons
                 }
             }
         }
     }
 
+    /// Clones, runs and deletes one guest. The reservation is released only once the clone is
+    /// confirmed deleted, or when cloning failed and nothing was created.
     @MainActor
-    private func runVirtualMachine(_ virtualMachine: VirtualMachine) async throws {
-        try await withTaskCancellationHandler {
+    private func runGuest(named name: String, slot: Slot, claim: AdmissionClaim) async throws {
+        let virtualMachine: VirtualMachine
+        do {
+            virtualMachine = try await baseVirtualMachine.clone(named: name)
+        } catch {
+            await admission.release(claim)
+            throw error
+        }
+        slot.hasGuest = true
+        defer {
+            slot.hasGuest = false
+        }
+        let cleanup = GuestCleanup(virtualMachine: virtualMachine, logger: logger)
+        let outcome: Result<Void, Error> = await withTaskCancellationHandler {
+            guard !Task.isCancelled else {
+                return .failure(CancellationError())
+            }
             logger.info("Start virtual machine named \(virtualMachine.name)")
             do {
                 try await virtualMachine.start()
                 logger.info("Did stop virtual machine named \(virtualMachine.name)")
+                return .success(())
             } catch {
                 logger.info(
                     "Virtual machine named \(virtualMachine.name) stopped with message: "
                     + error.localizedDescription
                 )
-                // On cancellation the handler below deletes the clone.
-                if !Task.isCancelled {
-                    try? await deleteAndRelease(virtualMachine)
-                }
-                throw error
+                return .failure(error)
             }
-            try await deleteAndRelease(virtualMachine)
         } onCancel: {
-            Task.detached(priority: .high) {
-                self.logger.info("Stop virtual machine named \(virtualMachine.name)")
-                try? await self.deleteAndRelease(virtualMachine)
-            }
+            cleanup.begin()
+        }
+        let isDeleted = await cleanup.begin().value
+        if isDeleted {
+            await admission.release(claim)
+        }
+        try outcome.get()
+        if !isDeleted {
+            throw GuestCleanupError.notDeleted(name)
         }
     }
+}
 
-    /// Releases the slot's reservation only once its clone is confirmed deleted.
-    private func deleteAndRelease(_ virtualMachine: VirtualMachine) async throws {
-        do {
-            try await virtualMachine.delete()
-            logger.info("Did delete virtual machine named \(virtualMachine.name)")
-            await admission.release(slot: virtualMachine.name)
-        } catch {
-            logger.info(
-                "Could not delete virtual machine named \(virtualMachine.name): "
-                + error.localizedDescription
-            )
-            throw error
+private enum GuestCleanupError: LocalizedError {
+    case notDeleted(String)
+
+    var errorDescription: String? {
+        switch self {
+        case let .notDeleted(name):
+            return "Could not delete virtual machine named \(name)"
+        }
+    }
+}
+
+/// Deletes a clone exactly once, whether the guest exited or its task was cancelled. Deleting
+/// also stops a running guest, which is how an immediate stop ends `start()`.
+private final class GuestCleanup: @unchecked Sendable {
+    private let virtualMachine: VirtualMachine
+    private let logger: Logger
+    private let lock = NSLock()
+    private var task: Task<Bool, Never>?
+
+    init(virtualMachine: VirtualMachine, logger: Logger) {
+        self.virtualMachine = virtualMachine
+        self.logger = logger
+    }
+
+    @discardableResult
+    func begin() -> Task<Bool, Never> {
+        lock.withLock {
+            if let task {
+                return task
+            }
+            let virtualMachine = virtualMachine
+            let logger = logger
+            let task = Task.detached(priority: .high) {
+                do {
+                    try await virtualMachine.delete()
+                    logger.info("Did delete virtual machine named \(virtualMachine.name)")
+                    return true
+                } catch {
+                    logger.info(
+                        "Could not delete virtual machine named \(virtualMachine.name): "
+                        + error.localizedDescription
+                    )
+                    return false
+                }
+            }
+            self.task = task
+            return task
         }
     }
 }

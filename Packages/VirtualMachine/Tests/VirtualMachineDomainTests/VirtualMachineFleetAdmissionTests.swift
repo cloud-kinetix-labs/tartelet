@@ -86,6 +86,7 @@ final class FakeHost: @unchecked Sendable {
     private var storedRunning: Set<String> = []
     private var finished: Set<String> = []
     private var storedFailingClones = 0
+    private var heldOperations: Set<String> = []
 
     var events: [String] {
         lock.withLock { storedEvents }
@@ -106,7 +107,28 @@ final class FakeHost: @unchecked Sendable {
         lock.withLock { _ = finished.insert(name) }
     }
 
-    func clone(_ name: String) throws {
+    /// Makes clones or deletes ("clone", "delete") wait until `resume` is called.
+    func hold(_ operation: String) {
+        lock.withLock { _ = heldOperations.insert(operation) }
+    }
+
+    func resume(_ operation: String) {
+        lock.withLock { _ = heldOperations.remove(operation) }
+    }
+
+    private func waitWhileHeld(_ operation: String) async {
+        while lock.withLock({ heldOperations.contains(operation) }) {
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    func delete(_ name: String) async {
+        await waitWhileHeld("delete")
+        record("delete \(name)")
+    }
+
+    func clone(_ name: String) async throws {
+        await waitWhileHeld("clone")
         let fails = lock.withLock {
             guard storedFailingClones > 0 else {
                 return false
@@ -144,12 +166,12 @@ struct FakeVirtualMachine: VirtualMachine {
     }
 
     func clone(named newName: String) async throws -> VirtualMachine {
-        try host.clone(newName)
+        try await host.clone(newName)
         return FakeVirtualMachine(name: newName, host: host)
     }
 
     func delete() async throws {
-        host.record("delete \(name)")
+        await host.delete(name)
     }
 
     func getIPAddress() async throws -> String {
@@ -164,11 +186,12 @@ final class SpyAdmission: VirtualMachineStartAdmission, @unchecked Sendable {
         self.host = host
     }
 
-    func admit(slot: String, onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void) async throws {
+    func admit(slot: String, onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void) async throws -> AdmissionClaim {
         host.record("admit \(slot)")
+        return AdmissionClaim(slot: slot)
     }
 
-    func release(slot: String) async {
-        host.record("release \(slot)")
+    func release(_ claim: AdmissionClaim) async {
+        host.record("release \(claim.slot)")
     }
 }

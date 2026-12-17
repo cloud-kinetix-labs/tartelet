@@ -144,8 +144,11 @@ func waitUntil(_ description: String, condition: () -> Bool) async throws {
 }
 
 final class AlwaysAdmit: VirtualMachineStartAdmission {
-    func admit(slot: String, onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void) async throws {}
-    func release(slot: String) async {}
+    func admit(slot: String, onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void) async throws -> AdmissionClaim {
+        AdmissionClaim(slot: slot)
+    }
+
+    func release(_ claim: AdmissionClaim) async {}
 }
 
 final class RecordingSleeper {

@@ -1,15 +1,28 @@
 import Foundation
 import LoggingDomain
 
+/// One reservation of a slot. A later admission of the same slot gets a new claim, so a late
+/// release from an earlier start cannot free its successor's reservation.
+public struct AdmissionClaim: Hashable, Sendable {
+    public let slot: String
+    private let id: UUID
+
+    public init(slot: String) {
+        self.slot = slot
+        self.id = UUID()
+    }
+}
+
 public protocol VirtualMachineStartAdmission: AnyObject, Sendable {
     /// Returns once the slot holds a reservation, waiting while the host cannot take another guest.
-    func admit(slot: String, onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void) async throws
-    /// Call only after the slot's guest is confirmed deleted, or was never created.
-    func release(slot: String) async
+    func admit(slot: String, onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void) async throws -> AdmissionClaim
+    /// Call only after the claim's guest is confirmed deleted, or was never created.
+    func release(_ claim: AdmissionClaim) async
 }
 
 public extension VirtualMachineStartAdmission {
-    func admit(slot: String) async throws {
+    @discardableResult
+    func admit(slot: String) async throws -> AdmissionClaim {
         try await admit(slot: slot) { _ in }
     }
 }
@@ -20,7 +33,7 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission {
     private let logger: Logger
     private let sleep: @Sendable (Duration) async throws -> Void
     private let recheckInterval: Duration
-    private var reservations: [String: ManagedGuest] = [:]
+    private var reservations: [String: (claim: AdmissionClaim, guest: ManagedGuest)] = [:]
 
     var reservedSlots: [String] {
         reservations.keys.sorted()
@@ -40,7 +53,10 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission {
         self.sleep = sleep
     }
 
-    public func admit(slot: String, onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void) async throws {
+    public func admit(
+        slot: String,
+        onHold: @escaping @Sendable ([CapacityHoldReason]) -> Void
+    ) async throws -> AdmissionClaim {
         var lastReasons: [CapacityHoldReason]?
         var passesSinceHold = 0
         while true {
@@ -50,7 +66,7 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission {
             do {
                 let snapshot = try await snapshotProvider.snapshot()
                 // No suspension between evaluating and reserving, so concurrent starts see each other's reservations.
-                let committed = reservations.filter { $0.key != slot }.map(\.value)
+                let committed = reservations.filter { $0.key != slot }.map(\.value.guest)
                 decision = policy.evaluate(snapshot, committed: committed, proposed: [snapshot.template])
                 template = snapshot.template
             } catch is CancellationError {
@@ -64,11 +80,12 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission {
                 passesSinceHold += 1
                 // After a hold, require two consecutive passing snapshots so a brief recovery does not admit.
                 if let template, lastReasons == nil || passesSinceHold >= 2 {
-                    reservations[slot] = ManagedGuest(name: slot, spec: template)
+                    let claim = AdmissionClaim(slot: slot)
+                    reservations[slot] = (claim, ManagedGuest(name: slot, spec: template))
                     if lastReasons != nil {
                         logger.info("Capacity recovered, starting \(slot)")
                     }
-                    return
+                    return claim
                 }
             case let .hold(reasons):
                 passesSinceHold = 0
@@ -82,7 +99,9 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission {
         }
     }
 
-    public func release(slot: String) {
-        reservations[slot] = nil
+    public func release(_ claim: AdmissionClaim) {
+        if reservations[claim.slot]?.claim == claim {
+            reservations[claim.slot] = nil
+        }
     }
 }

@@ -33,7 +33,7 @@ final class StartAdmissionTests: XCTestCase {
         XCTAssertEqual(reports.values, [[.memoryPressure(.warning)]])
         await provider.set(.dedicated())
         let callsAtRecovery = await provider.calls
-        try await start.value
+        _ = try await start.value
         let callsAtAdmission = await provider.calls
         XCTAssertGreaterThanOrEqual(callsAtAdmission - callsAtRecovery, 2)
         let reserved = await admission.reservedSlots
@@ -69,13 +69,13 @@ final class StartAdmissionTests: XCTestCase {
         var snapshot = HostSnapshot.dedicated()
         snapshot.physicalMemoryBytes = 16 * .gib
         let admission = HostCapacityAdmission(snapshotProvider: FakeSnapshotProvider(snapshot), logger: SilentLogger(), sleep: { _ in try await Task.sleep(for: .milliseconds(2)) })
-        try await admission.admit(slot: "fleet-1")
+        let first = try await admission.admit(slot: "fleet-1")
         let second = Task { try await admission.admit(slot: "fleet-2") }
         try await Task.sleep(for: .milliseconds(20))
         var reserved = await admission.reservedSlots
         XCTAssertEqual(reserved, ["fleet-1"])
-        await admission.release(slot: "fleet-1")
-        try await second.value
+        await admission.release(first)
+        _ = try await second.value
         reserved = await admission.reservedSlots
         XCTAssertEqual(reserved, ["fleet-2"])
     }
