@@ -23,7 +23,8 @@
 "settings.virtual_machine.ssh.username.placeholder" = "runner";
 "settings.virtual_machine.ssh.password" = "Password";
 "settings.virtual_machine.ssh.footer" = "The credentials are used to SSH into the virtual machine to configure it to start the GitHub Actions runner. Make sure \"Remote Login\" is enabled in the virtual machine.";
-"settings.virtual_machine.start_virtual_machines_on_app_launch" = "Start Virtual Machines on App Launch";
+"settings.virtual_machine.start_virtual_machines_on_app_launch" = "Start Runner Pools on App Launch";
+"settings.virtual_machine.start_on_launch_footer" = "Manual VMs are never started automatically.";
 
 "settings.github" = "GitHub";
 "settings.github.organization_name" = "Organization Name";
@@ -171,8 +172,10 @@
 "settings.manual.add" = "Add VM…";
 "settings.manual.footer" = "Persistent VMs never run jobs and are never recycled. Removing one from this list keeps the VM and its disk.";
 "settings.manual.empty" = "No manual VMs. Running VMs in other Tart libraries appear here.";
-"settings.manual.open" = "Open";
+"settings.manual.open" = "Show Window";
+"settings.manual.open_help" = "Brings this VM's existing window forward. It does not start, adopt or change the VM.";
 "settings.manual.start" = "Start";
+"settings.manual.start_help" = "Starts this persistent copy after a capacity check. External VMs are only started by their own controller.";
 "settings.manual.shut_down" = "Shut Down";
 "settings.manual.remove" = "Remove from List";
 "settings.manual.more" = "More";

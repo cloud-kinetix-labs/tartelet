@@ -333,4 +333,3 @@ private struct OfflineClient: GitHubJobHistoryClient {
         throw Offline()
     }
 }
-

@@ -12,6 +12,11 @@ struct ManualMachinesSection: View {
 
     var body: some View {
         Section {
+            if let problem = manualMachines.storeProblem {
+                Text(problem)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if manualMachines.machines.isEmpty && manualMachines.otherGuests.isEmpty {
                 Text(L10n.Settings.Manual.empty)
                     .foregroundStyle(.secondary)
@@ -91,10 +96,10 @@ private struct ManualMachineRow: View {
                     if machine.state == .running || machine.state == .stopping {
                         actionButton(.shutDown, L10n.Settings.Manual.shutDown)
                     } else {
-                        actionButton(.start, L10n.Settings.Manual.start)
+                        actionButton(.start, L10n.Settings.Manual.start, help: L10n.Settings.Manual.startHelp)
                     }
                 }
-                actionButton(.open, L10n.Settings.Manual.open)
+                actionButton(.open, L10n.Settings.Manual.open, help: L10n.Settings.Manual.openHelp)
                 Menu {
                     Button(L10n.Settings.Manual.remove, role: .destructive, action: remove)
                 } label: {
@@ -139,14 +144,14 @@ private struct ManualMachineRow: View {
         return machine.unavailableReason(action)
     }
 
-    private func actionButton(_ action: ManualMachineAction, _ title: String) -> some View {
+    private func actionButton(_ action: ManualMachineAction, _ title: String, help: String? = nil) -> some View {
         let reason = machine.unavailableReason(action)
         return Button(title) {
             perform(action)
         }
         .controlSize(.small)
         .disabled(reason != nil || isBusy)
-        .help(reason ?? title)
+        .help(reason ?? help ?? title)
     }
 }
 

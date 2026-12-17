@@ -455,9 +455,13 @@ internal enum L10n {
       /// No manual VMs. Running VMs in other Tart libraries appear here.
       internal static let empty = L10n.tr("Localizable", "settings.manual.empty", fallback: "No manual VMs. Running VMs in other Tart libraries appear here.")
       /// Open
-      internal static let open = L10n.tr("Localizable", "settings.manual.open", fallback: "Open")
+      internal static let open = L10n.tr("Localizable", "settings.manual.open", fallback: "Show Window")
+      /// Brings this VM's existing window forward. It does not start, adopt or change the VM.
+      internal static let openHelp = L10n.tr("Localizable", "settings.manual.open_help", fallback: "Brings this VM's existing window forward. It does not start, adopt or change the VM.")
       /// Start
       internal static let start = L10n.tr("Localizable", "settings.manual.start", fallback: "Start")
+      /// Starts this persistent copy after a capacity check. External VMs are only started by their own controller.
+      internal static let startHelp = L10n.tr("Localizable", "settings.manual.start_help", fallback: "Starts this persistent copy after a capacity check. External VMs are only started by their own controller.")
       /// Shut Down
       internal static let shutDown = L10n.tr("Localizable", "settings.manual.shut_down", fallback: "Shut Down")
       /// Remove from List
@@ -537,7 +541,9 @@ internal enum L10n {
       /// SSH
       internal static let ssh = L10n.tr("Localizable", "settings.virtual_machine.ssh", fallback: "SSH")
       /// Start Virtual Machines on App Launch
-      internal static let startVirtualMachinesOnAppLaunch = L10n.tr("Localizable", "settings.virtual_machine.start_virtual_machines_on_app_launch", fallback: "Start Virtual Machines on App Launch")
+      internal static let startVirtualMachinesOnAppLaunch = L10n.tr("Localizable", "settings.virtual_machine.start_virtual_machines_on_app_launch", fallback: "Start Runner Pools on App Launch")
+      /// Manual VMs are never started automatically.
+      internal static let startOnLaunchFooter = L10n.tr("Localizable", "settings.virtual_machine.start_on_launch_footer", fallback: "Manual VMs are never started automatically.")
       /// Tart Home
       internal static let tartHome = L10n.tr("Localizable", "settings.virtual_machine.tart_home", fallback: "Tart Home")
       /// Unknown

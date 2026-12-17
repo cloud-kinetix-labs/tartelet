@@ -57,6 +57,10 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
                 Toggle(isOn: $settingsStore.startVirtualMachinesOnLaunch) {
                     Text(L10n.Settings.VirtualMachine.startVirtualMachinesOnAppLaunch)
                 }
+            } footer: {
+                Text(L10n.Settings.VirtualMachine.startOnLaunchFooter)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             Section {
                 TartHomeFolderPicker(
