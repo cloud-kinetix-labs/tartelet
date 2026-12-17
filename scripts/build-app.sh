@@ -30,7 +30,9 @@ app="$derived/Build/Products/Release/Tartelet.app"
 [ -x "$app/Contents/MacOS/Tartelet" ] || { echo "error: no app at $app" >&2; exit 1; }
 
 for binary in "$app/Contents/MacOS/Tartelet" "$app/Contents/Helpers/tartelet"; do
-  if nm "$binary" | grep -q __llvm_profile; then
+  # Read all of nm's output first: `nm | grep -q` under pipefail can pass an instrumented binary on SIGPIPE.
+  symbols=$(nm "$binary") || { echo "error: nm could not read $binary" >&2; exit 1; }
+  if grep -q __llvm_profile <<< "$symbols"; then
     echo "error: $binary is coverage-instrumented" >&2
     exit 1
   fi
