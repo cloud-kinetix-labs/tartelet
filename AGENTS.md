@@ -7,5 +7,5 @@ Build, test, lint, the read-only host capacity probe and the macOS/Linux runner 
 ## Traps
 
 - The runner tests in `Packages/VirtualMachine/Tests` execute the generated start command in a real local zsh or bash with stubbed `uname`, `curl`, `sudo`, `open` and `systemd-run`. That command ends with `sudo -n shutdown -h now`. A system `/etc/zshenv` that resets `PATH` (nix-darwin does) makes zsh use the host's real tools, so `GuestFixture` refuses to run unless every stub wins, under `-c` and under a shebang. Never weaken that check.
-- `SSHConnection.executeCommand` cannot see exit codes. Anything that must prove success over SSH prints an acknowledgement and reads it with `executeCommandReturningOutput`.
+- Anything that must prove success over SSH prints an acknowledgement and reads it with `executeCommandReturningOutput`. Against a real guest, `CitadelSSHConnection` also throws `CommandFailed` when a command exits non-zero, so handle a thrown error as well as a missing acknowledgement. `GuestFixtureSSHConnection` never throws on exit status, so tests of that path need their own fake connection.
 - `VirtualMachineFleet` replacement loops run on the main actor. Fleet tests that touch fleet state must be `@MainActor`; without that isolation the tests crashed with signal 11 about one run in eight.

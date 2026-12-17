@@ -75,10 +75,21 @@ public struct GitHubActionsRunnerSSHConnectionHandler: VirtualMachineSSHConnecti
             disableUpdates: configuration.runnerDisableUpdates,
             disableDefaultLabels: configuration.runnerDisableDefaultLabels
         )
-        let output = try await connection.executeCommandReturningOutput(
-            startScript.installAndLaunchCommand,
-            maximumOutputSize: GitHubActionsRunnerStartScript.maximumLaunchOutputSize
-        )
+        let output: String
+        do {
+            output = try await connection.executeCommandReturningOutput(
+                startScript.installAndLaunchCommand,
+                maximumOutputSize: GitHubActionsRunnerStartScript.maximumLaunchOutputSize
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // The SSH client throws when the launch command exits non-zero.
+            logger.error("The \(guest) guest \(virtualMachine.name) could not start the runner: \(error.localizedDescription)")
+            throw GitHubActionsRunnerSSHConnectionHandlerError.launchNotAcknowledged(
+                virtualMachineName: virtualMachine.name
+            )
+        }
         let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         guard lines.last == GitHubActionsRunnerStartScript.launchAcknowledgement else {
             logger.error("The \(guest) guest \(virtualMachine.name) did not confirm that the runner started")
