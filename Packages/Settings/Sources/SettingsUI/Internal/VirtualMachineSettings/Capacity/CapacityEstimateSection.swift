@@ -22,6 +22,7 @@ struct CapacityEstimateSection<SettingsStoreType: SettingsStore & Observable>: V
 
     @State private var state = CapacityReadingState.reading
     @State private var isReviewing = false
+    @State private var allocation: AllocationReview?
     @Environment(JobHistory.self) private var history: JobHistory?
 
     private var counts: [RunnerPool: Int] {
@@ -51,6 +52,7 @@ struct CapacityEstimateSection<SettingsStoreType: SettingsStore & Observable>: V
                 summary
                 Spacer(minLength: 12)
                 Button(L10n.Settings.Capacity.review) {
+                    allocation = history.map(allocationReview)
                     isReviewing = true
                 }
                 .disabled(estimate == nil)
@@ -66,7 +68,7 @@ struct CapacityEstimateSection<SettingsStoreType: SettingsStore & Observable>: V
         }
         .sheet(isPresented: $isReviewing) {
             if let estimate {
-                CapacityReviewSheet(estimate: estimate) { macOS, linux in
+                CapacityReviewSheet(estimate: estimate, allocation: allocation) { macOS, linux in
                     settingsStore.useCounts([.macOS: macOS, .linux: linux])
                 }
                 .environment(history)
@@ -99,6 +101,23 @@ private extension CapacityEstimateSection {
         }
     }
 
+}
+
+extension CapacityEstimateSection {
+    /// Advice for this sheet only. It reads the saved counts, templates and host afresh at every step,
+    /// and saving writes both counts for each pool's next start.
+    func allocationReview(_ history: JobHistory) -> AllocationReview {
+        AllocationReview(
+            history: { history.allocationHistory() },
+            currentCounts: { RunnerMix(macOS: counts[.macOS] ?? 0, linux: counts[.linux] ?? 0) },
+            limits: { maximumCounts.mapValues { 0 ... $0 } },
+            readCapacity: { AllocationCapacity(try await readCapacity(templates)) },
+            save: { mix in settingsStore.useCounts([.macOS: mix.macOS, .linux: mix.linux]) }
+        )
+    }
+}
+
+private extension CapacityEstimateSection {
     @MainActor
     func read() async {
         do {
@@ -201,5 +220,11 @@ extension CapacitySummaryLabel {
             CapacityText.gib(memory.managed),
             CapacityText.gib(memory.available - min(memory.available, memory.reserved + memory.external))
         )
+    }
+}
+
+extension AllocationCapacity {
+    init(_ reading: HostCapacityReading) {
+        self.init(policy: reading.policy, snapshot: reading.snapshot, templates: reading.templates, committed: reading.committed)
     }
 }

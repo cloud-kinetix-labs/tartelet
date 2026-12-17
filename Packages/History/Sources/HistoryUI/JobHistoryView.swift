@@ -8,7 +8,6 @@ import VirtualMachineDomain
 public struct JobHistoryView: View {
     private let history: JobHistory
     private let allocation: AllocationReview?
-    @State private var showsAllocation = false
 
     public init(history: JobHistory, allocation: AllocationReview? = nil) {
         self.history = history
@@ -17,14 +16,14 @@ public struct JobHistoryView: View {
 
     public var body: some View {
         Group {
-            if showsAllocation, let allocation {
-                AllocationReviewView(review: allocation) { showsAllocation = false }
+            if let allocation, allocation.phase != .idle {
+                AllocationReviewView(review: allocation) {}
             } else {
                 JobHistoryContent(
                     report: history.report,
                     isImporting: history.isImporting,
                     storageProblem: history.storageProblem,
-                    onCheckAllocation: allocation.map { _ in { showsAllocation = true } }
+                    onCheckAllocation: allocation.map { allocation in { Task { await allocation.replay() } } }
                 ) {
                     Task {
                         await history.importJobs()

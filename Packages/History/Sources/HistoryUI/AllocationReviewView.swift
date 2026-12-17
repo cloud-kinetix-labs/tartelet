@@ -18,7 +18,7 @@ public struct AllocationReviewView: View {
         AllocationContent(phase: review.phase, isWorking: review.isWorking, problem: review.problem) { action in
             switch action {
             case .back:
-                review.cancel()
+                review.close()
                 onBack()
             case .replay:
                 Task { await review.replay() }

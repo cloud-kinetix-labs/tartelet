@@ -123,6 +123,7 @@
 "settings.capacity.cannot_suggest" = "Can't suggest a Linux count. %@";
 "settings.capacity.use" = "Use %@";
 "settings.capacity.cancel" = "Cancel";
+"settings.capacity.close" = "Close";
 "settings.capacity.memory.swap" = "Swap";
 "settings.capacity.memory.swap_used" = "Swap in use now";
 "settings.capacity.memory.swap_growth" = "Allowance for further growth";

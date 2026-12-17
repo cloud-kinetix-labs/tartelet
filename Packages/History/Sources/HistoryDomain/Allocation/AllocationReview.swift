@@ -41,6 +41,8 @@ public final class AllocationReview {
     private let readCapacity: () async throws -> AllocationCapacity
     private let save: (RunnerMix) throws -> Void
     private let advisor: AllocationAdvisor
+    /// Bumped by `close()`, so a replay still running when the operator goes back shows nothing.
+    private var generation = 0
     /// The import and period the shown advice replayed; a later import makes it stale.
     private var replayed: (lastImport: Date?, coverage: DateInterval?)
 
@@ -70,6 +72,7 @@ public final class AllocationReview {
         isWorking = true
         problem = nil
         phase = .replaying
+        let generation = generation
         defer {
             isWorking = false
         }
@@ -90,7 +93,16 @@ public final class AllocationReview {
                 capacity?.fit(mix) ?? MixFit(requirements: nil, shortfalls: [], conditions: ["Host capacity could not be read"])
             }
         }.value
-        phase = .advised(advice)
+        if generation == self.generation {
+            phase = .advised(advice)
+        }
+    }
+
+    /// Leaves the advice; both saved counts stay as they were and the next check replays afresh.
+    public func close() {
+        generation += 1
+        phase = .idle
+        problem = nil
     }
 
     /// Re-reads the host so the review shows what a start would need now.

@@ -69,9 +69,81 @@ final class CapacityReviewSheetTests: XCTestCase {
         }
         XCTAssertEqual(store[pool: .linux, \.numberOfVirtualMachines], 4, "showing the tab changes no setting")
     }
+
+    /// Drives the sheet the app builds with in-process key events: no accessibility, no real cursor.
+    func testReturnInTheAllocationReviewSavesBothCountsAndNothingElse() async throws {
+        let store = AppStorageSettingsStore(userDefaults: defaults)
+        store[pool: .macOS, \.virtualMachine] = .virtualMachine("example-mac")
+        store[pool: .linux, \.virtualMachine] = .virtualMachine("example-linux")
+        store[pool: .macOS, \.numberOfVirtualMachines] = 1
+        store[pool: .linux, \.numberOfVirtualMachines] = 5
+        let history = SyntheticHistory.make(days: 28)
+        await history.load()
+        let section = CapacityEstimateSection(
+            settingsStore: store,
+            readCapacity: { _ in CapacityEstimate.example.reading },
+            maximumCounts: [.macOS: 2, .linux: 8]
+        )
+        let allocation = section.allocationReview(history)
+        var used: [(Int, Int)] = []
+        let sheet = CapacityReviewSheet(estimate: .example(counts: (1, 5)), tab: .history, allocation: allocation) { used.append(($0, $1)) }
+            .environment(history)
+        let host = render(sheet, size: NSSize(width: 600, height: 440), appearance: .aqua)
+
+        await allocation.replay()
+        guard case let .advised(advice) = allocation.phase else {
+            return XCTFail("\(allocation.phase)")
+        }
+        XCTAssertEqual(advice.suggestion?.proposed, RunnerMix(macOS: 2, linux: 4), "\(advice.reasons)")
+        await allocation.review()
+        settle()
+        try snapshot(host, named: "review-allocation-light")
+        try snapshot(render(sheet, size: NSSize(width: 600, height: 440), appearance: .darkAqua), named: "review-allocation-dark")
+
+        press(.escape, in: host)
+        XCTAssertEqual(allocation.phase, .advised(advice), "Escape cancels the review, not the sheet")
+        await allocation.review()
+        settle()
+        press(.return, in: host)
+        await waitUntil { allocation.phase == .saved(RunnerMix(macOS: 2, linux: 4)) }
+        XCTAssertEqual(store[pool: .macOS, \.numberOfVirtualMachines], 2)
+        XCTAssertEqual(store[pool: .linux, \.numberOfVirtualMachines], 4)
+        XCTAssertTrue(used.isEmpty, "the estimate's own Use stays out of the history section")
+    }
 }
 
 private extension CapacityReviewSheetTests {
+    enum Key: UInt16 {
+        case `return` = 36
+        case escape = 53
+
+        var characters: String {
+            self == .return ? "\r" : "\u{1b}"
+        }
+    }
+
+    func press(_ key: Key, in view: NSView) {
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0,
+            context: nil, characters: key.characters, charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: key.rawValue
+        )
+        if let event {
+            _ = view.window?.performKeyEquivalent(with: event)
+        }
+        settle()
+    }
+
+    func settle() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    }
+
+    func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0 ..< 50 where !condition() {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            await Task.yield()
+        }
+    }
+
     /// Lays the view out in a window and lets its tasks (history load, capacity read) settle.
     func render(_ view: some View, size: NSSize, appearance: NSAppearance.Name) -> NSHostingView<some View> {
         let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
@@ -157,6 +229,40 @@ extension CapacityEstimate {
 /// Invented history for renders: no real repository, host, job or timing.
 @MainActor
 enum SyntheticHistory {
+    /// Twenty-eight days that support moving 1 macOS + 5 Linux to 2 + 4: four bursts a day of two macOS
+    /// jobs that one Mac runs back to back, and four or five Linux jobs that five slots run at once.
+    static func make(days: Int) -> JobHistory {
+        let now = Date(timeIntervalSince1970: 1_950_000_000)
+        let start = now.addingTimeInterval(-Double(days) * 86400)
+        var ledger = JobHistoryLedger(host: "example-host", recordingSince: start.addingTimeInterval(-86400))
+        for pool in RunnerPool.allCases {
+            ledger.record(LifecycleRecord(date: start.addingTimeInterval(-3600), pool: pool, event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")))
+        }
+        var jobs: [JobRecord] = []
+        func add(_ pool: RunnerPool, created: Date, wait: TimeInterval, duration: TimeInterval) {
+            let id = jobs.count + 1
+            jobs.append(JobRecord(
+                repository: "example-org/app", jobID: id, runID: id, runAttempt: 1, workflow: "CI", pool: pool,
+                ranHere: true, status: .completed, conclusion: "success", createdAt: created,
+                startedAt: created.addingTimeInterval(wait), completedAt: created.addingTimeInterval(wait + duration),
+                runnerName: "\(pool.rawValue)-runner"
+            ))
+        }
+        for day in 0 ..< days {
+            for (burst, hour) in [9.0, 12, 15, 18].enumerated() {
+                let arrival = start.addingTimeInterval(Double(day) * 86400 + hour * 3600 + Double((day * 7 + burst * 13) % 90))
+                add(.macOS, created: arrival, wait: 0, duration: 1800)
+                add(.macOS, created: arrival, wait: 1860, duration: 1800)
+                for _ in 0 ..< (burst == 0 ? 5 : 4) {
+                    add(.linux, created: arrival, wait: 0, duration: 1200)
+                }
+            }
+        }
+        ledger.upsert(jobs)
+        ledger.apply(JobImport(date: now, jobs: [], covered: ["example-org/app": DateInterval(start: start, end: now)], outcome: .complete))
+        return JobHistory(host: "example-host", store: FixedStore(ledger: ledger), client: OfflineClient(), runnerScope: { .organization }, routing: { [] }, now: { now })
+    }
+
     static func make() -> JobHistory {
         let now = Date(timeIntervalSince1970: 1_950_000_000)
         let start = now.addingTimeInterval(-7 * 86400)
@@ -226,3 +332,4 @@ private struct OfflineClient: GitHubJobHistoryClient {
         throw Offline()
     }
 }
+

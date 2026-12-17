@@ -88,6 +88,8 @@ internal enum L10n {
       }
       /// Cancel
       internal static let cancel = L10n.tr("Localizable", "settings.capacity.cancel", fallback: "Cancel")
+      /// Close
+      internal static let close = L10n.tr("Localizable", "settings.capacity.close", fallback: "Close")
       internal enum Shortfall {
         /// Needs %d CPU cores; the host has %d.
         internal static func cpu(_ p1: Int, _ p2: Int) -> String {
