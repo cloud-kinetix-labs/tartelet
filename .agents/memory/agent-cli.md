@@ -43,7 +43,10 @@ command through the objects the Settings window and the menu bar use and answers
 - `scripts/build-app.sh [derived-data] [xcodebuild settings…]`: ad hoc signed Release with the app's entitlements
   dropped (no identity can supply the team prefix of `keychain-access-groups`) and `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO`,
   then `codesign --verify --deep --strict` of the app and of `Contents/Helpers/tartelet`. CI job `SignedAppBuild`
-  in `tests.yml` runs it.
+  in `tests.yml` runs it. It also turns coverage off (`CLANG_ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO`):
+  the scheme's test plan otherwise instruments a plain `xcodebuild build`, Release included, and an instrumented
+  `tartelet` writes `default.profraw` into the agent's working directory. Earlier preview builds are instrumented.
+  `-enableCodeCoverage NO` is rejected outside `test`.
 - The command lives in `Contents/Helpers`, never `Contents/MacOS`, where `tartelet` and `Tartelet` are one file on a
   case-insensitive volume. XcodeGen 2.49.1 embeds and signs it from a target dependency with
   `copy: {destination: wrapper, subpath: Contents/Helpers}`. The tool target clears `CODE_SIGN_ENTITLEMENTS`.
