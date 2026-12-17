@@ -194,7 +194,8 @@ final class HostProbeParsingTests: XCTestCase {
         let provider = TartHostSnapshotProvider(homeProvider: FixedHome(url: URL(filePath: home)), shell: ProcessShell())
         let snapshot = try await provider.snapshot(template: template)
         print("LIVE snapshot:", snapshot)
-        print("LIVE decision:", CapacityPolicy().evaluate(snapshot, committed: [], proposed: [snapshot.template]))
+        print("LIVE decision:", CapacityPolicy().evaluate(snapshot.host, committed: [], proposed: [snapshot.template]))
+        print("LIVE host without a template:", try await provider.hostSnapshot())
     }
 }
 

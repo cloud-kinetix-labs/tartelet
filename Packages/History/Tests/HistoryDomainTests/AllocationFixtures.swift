@@ -100,8 +100,7 @@ enum SyntheticHistory {
                     .cache: StorageLocation(volume: "vm", container: "vm-disk", containerFreeBytes: vmFreeBytes, volumeAvailableBytes: vmFreeBytes),
                     .startup: StorageLocation(volume: "startup", container: "startup-disk", containerFreeBytes: 500 * gib, volumeAvailableBytes: 500 * gib)
                 ],
-                managedVirtualMachinesDirectory: "/vms",
-                template: linuxTemplate
+                managedVirtualMachinesDirectory: "/vms"
             ),
             templates: [.macOS: macTemplate, .linux: linuxTemplate],
             committed: committed

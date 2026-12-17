@@ -36,14 +36,15 @@ final class ManualMachinesSectionTests: XCTestCase {
         XCTAssertEqual(machines.otherGuests.map(\.displayName), ["Desktop"])
         XCTAssertNil(machines.machine(ManualMachineID(library: "/Example/qa", name: "qa-desk-1"))?.unavailableReason(.open))
         XCTAssertNotNil(machines.machine(ManualMachineID(library: "/Example/qa", name: "qa-desk-1"))?.unavailableReason(.shutDown))
-        // The app's own reader: with no readable template it refuses to estimate rather than inventing a fit.
+        // The app's own reader: with no readable template it returns the host and no template, so no fit is invented.
         let admission = HostCapacityAdmission(snapshotProvider: ExampleHostSnapshots(), logger: SilentLogger())
-        do {
-            _ = try await admission.read(templates: [:])
-            XCTFail("an estimate without a template")
-        } catch {
-            XCTAssertEqual(error as? HostCapacityReadError, .noReadableTemplate)
-        }
+        let reading = try await admission.read(templates: [:])
+        XCTAssertEqual(reading.templates, [:])
+        XCTAssertEqual(reading.snapshot, CapacityEstimate.example.reading.snapshot)
+        XCTAssertEqual(reading.committed, [])
+        let counts = [RunnerPool.macOS: 1, .linux: 0]
+        let estimate = CapacityEstimate(reading: reading, counts: counts, maximumCounts: [.macOS: 2, .linux: 18])
+        XCTAssertNil(estimate.decision, "no guest count is invented without a template")
 
         for scenario in ["pools", "no-templates"] {
             let store = AppStorageSettingsStore(userDefaults: defaults)
@@ -84,6 +85,56 @@ final class ManualMachinesSectionTests: XCTestCase {
             }
         }
         XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults)[pool: .linux, \.numberOfVirtualMachines], 4, "showing manual VMs changes no runner setting")
+    }
+
+    func testSummaryShowsTheHostAndAsksForATemplateWhenNoneIsReadable() {
+        let maximumCounts = [RunnerPool.macOS: 2, .linux: 18]
+        let gib = CapacityEstimate.gib
+        var reading = CapacityEstimate.example.reading
+        reading.templates = [:]
+        // Below 1,000 GiB, so the expected text does not depend on the locale's grouping separator.
+        reading.snapshot.storage = reading.snapshot.storage.mapValues {
+            StorageLocation(
+                volume: $0.volume,
+                container: $0.container,
+                containerFreeBytes: 900 * gib,
+                volumeAvailableBytes: 900 * gib
+            )
+        }
+        let qaMac = GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 * gib)
+        reading.snapshot.guests = .known([RunningGuest(vmDirectory: "/example/qa-1", spec: qaMac)])
+        func label(counts: [RunnerPool: Int], committed: [ManagedGuest] = []) -> CapacitySummaryLabel {
+            var reading = reading
+            reading.committed = committed
+            return CapacitySummaryLabel(estimate: CapacityEstimate(reading: reading, counts: counts, maximumCounts: maximumCounts))
+        }
+        let host = "Guests now use 4 of 14 cores and 8 GiB of 24 GiB memory · 900 GiB free on the shared drive"
+        for counts in [[RunnerPool.macOS: 1, .linux: 0], [.macOS: 0, .linux: 0]] {
+            XCTAssertEqual(label(counts: counts).headline, L10n.Settings.Capacity.noTemplate)
+            XCTAssertEqual(label(counts: counts).details, [host], "the host is shown whatever counts are saved")
+        }
+
+        reading.snapshot.guests = .unknown("a QEMU guest could not be read")
+        let unknownGuests = label(counts: [.macOS: 1, .linux: 0]).details.first
+        XCTAssertEqual(unknownGuests, "18 cores · 36 GiB memory · memory pressure normal")
+        reading.snapshot.guests = .known([])
+
+        // A running guest that already covers its pool's count must not turn the missing template into a green fit.
+        let linux = GuestSpec(os: .linux, cpuCount: 2, memoryBytes: 4 * gib)
+        let covered = label(counts: [.macOS: 0, .linux: 1], committed: [ManagedGuest(name: "linux-1", spec: linux)])
+        XCTAssertEqual(covered.headline, L10n.Settings.Capacity.noTemplate)
+        XCTAssertEqual(covered.details, ["Guests now use 2 of 14 cores and 4 GiB of 24 GiB memory · 900 GiB free on the shared drive"])
+
+        var oneTemplate = CapacityEstimate.example.reading
+        oneTemplate.templates[.linux] = nil
+        let twoLinux = CapacityEstimate(reading: oneTemplate, counts: [.macOS: 1, .linux: 2], maximumCounts: maximumCounts)
+        let missingLinux = CapacitySummaryLabel(estimate: twoLinux)
+        XCTAssertEqual(
+            missingLinux.headline,
+            L10n.Settings.Capacity.templateMissing("Linux"),
+            "a pool that alone lacks a template keeps its message"
+        )
+        XCTAssertEqual(missingLinux.details, [])
     }
 }
 

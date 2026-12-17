@@ -162,6 +162,15 @@ extension CapacitySummaryLabel {
         let linux = estimate.counts[.linux] ?? 0
         let mix = CapacityText.counts(macOS: macOS, linux: linux)
         let conditions = estimate.conditions.map(CapacityText.hold)
+        if estimate.reading.templates.isEmpty {
+            self.init(
+                symbol: "questionmark.circle.fill",
+                tint: .secondary,
+                headline: L10n.Settings.Capacity.noTemplate,
+                details: [Self.hostCapacity(estimate)] + conditions
+            )
+            return
+        }
         guard let decision = estimate.decision else {
             let pool = RunnerPool.allCases.first { (estimate.counts[$0] ?? 0) > 0 && estimate.reading.templates[$0] == nil } ?? .linux
             self.init(
@@ -220,6 +229,37 @@ extension CapacitySummaryLabel {
             CapacityText.gib(memory.managed),
             CapacityText.gib(memory.available - min(memory.available, memory.reserved + memory.external))
         )
+    }
+
+    /// The host without any guest count: what guests may use, what they use now, and the free space
+    /// the policy budgets against.
+    private static func hostCapacity(_ estimate: CapacityEstimate) -> String {
+        let snapshot = estimate.reading.snapshot
+        let usage = estimate.usage
+        let cpu = usage.first { $0.resource == .cpu }
+        let memory = usage.first { $0.resource == .memory }
+        var parts: [String] = []
+        if let cpu, let memory {
+            parts.append(L10n.Settings.Capacity.guestsUse(
+                Int(cpu.external + cpu.committed),
+                Int(cpu.available - min(cpu.available, cpu.reserved)),
+                CapacityText.gib(memory.external + memory.committed),
+                CapacityText.gib(memory.available - min(memory.available, memory.reserved))
+            ))
+        } else {
+            parts.append(L10n.Settings.Capacity.host(
+                snapshot.physicalCPUCount,
+                CapacityText.gib(snapshot.physicalMemoryBytes),
+                CapacityText.pressure(snapshot.memoryPressure)
+            ))
+        }
+        parts += usage.compactMap { row in
+            guard case let .storage(_, roles) = row.resource else {
+                return nil
+            }
+            return L10n.Settings.Capacity.free(CapacityText.gib(row.available), CapacityText.driveName(roles))
+        }
+        return parts.joined(separator: " · ")
     }
 }
 
