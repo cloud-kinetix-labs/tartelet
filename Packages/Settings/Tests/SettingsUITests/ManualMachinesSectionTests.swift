@@ -36,6 +36,14 @@ final class ManualMachinesSectionTests: XCTestCase {
         XCTAssertEqual(machines.otherGuests.map(\.displayName), ["Desktop"])
         XCTAssertNil(machines.machine(ManualMachineID(library: "/Example/qa", name: "qa-desk-1"))?.unavailableReason(.open))
         XCTAssertNotNil(machines.machine(ManualMachineID(library: "/Example/qa", name: "qa-desk-1"))?.unavailableReason(.shutDown))
+        // The app's own reader: with no readable template it refuses to estimate rather than inventing a fit.
+        let admission = HostCapacityAdmission(snapshotProvider: ExampleHostSnapshots(), logger: SilentLogger())
+        do {
+            _ = try await admission.read(templates: [:])
+            XCTFail("an estimate without a template")
+        } catch {
+            XCTAssertEqual(error as? HostCapacityReadError, .noReadableTemplate)
+        }
 
         for scenario in ["pools", "no-templates"] {
             let store = AppStorageSettingsStore(userDefaults: defaults)
@@ -47,6 +55,7 @@ final class ManualMachinesSectionTests: XCTestCase {
             } else {
                 store[pool: .macOS, \.virtualMachine] = .unknown
                 store[pool: .linux, \.virtualMachine] = .unknown
+                store.tartHomeFolderURL = URL(fileURLWithPath: "/Volumes/Example External Drive/Virtual Machines/Tartelet/tart-home")
             }
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                 let view = VirtualMachineSettingsView(
@@ -54,7 +63,7 @@ final class ManualMachinesSectionTests: XCTestCase {
                     credentialsStores: [.macOS: MemoryLogin(""), .linux: MemoryLogin("")],
                     virtualMachinesSourceNameRepository: Names(),
                     maximumLinuxCount: 18,
-                    readCapacity: { _ in CapacityEstimate.example.reading },
+                    readCapacity: { try await admission.read(templates: $0) },
                     isSettingsEnabled: true,
                     isPoolSettingsEnabled: { _ in true },
                     manualMachines: machines

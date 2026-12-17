@@ -50,6 +50,7 @@ let package = Package(
             "SettingsUI",
             .product(name: "GitHubDomain", package: "GitHub"),
             .product(name: "HistoryDomain", package: "History"),
+            .product(name: "LoggingDomain", package: "Logging"),
             .product(name: "VirtualMachineDomain", package: "VirtualMachine")
         ]),
         .testTarget(name: "SettingsDataTests", dependencies: [
