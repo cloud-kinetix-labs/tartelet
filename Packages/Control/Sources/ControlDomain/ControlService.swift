@@ -62,17 +62,13 @@ public final class ControlService<Store: SettingsStore> {
             return reply(HistoryProjection(jobHistory))
         case ["version"]:
             return reply(Empty())
-        case ["help"]:
-            return reply(["text": ControlCommands.helpText(for: Array(request.argv.dropFirst()))])
-        case ["schema"]:
-            return reply(ControlCommands.Schema())
         default:
             return ControlJSON.failure(.usage, code: "usage", message: "\(command.name) is not answered by this app", app: app)
         }
     }
 
-    /// The counts and templates the Settings estimate reads, so both can be checked against one maximum.
-    public var maximumCounts: [RunnerPool: Int] {
+    /// The fleets' own limits, which the Settings window also offers as each count's maximum.
+    private var maximumCounts: [RunnerPool: Int] {
         Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, pools.fleet($0).maximumNumberOfMachines) })
     }
 }
@@ -85,7 +81,7 @@ private extension ControlService {
     func status() -> StatusProjection {
         StatusProjection(
             tartHome: settingsStore.tartHomeFolderURL?.path(percentEncoded: false),
-            selectedLibrary: manualMachines.selectedLibrary(),
+            selectedLibrary: ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library,
             startPoolsAtLaunch: settingsStore.startVirtualMachinesOnLaunch,
             pools: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { pool in
                 let fleet = pools.fleet(pool)

@@ -12,10 +12,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        _ = Composers.controlServer.start()
         beginObservingAppIconVisibility()
         Task { @MainActor in
             await Composers.jobHistory.load()
+            // After the load, so the first `tartelet history` reads the saved history rather than an empty one.
+            _ = Composers.controlServer.start()
         }
         if Composers.settingsStore.startVirtualMachinesOnLaunch {
             for pool in RunnerPool.allCases {

@@ -34,6 +34,9 @@ command through the objects the Settings window and the menu bar use and answers
   synchronous client on the main thread deadlocks until its timeout.
 - A refused connection is answered and closed before the request is read, so the client reads the reply even
   when its write failed.
+- A request has no time limit inside the app. One stuck on a macOS prompt keeps its connection and its `tart`
+  process after the client gives up at 200 s, so an agent retry loop piles them up: never retry a 75 automatically.
+- The socket opens after `jobHistory.load()`, so `history` never answers from an empty, unloaded ledger.
 
 ## Build and signing
 

@@ -123,7 +123,7 @@ final class ControlServiceTests: XCTestCase {
         let settingsBefore = world.defaults.dictionaryRepresentation().filter { !$0.key.hasPrefix("NS") && !$0.key.hasPrefix("Apple") }.keys.sorted()
         let valuesBefore = settingsBefore.map { String(describing: world.defaults.object(forKey: $0)) }
 
-        for argv in [["status"], ["capacity"], ["capacity", "--macos", "1"], ["history"], ["version"], ["schema"], ["help"]] {
+        for argv in [["status"], ["capacity"], ["capacity", "--macos", "1"], ["history"], ["version"]] {
             let data = await world.service.handle(ControlRequest(argv: argv))
             XCTAssertNotNil(try JSONSerialization.jsonObject(with: data), argv.joined(separator: " "))
         }

@@ -67,12 +67,10 @@ public final class ControlServer: @unchecked Sendable {
     /// Closes the socket and removes its file, unless another copy of the app has since replaced it.
     public func stop() {
         queue.sync {
+            // The cancel handler closes the listener, once the source can no longer read it.
             source?.cancel()
             source = nil
-            if listener >= 0 {
-                close(listener)
-                listener = -1
-            }
+            listener = -1
             var status = stat()
             if let boundInode, lstat(socketPath, &status) == 0, status.st_ino == boundInode {
                 unlink(socketPath)
@@ -124,6 +122,9 @@ private extension ControlServer {
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in
             self?.accept()
+        }
+        source.setCancelHandler {
+            close(fd)
         }
         source.resume()
         self.source = source
