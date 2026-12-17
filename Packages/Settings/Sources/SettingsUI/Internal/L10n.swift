@@ -445,6 +445,90 @@ internal enum L10n {
       /// Repository
       internal static let repository = L10n.tr("Localizable", "settings.runner_scope.repository", fallback: "Repository")
     }
+    internal enum Manual {
+      /// Manual VMs
+      internal static let title = L10n.tr("Localizable", "settings.manual.title", fallback: "Manual VMs")
+      /// Add VM…
+      internal static let add = L10n.tr("Localizable", "settings.manual.add", fallback: "Add VM…")
+      /// Persistent VMs never run jobs and are never recycled. Removing one from this list keeps the VM and its disk.
+      internal static let footer = L10n.tr("Localizable", "settings.manual.footer", fallback: "Persistent VMs never run jobs and are never recycled. Removing one from this list keeps the VM and its disk.")
+      /// No manual VMs. Running VMs in other Tart libraries appear here.
+      internal static let empty = L10n.tr("Localizable", "settings.manual.empty", fallback: "No manual VMs. Running VMs in other Tart libraries appear here.")
+      /// Open
+      internal static let open = L10n.tr("Localizable", "settings.manual.open", fallback: "Open")
+      /// Start
+      internal static let start = L10n.tr("Localizable", "settings.manual.start", fallback: "Start")
+      /// Shut Down
+      internal static let shutDown = L10n.tr("Localizable", "settings.manual.shut_down", fallback: "Shut Down")
+      /// Remove from List
+      internal static let remove = L10n.tr("Localizable", "settings.manual.remove", fallback: "Remove from List")
+      /// More
+      internal static let more = L10n.tr("Localizable", "settings.manual.more", fallback: "More")
+      /// External controller
+      internal static let external = L10n.tr("Localizable", "settings.manual.external", fallback: "External controller")
+      /// Persistent copy
+      internal static let persistent = L10n.tr("Localizable", "settings.manual.persistent", fallback: "Persistent copy")
+      /// Outside Tart · read-only
+      internal static let outsideTart = L10n.tr("Localizable", "settings.manual.outside_tart", fallback: "Outside Tart · read-only")
+      /// Running
+      internal static let running = L10n.tr("Localizable", "settings.manual.state.running", fallback: "Running")
+      /// Stopped
+      internal static let stopped = L10n.tr("Localizable", "settings.manual.state.stopped", fallback: "Stopped")
+      /// Suspended
+      internal static let suspended = L10n.tr("Localizable", "settings.manual.state.suspended", fallback: "Suspended")
+      /// Starting
+      internal static let starting = L10n.tr("Localizable", "settings.manual.state.starting", fallback: "Starting")
+      /// Shutting down
+      internal static let stopping = L10n.tr("Localizable", "settings.manual.state.stopping", fallback: "Shutting down")
+      /// Missing
+      internal static let missing = L10n.tr("Localizable", "settings.manual.state.missing", fallback: "Missing")
+      /// Library offline
+      internal static let libraryUnavailable = L10n.tr("Localizable", "settings.manual.state.library_unavailable", fallback: "Library offline")
+      /// Unknown
+      internal static let unknown = L10n.tr("Localizable", "settings.manual.state.unknown", fallback: "Unknown")
+      /// Add VM
+      internal static let sheetTitle = L10n.tr("Localizable", "settings.manual.sheet.title", fallback: "Add VM")
+      /// Purpose
+      internal static let purpose = L10n.tr("Localizable", "settings.manual.sheet.purpose", fallback: "Purpose")
+      /// Manual VM
+      internal static let purposeManual = L10n.tr("Localizable", "settings.manual.sheet.purpose_manual", fallback: "Manual VM")
+      /// GitHub runner
+      internal static let purposeRunner = L10n.tr("Localizable", "settings.manual.sheet.purpose_runner", fallback: "GitHub runner")
+      /// Runner pools are set above under Pools and need a GitHub connection. A manual VM needs neither.
+      internal static let runnerHint = L10n.tr("Localizable", "settings.manual.sheet.runner_hint", fallback: "Runner pools are set above under Pools and need a GitHub connection. A manual VM needs neither.")
+      /// Source
+      internal static let method = L10n.tr("Localizable", "settings.manual.sheet.method", fallback: "Source")
+      /// Existing VM
+      internal static let reference = L10n.tr("Localizable", "settings.manual.sheet.reference", fallback: "Existing VM")
+      /// Persistent copy
+      internal static let copy = L10n.tr("Localizable", "settings.manual.sheet.copy", fallback: "Persistent copy")
+      /// Tart library
+      internal static let library = L10n.tr("Localizable", "settings.manual.sheet.library", fallback: "Tart library")
+      /// Choose…
+      internal static let choose = L10n.tr("Localizable", "settings.manual.sheet.choose", fallback: "Choose…")
+      /// VM
+      internal static let machine = L10n.tr("Localizable", "settings.manual.sheet.machine", fallback: "VM")
+      /// Template
+      internal static let template = L10n.tr("Localizable", "settings.manual.sheet.template", fallback: "Template")
+      /// Name
+      internal static let name = L10n.tr("Localizable", "settings.manual.sheet.name", fallback: "Name")
+      /// Cancel
+      internal static let cancel = L10n.tr("Localizable", "settings.manual.sheet.cancel", fallback: "Cancel")
+      /// Add
+      internal static let addButton = L10n.tr("Localizable", "settings.manual.sheet.add", fallback: "Add")
+      /// Create Copy
+      internal static let create = L10n.tr("Localizable", "settings.manual.sheet.create", fallback: "Create Copy")
+      /// Its own controller keeps starting and stopping it. Tartelet shows its state and opens its window.
+      internal static let referenceFooter = L10n.tr("Localizable", "settings.manual.sheet.reference_footer", fallback: "Its own controller keeps starting and stopping it. Tartelet shows its state and opens its window.")
+      /// Creates one stopped copy in the selected library. The template is not changed. No GitHub setup, runner, labels or hooks.
+      internal static let copyFooter = L10n.tr("Localizable", "settings.manual.sheet.copy_footer", fallback: "Creates one stopped copy in the selected library. The template is not changed. No GitHub setup, runner, labels or hooks.")
+      /// No VMs in this library
+      internal static let noMachines = L10n.tr("Localizable", "settings.manual.sheet.no_machines", fallback: "No VMs in this library")
+      /// %@ is still running. The shutdown request was delivered; nothing was forced.
+      internal static func stillRunning(_ p1: Any) -> String {
+        return L10n.tr("Localizable", "settings.manual.still_running", String(describing: p1), fallback: "%@ is still running. The shutdown request was delivered; nothing was forced.")
+      }
+    }
     internal enum VirtualMachine {
       /// Number of Machines
       internal static let count = L10n.tr("Localizable", "settings.virtual_machine.count", fallback: "Number of Machines")

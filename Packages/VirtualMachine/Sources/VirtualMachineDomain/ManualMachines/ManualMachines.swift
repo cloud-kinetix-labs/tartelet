@@ -47,7 +47,13 @@ public final class ManualMachines {
         list.references.map(\.id.directory)
     }
 
-    let selectedLibrary: () -> String
+    /// Persistent copies in the selected library, which runner pools must not offer as templates.
+    public var copyNamesInSelectedLibrary: Set<String> {
+        let library = ManualMachineID.standardized(selectedLibrary())
+        return Set(list.references.filter { $0.ownership == .persistentCopy && $0.id.library == library }.map(\.id.name))
+    }
+
+    public let selectedLibrary: () -> String
     private let host: ManualMachineHost
     private let store: ManualMachineStore
     private let admission: ManualMachineAdmission
@@ -97,6 +103,19 @@ public final class ManualMachines {
             persist()
         }
         await readStates()
+    }
+
+    /// Names and states in a library, for choosing a machine to reference.
+    public func machines(inLibrary library: String) async throws -> [String: TartMachineState] {
+        try await host.machines(inLibrary: ManualMachineID.standardized(library))
+    }
+
+    /// Stopped machines of the selected library that may be copied: no persistent copy and no runner template or clone.
+    public func copySources() async -> [String] {
+        let library = ManualMachineID.standardized(selectedLibrary())
+        let copies = Set(list.references.filter { $0.ownership == .persistentCopy && $0.id.library == library }.map(\.id.name))
+        let states = (try? await host.machines(inLibrary: library)) ?? [:]
+        return states.filter { $0.value == .stopped && !copies.contains($0.key) && !isRunnerClone($0.key) }.keys.sorted()
     }
 
     public func addReference(library: String, name: String) async throws {
@@ -256,6 +275,10 @@ private extension ManualMachines {
         if let index = machines.firstIndex(where: { $0.id == id }) {
             change(&machines[index])
         }
+    }
+
+    func isRunnerClone(_ name: String) -> Bool {
+        reservedNames().contains { name.hasPrefix($0 + "-") && Int(name.dropFirst($0.count + 1)) != nil }
     }
 
     func isRunnerName(_ name: String) -> Bool {

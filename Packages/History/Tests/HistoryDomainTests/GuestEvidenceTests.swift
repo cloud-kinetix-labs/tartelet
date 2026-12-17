@@ -78,6 +78,9 @@ final class GuestEvidenceTests: XCTestCase {
         XCTAssertEqual(sample.swapUsedBytes, 2 * gib)
         XCTAssertEqual(sample.cloneGrowthBytes, [.macOS: 9 * gib])
         XCTAssertEqual(sample.unmeasuredClones, 1)
+        let withoutManual = ResourceSample(snapshot, excluding: ["/tart/vms/mac-1", "/tart/vms/linux-1"])
+        XCTAssertEqual(withoutManual.cloneGrowthBytes, [:], "a persistent manual machine in the runner library is not a runner clone")
+        XCTAssertEqual(withoutManual.unmeasuredClones, 0)
     }
 
     func testResourceSamplesExpireWithTheWindowAndOlderFilesStillLoad() throws {

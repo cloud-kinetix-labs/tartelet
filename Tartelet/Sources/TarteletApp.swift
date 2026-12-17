@@ -46,7 +46,8 @@ struct TarteletApp: App {
             maximumLinuxCount: Composers.maximumLinuxCount,
             readCapacity: { try await Composers.admission.read(templates: $0) },
             jobHistory: Composers.jobHistory,
-            editor: Composers.editor
+            editor: Composers.editor,
+            manualMachines: Composers.manualMachines
         )
     }
 }

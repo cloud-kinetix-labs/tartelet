@@ -58,3 +58,21 @@
   `@testable import SettingsUI`, host `VirtualMachineSettingsView` or `CapacityReviewSheet` in an `NSWindow` with an
   `AppStorageSettingsStore` on a throwaway `UserDefaults` suite and a fixed `readCapacity`, and save PNGs with `cacheDisplay`.
   `cacheDisplay` skips the window background, so paint `windowBackgroundColor` behind the content for dark captures.
+
+## Manual VMs (ticket 07)
+
+- Entry points: `ManualMachines` (`VirtualMachineDomain/ManualMachines/`) with `TartManualMachineHost` and `FileManualMachineStore`
+  (`VirtualMachineData/ManualMachines/`); UI in `SettingsUI/.../VirtualMachineSettings/ManualMachines/`, below Pools.
+  A machine is identified by Tart library plus name. Only references are stored (`Application Support/.../ManualMachines/machines.json`).
+- Discovery adds running `tart run` guests from libraries other than the selected one; removing a discovered one records it as
+  dismissed so discovery does not bring it back. External machines are only brought forward, never started or stopped.
+- Never use `tart stop` for a graceful shutdown: it sends SIGINT and Tart then calls `VZVirtualMachine.stop()`, a hard power-off,
+  and SIGKILLs after its timeout. Shutdown is asked of the guest through `tart exec` (needs the Tart guest agent); a refusal or
+  timeout leaves the guest running.
+- A manual start uses `HostCapacityAdmission.admitNow` (one check, no waiting, shares runner reservations). Its reservation is
+  released once the guest is seen running, after which the inventory counts it. `ResourceSample(snapshot, excluding:)` keeps
+  persistent copies in the runner library out of runner history, and persistent copies are filtered from the template pickers.
+- `Composers.admission` and `Composers.manualMachines` refer to each other; keep their explicit types or Swift reports a
+  circular reference in the app build only (package builds pass).
+- Live read-only check without touching guests: a scratch SwiftPM executable outside the repo depending on `Packages/VirtualMachine`
+  by path, building `ManualMachines` with `TartManualMachineHost(launchProcess:)` that throws and `activate:` that returns false.
