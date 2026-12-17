@@ -70,7 +70,6 @@ final class GuestEvidenceTests: XCTestCase {
             ]),
             storage: [:],
             managedVirtualMachinesDirectory: "/tart/vms",
-            template: GuestSpec(os: .linux, cpuCount: 2, memoryBytes: 4 * gib),
             swapUsedBytes: 2 * gib
         )
         let sample = ResourceSample(snapshot)

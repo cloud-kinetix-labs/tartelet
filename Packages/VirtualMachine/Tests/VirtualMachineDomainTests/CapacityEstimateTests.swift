@@ -200,6 +200,25 @@ final class CapacityEstimateTests: XCTestCase {
         let reading = try await admission.read(templates: [.macOS: "missing", .linux: "linux-template"])
         XCTAssertEqual(reading.templates, [.linux: .linux])
     }
+
+    func testReadingWithoutAnyTemplateReturnsTheHostInsteadOfThrowing() async throws {
+        let provider = FakeSnapshotProvider(.dedicated(guests: [.external("qa-1", .qaMac)]))
+        await provider.setUnreadable(["missing"])
+        let admission = HostCapacityAdmission(snapshotProvider: provider, logger: SilentLogger(), sleep: { _ in })
+        let reading = try await admission.read(templates: [.macOS: "missing", .linux: "missing"])
+        XCTAssertEqual(reading.templates, [:])
+        // The host is read exactly as a start reads it.
+        XCTAssertEqual(reading.snapshot, .dedicated(guests: [.external("qa-1", .qaMac)]))
+        XCTAssertEqual(reading.committed, [])
+        let counts = [RunnerPool.macOS: 1, .linux: 2]
+        let estimate = CapacityEstimate(reading: reading, counts: counts, maximumCounts: [.macOS: 2, .linux: 18])
+        XCTAssertNil(estimate.decision, "a guest count is never guessed without a template")
+        let cpu = estimate.usage(.cpu)
+        XCTAssertEqual([cpu?.external, cpu?.managed, cpu?.available], [4, 0, 18])
+        let memory = estimate.usage(.memory)
+        XCTAssertEqual([memory?.external, memory?.available], [8 * .gib, 36 * .gib])
+        XCTAssertEqual(estimate.linuxFit(macOSCount: 1), .templateMissing(.macOS))
+    }
 }
 
 private extension CapacityEstimateTests {

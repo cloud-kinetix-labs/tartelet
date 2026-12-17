@@ -74,7 +74,6 @@ public struct HostSnapshot: Equatable, Sendable {
     /// A role without a location means its volume could not be resolved.
     public var storage: [StorageRole: StorageLocation]
     public var managedVirtualMachinesDirectory: String
-    public var template: GuestSpec
     /// Swap macOS has already allocated; nil when it could not be read. Its bytes already reduced the startup volume's free space.
     public var swapUsedBytes: UInt64?
 
@@ -85,7 +84,6 @@ public struct HostSnapshot: Equatable, Sendable {
         guests: GuestInventory,
         storage: [StorageRole: StorageLocation],
         managedVirtualMachinesDirectory: String,
-        template: GuestSpec,
         swapUsedBytes: UInt64? = nil
     ) {
         self.physicalCPUCount = physicalCPUCount
@@ -94,13 +92,25 @@ public struct HostSnapshot: Equatable, Sendable {
         self.guests = guests
         self.storage = storage
         self.managedVirtualMachinesDirectory = managedVirtualMachinesDirectory
-        self.template = template
         self.swapUsedBytes = swapUsedBytes
+    }
+}
+
+/// One start's read: the host as it is now and the guest that is about to be cloned.
+public struct StartSnapshot: Equatable, Sendable {
+    public var host: HostSnapshot
+    public var template: GuestSpec
+
+    public init(host: HostSnapshot, template: GuestSpec) {
+        self.host = host
+        self.template = template
     }
 }
 
 public protocol HostSnapshotProvider: Sendable {
     /// Reads the host fresh, with `template` describing the guest that is about to be cloned.
-    func snapshot(template: String) async throws -> HostSnapshot
+    func snapshot(template: String) async throws -> StartSnapshot
+    /// Reads the host alone: no guest is about to be cloned, so no template is read.
+    func hostSnapshot() async throws -> HostSnapshot
     func guestSpec(template: String) async throws -> GuestSpec
 }

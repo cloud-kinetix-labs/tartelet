@@ -13,14 +13,6 @@ public struct AdmissionClaim: Hashable, Sendable {
     }
 }
 
-public enum HostCapacityReadError: LocalizedError, Equatable {
-    case noReadableTemplate
-
-    public var errorDescription: String? {
-        "Select a template that Tart can read to estimate capacity"
-    }
-}
-
 public protocol VirtualMachineStartAdmission: AnyObject, Sendable {
     /// Returns once the slot holds a reservation for a clone of the template, waiting while the host cannot take another guest.
     func admit(
@@ -74,12 +66,12 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
             let decision: CapacityDecision
             let spec: GuestSpec?
             do {
-                let snapshot = try await snapshotProvider.snapshot(template: template)
-                observeSnapshot(snapshot)
+                let start = try await snapshotProvider.snapshot(template: template)
+                observeSnapshot(start.host)
                 // No suspension between evaluating and reserving, so concurrent starts see each other's reservations.
                 let committed = reservations.filter { $0.key != slot }.map(\.value.guest)
-                decision = policy.evaluate(snapshot, committed: committed, proposed: [snapshot.template])
-                spec = snapshot.template
+                decision = policy.evaluate(start.host, committed: committed, proposed: [start.template])
+                spec = start.template
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -113,23 +105,24 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
     /// One fresh check for a manual start: reserves at once when the guest fits, otherwise refuses with the reasons.
     /// Runner starts and this check share the reservations, so neither can spend the other's slot.
     public func admitNow(slot: String, template: String) async throws -> AdmissionClaim {
-        let snapshot: HostSnapshot
+        let start: StartSnapshot
         do {
-            snapshot = try await snapshotProvider.snapshot(template: template)
+            start = try await snapshotProvider.snapshot(template: template)
         } catch {
             throw CapacityRefusal(reasons: [.snapshotUnavailable(error.localizedDescription)])
         }
         let committed = reservations.filter { $0.key != slot }.map(\.value.guest)
-        if case let .hold(reasons) = policy.evaluate(snapshot, committed: committed, proposed: [snapshot.template]) {
+        if case let .hold(reasons) = policy.evaluate(start.host, committed: committed, proposed: [start.template]) {
             throw CapacityRefusal(reasons: reasons)
         }
         let claim = AdmissionClaim(slot: slot)
-        reservations[slot] = (claim, ManagedGuest(name: slot, spec: snapshot.template))
+        reservations[slot] = (claim, ManagedGuest(name: slot, spec: start.template))
         logger.info("Admitted manual start of \(slot)")
         return claim
     }
 
     /// Reads the host and the reservations for an estimate. Nothing is reserved, started or changed.
+    /// Without a readable template the reading has the host and no template, so no guest count can be derived from it.
     public func read(templates names: [RunnerPool: String]) async throws -> HostCapacityReading {
         var templates: [RunnerPool: GuestSpec] = [:]
         for pool in RunnerPool.allCases {
@@ -137,10 +130,12 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
                 templates[pool] = spec
             }
         }
-        guard let readable = RunnerPool.allCases.first(where: { templates[$0] != nil }), let name = names[readable] else {
-            throw HostCapacityReadError.noReadableTemplate
+        let snapshot: HostSnapshot
+        if let readable = RunnerPool.allCases.first(where: { templates[$0] != nil }), let name = names[readable] {
+            snapshot = try await snapshotProvider.snapshot(template: name).host
+        } else {
+            snapshot = try await snapshotProvider.hostSnapshot()
         }
-        let snapshot = try await snapshotProvider.snapshot(template: name)
         return HostCapacityReading(policy: policy, snapshot: snapshot, templates: templates, committed: reservations.values.map(\.guest).sorted { $0.name < $1.name })
     }
 

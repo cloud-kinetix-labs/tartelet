@@ -154,12 +154,20 @@ actor FakeSnapshotProvider: HostSnapshotProvider {
     private(set) var calls = 0
     private var current: HostSnapshot
     private var script: [HostSnapshot]
+    private let fallbackTemplate: GuestSpec
     private let delay: Bool
     private let failure: String?
 
-    init(_ snapshot: HostSnapshot, script: [HostSnapshot] = [], delay: Bool = false, failure: String? = nil) {
+    init(
+        _ snapshot: HostSnapshot,
+        script: [HostSnapshot] = [],
+        delay: Bool = false,
+        failure: String? = nil,
+        fallbackTemplate: GuestSpec = .linux
+    ) {
         current = snapshot
         self.script = script
+        self.fallbackTemplate = fallbackTemplate
         self.delay = delay
         self.failure = failure
     }
@@ -168,7 +176,7 @@ actor FakeSnapshotProvider: HostSnapshotProvider {
         current = snapshot
     }
 
-    /// Template specs by name; any other template uses the snapshot's own template.
+    /// Template specs by name; any other template uses the fallback.
     var templates: [String: GuestSpec] = [:]
 
     func setTemplates(_ templates: [String: GuestSpec]) {
@@ -185,20 +193,23 @@ actor FakeSnapshotProvider: HostSnapshotProvider {
         guard !unreadable.contains(template) else {
             throw FakeError(message: "\(template) cannot be read")
         }
-        return templates[template] ?? current.template
+        return templates[template] ?? fallbackTemplate
     }
 
-    func snapshot(template: String) async throws -> HostSnapshot {
+    func snapshot(template: String) async throws -> StartSnapshot {
         calls += 1
-        var value = script.isEmpty || calls % 2 == 1 ? current : script[0]
-        value.template = templates[template] ?? value.template
+        let value = script.isEmpty || calls % 2 == 1 ? current : script[0]
         if delay {
             try await Task.sleep(for: .milliseconds(10))
         }
         if let failure {
             throw FakeError(message: failure)
         }
-        return value
+        return StartSnapshot(host: value, template: templates[template] ?? fallbackTemplate)
+    }
+
+    func hostSnapshot() async throws -> HostSnapshot {
+        current
     }
 }
 

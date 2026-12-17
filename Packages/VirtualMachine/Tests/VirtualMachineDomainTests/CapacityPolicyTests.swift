@@ -211,8 +211,7 @@ extension HostSnapshot {
             memoryPressure: .normal,
             guests: .known(guests),
             storage: storage,
-            managedVirtualMachinesDirectory: managedVMs,
-            template: .linux
+            managedVirtualMachinesDirectory: managedVMs
         )
     }
 }

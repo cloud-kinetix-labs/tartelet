@@ -38,7 +38,12 @@ public struct TartHostSnapshotProvider: HostSnapshotProvider, @unchecked Sendabl
         self.startupVolumePath = startupVolumePath
     }
 
-    public func snapshot(template templateName: String) async throws -> HostSnapshot {
+    public func snapshot(template templateName: String) async throws -> StartSnapshot {
+        let host = try await hostSnapshot()
+        return StartSnapshot(host: host, template: try await guestSpec(named: templateName, tartHome: tartHomePath))
+    }
+
+    public func hostSnapshot() async throws -> HostSnapshot {
         let homePath = tartHomePath
         return HostSnapshot(
             physicalCPUCount: Int(try sysctlValue("hw.physicalcpu") as Int32),
@@ -47,7 +52,6 @@ public struct TartHostSnapshotProvider: HostSnapshotProvider, @unchecked Sendabl
             guests: await guestInventory(),
             storage: await storage(homePath: homePath),
             managedVirtualMachinesDirectory: (homePath as NSString).appendingPathComponent("vms"),
-            template: try await guestSpec(named: templateName, tartHome: homePath),
             swapUsedBytes: swapUsedBytes()
         )
     }

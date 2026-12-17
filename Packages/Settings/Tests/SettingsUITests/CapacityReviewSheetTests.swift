@@ -215,7 +215,6 @@ extension CapacityEstimate {
                     guests: .known([]),
                     storage: [.virtualMachines: roomy, .cache: roomy, .startup: roomy],
                     managedVirtualMachinesDirectory: "/example/vms",
-                    template: linux,
                     swapUsedBytes: gib
                 ),
                 templates: [.macOS: mac, .linux: linux],

@@ -50,6 +50,16 @@ internal enum L10n {
       internal static func templateMissing(_ p1: Any) -> String {
         return L10n.tr("Localizable", "settings.capacity.template_missing", String(describing: p1), fallback: "Select a %@ template to estimate this pool.")
       }
+      /// Select a template to see how many guests fit
+      internal static let noTemplate = L10n.tr("Localizable", "settings.capacity.no_template", fallback: "Select a template to see how many guests fit")
+      /// Guests now use %d of %d cores and %@ of %@ memory.
+      internal static func guestsUse(_ p1: Int, _ p2: Int, _ p3: Any, _ p4: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.guests_use", p1, p2, String(describing: p3), String(describing: p4), fallback: "Guests now use %d of %d cores and %@ of %@ memory.")
+      }
+      /// %@ free on the %@
+      internal static func free(_ p1: Any, _ p2: Any) -> String {
+        return L10n.tr("Localizable", "settings.capacity.free", String(describing: p1), String(describing: p2), fallback: "%@ free on the %@")
+      }
       /// Uses %d of %d cores and %@ of %@ memory.
       internal static func uses(_ p1: Int, _ p2: Int, _ p3: Any, _ p4: Any) -> String {
         return L10n.tr("Localizable", "settings.capacity.uses", p1, p2, String(describing: p3), String(describing: p4), fallback: "Uses %d of %d cores and %@ of %@ memory.")

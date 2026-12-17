@@ -125,7 +125,7 @@ final class AllocationReviewViewTests: XCTestCase {
             policy: CapacityPolicy(),
             snapshot: HostSnapshot(
                 physicalCPUCount: 18, physicalMemoryBytes: 36 * gib, memoryPressure: .normal, guests: .known([]),
-                storage: [.virtualMachines: disk, .cache: disk, .startup: startup], managedVirtualMachinesDirectory: "/vms", template: linux
+                storage: [.virtualMachines: disk, .cache: disk, .startup: startup], managedVirtualMachinesDirectory: "/vms"
             ),
             templates: [.macOS: GuestSpec(os: .macOS, cpuCount: 3, memoryBytes: 4 * gib), .linux: linux],
             committed: []
