@@ -16,6 +16,18 @@ final class CapacityPolicyTests: XCTestCase {
         XCTAssertEqual(policy.evaluate(snapshot, committed: [], proposed: [.linux]), .admit)
     }
 
+    func testExternalQEMUGuestSpendsCPUAndMemoryButNoMacSlot() {
+        // 36 GiB - 12 GiB reserve - 16 GiB of Mac guests - 8 GiB QEMU guest leaves no room for a 4 GiB Linux guest.
+        let qemu = RunningGuest(vmDirectory: "process 700", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 * .gib))
+        let snapshot = HostSnapshot.dedicated(guests: [.external("qa-1", .qaMac), .external("qa-2", .qaMac), qemu])
+        XCTAssertEqual(policy.evaluate(snapshot, committed: [], proposed: [.linux]), .hold([
+            .shortfall(CapacityShortfall(resource: .cpu, required: 20, available: 18)),
+            .shortfall(CapacityShortfall(resource: .memory, required: 40 * .gib, available: 36 * .gib))
+        ]))
+        let withoutMacs = HostSnapshot.dedicated(guests: [qemu])
+        XCTAssertEqual(policy.evaluate(withoutMacs, committed: [], proposed: [.mac, .mac]), .admit)
+    }
+
     func testCountsReservesExternalGuestsPendingStartsAndProposedGuestOnce() {
         // 36 GiB - 12 GiB reserve - 16 GiB external - 4 GiB pending leaves room for one more Linux guest.
         let snapshot = HostSnapshot.dedicated(guests: [.external("qa-1", .qaMac), .external("qa-2", .qaMac)])

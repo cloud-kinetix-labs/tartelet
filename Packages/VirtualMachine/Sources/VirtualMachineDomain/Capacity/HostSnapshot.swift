@@ -1,6 +1,8 @@
 public enum GuestOS: String, Sendable {
     case macOS = "darwin"
     case linux
+    /// A guest outside Tart, such as a QEMU virtual machine, whose system is not known. It never counts as macOS.
+    case other
 }
 
 public struct GuestSpec: Equatable, Sendable {
