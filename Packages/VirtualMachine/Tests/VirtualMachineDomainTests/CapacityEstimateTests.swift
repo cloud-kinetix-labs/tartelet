@@ -109,6 +109,35 @@ final class CapacityEstimateTests: XCTestCase {
         XCTAssertEqual(fresh.storage.unmeasuredRunningGuests, 1)
     }
 
+    func testEstimateChargesARunningCloneWhatTheSnapshotMeasuredOnce() {
+        // Production reservations carry no written bytes; only the snapshot measures a running clone.
+        var running = RunningGuest.managed("fleet-1", .mac)
+        running.writtenBytes = 20 * .gib
+        let committed = [ManagedGuest(name: "fleet-1", spec: .mac)]
+        let estimate = CapacityEstimate.example(counts: (2, 0), guests: [running], committed: committed, storage: .separateDrives)
+        XCTAssertEqual(estimate.storage.growth[.macOS], 28 * .gib, "4 GiB left on the running clone plus 24 GiB for the new Mac")
+        XCTAssertEqual(estimate.storage.unmeasuredRunningGuests, 0)
+        let admission = estimate.reading.policy.usage(estimate.reading.snapshot, committed: committed, proposed: [.mac])
+        XCTAssertEqual(estimate.storage.scopes, admission.filter { if case .storage = $0.resource { true } else { false } })
+
+        var overgrown = running
+        overgrown.writtenBytes = 30 * .gib
+        let wrong = CapacityEstimate.example(counts: (1, 0), guests: [overgrown], committed: committed, storage: .separateDrives)
+        XCTAssertEqual(wrong.storage.growth[.macOS], 24 * .gib, "more than the budget keeps the full budget charged")
+    }
+
+    func testAQEMUGuestSpendsCPUAndMemoryButNoMacSlot() {
+        let qemu = RunningGuest(vmDirectory: "qemu:4242", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 * .gib))
+        let estimate = CapacityEstimate.example(counts: (2, 4), guests: [qemu])
+        XCTAssertEqual(estimate.usage(.cpu)?.external, 6)
+        XCTAssertEqual(estimate.usage(.memory)?.external, 8 * .gib)
+        XCTAssertEqual(estimate.usage(.macOSGuests)?.external, 0)
+        XCTAssertEqual(estimate.decision, estimate.reading.policy.evaluate(
+            estimate.reading.snapshot, committed: [], proposed: [.mac, .mac, .linux, .linux, .linux, .linux]
+        ))
+        XCTAssertNotEqual(estimate.decision, .admit, "the mix needs 14 cores and the QEMU guest 6, but only 14 are left after the reserve")
+    }
+
     func testMissingMeasurementsExplainInsteadOfGuessing() {
         var estimate = CapacityEstimate.example(counts: (1, 1))
         estimate.reading.snapshot.storage[.startup] = nil

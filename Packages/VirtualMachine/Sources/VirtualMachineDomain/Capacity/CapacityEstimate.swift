@@ -135,7 +135,7 @@ public struct CapacityEstimate: Equatable, Sendable {
         var growth: [GuestOS: UInt64] = [:]
         var guestCounts: [GuestOS: Int] = [:]
         for guest in reading.committed {
-            growth[guest.spec.os, default: 0] += policy.outstandingWrites(guest)
+            growth[guest.spec.os, default: 0] += policy.outstandingWrites(guest, in: reading.snapshot)
             guestCounts[guest.spec.os, default: 0] += 1
         }
         for spec in pending {
@@ -158,7 +158,7 @@ public struct CapacityEstimate: Equatable, Sendable {
                 }
                 return roles.contains(.startup) && roles.contains(.virtualMachines)
             },
-            unmeasuredRunningGuests: reading.committed.filter { $0.writtenBytes == 0 }.count
+            unmeasuredRunningGuests: reading.committed.filter { policy.writtenBytes($0, in: reading.snapshot) == nil }.count
         )
     }
 }

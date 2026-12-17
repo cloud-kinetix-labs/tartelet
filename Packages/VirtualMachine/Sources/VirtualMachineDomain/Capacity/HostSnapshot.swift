@@ -1,6 +1,8 @@
 public enum GuestOS: String, Sendable {
     case macOS = "darwin"
     case linux
+    /// A guest outside Tart, such as a QEMU virtual machine, whose system is not known. It never counts as macOS.
+    case other
 }
 
 public struct GuestSpec: Equatable, Sendable {
@@ -18,10 +20,13 @@ public struct GuestSpec: Equatable, Sendable {
 public struct RunningGuest: Equatable, Sendable {
     public var vmDirectory: String
     public var spec: GuestSpec
+    /// Bytes the guest's clone has written since it was cloned, which free space already reflects. Nil when not measured.
+    public var writtenBytes: UInt64?
 
-    public init(vmDirectory: String, spec: GuestSpec) {
+    public init(vmDirectory: String, spec: GuestSpec, writtenBytes: UInt64? = nil) {
         self.vmDirectory = vmDirectory
         self.spec = spec
+        self.writtenBytes = writtenBytes
     }
 }
 

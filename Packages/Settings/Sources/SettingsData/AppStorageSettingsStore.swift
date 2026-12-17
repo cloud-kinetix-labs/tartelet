@@ -9,6 +9,8 @@ public final class AppStorageSettingsStore: SettingsStore {
         static let tartHomeFolderURL = "tartHomeFolderURL"
         static let virtualMachine = "virtualMachine"
         static let numberOfVirtualMachines = "numberOfVirtualMachines"
+        // The previous release only offers one or two Macs, so a disabled Mac pool is kept apart from the count it reads.
+        static let macOSPoolDisabled = "macOS.disabled"
         static let startVirtualMachinesOnLaunch = "startVirtualMachinesOnLaunch"
         static let gitHubPrivateKeyName = "gitHubPrivateKeyName"
         static let gitHubRunnerDisableUpdates = "gitHubRunnerDisableUpdates"
@@ -69,6 +71,9 @@ public final class AppStorageSettingsStore: SettingsStore {
     public var numberOfVirtualMachines: Int {
         get {
             access(keyPath: \.numberOfVirtualMachines)
+            guard !userDefaults.bool(forKey: AppStorageKey.macOSPoolDisabled) else {
+                return 0
+            }
             guard let value = userDefaults.object(forKey: AppStorageKey.numberOfVirtualMachines) as? Int else {
                 return 1
             }
@@ -76,7 +81,12 @@ public final class AppStorageSettingsStore: SettingsStore {
         }
         set {
             withMutation(keyPath: \.numberOfVirtualMachines) {
-                userDefaults.setValue(newValue, forKey: AppStorageKey.numberOfVirtualMachines)
+                if newValue > 0 {
+                    userDefaults.setValue(newValue, forKey: AppStorageKey.numberOfVirtualMachines)
+                    userDefaults.removeObject(forKey: AppStorageKey.macOSPoolDisabled)
+                } else {
+                    userDefaults.set(true, forKey: AppStorageKey.macOSPoolDisabled)
+                }
             }
         }
     }

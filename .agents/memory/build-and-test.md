@@ -16,10 +16,16 @@
   `start(_:numberOfMachines:)`, `stop(_:)` (drain) and `stopImmediately(_:)`; `startRefusals` and each fleet's `heldStarts` explain
   why nothing started. `Composers.pools` wires both fleets to one `HostCapacityAdmission`.
 - Capacity: `CapacityPolicy.evaluate(snapshot, committed:, proposed:)` is the one decision for estimates and admission.
-  `HostCapacityAdmission` charges reservations from both pools; a `ManagedGuest.writtenBytes` of 0 charges the full per-OS write
-  budget, because remaining growth of a running clone is not measured yet.
+  `HostCapacityAdmission` charges reservations from both pools. A running managed clone is charged only its remaining write
+  budget: the snapshot measures what it has written as the APFS private size of its files (`RunningGuest.writtenBytes`; `du`
+  overstates it by the blocks shared with the template). Unmeasured, or more than the budget, charges the full budget.
+- Inventory: Tart guests come from `tart run` processes, QEMU guests from QEMU's own options (`-accel`, `-machine accel=`, a
+  `qemu-system-*` executable) and their `-smp`/`-m`, whatever the app is called. A QEMU guest that cannot be read with
+  confidence, or a Virtualization.framework process no Tart guest accounts for, makes the inventory unknown and holds starts.
 - Settings: the macOS pool reads the original `UserDefaults` keys and Keychain service; Linux uses `linux.*` keys and its own
   Keychain service. Read either pool through `settingsStore[pool:, \.field]`. There is no migration step to repeat.
+  A Mac count of 0 is saved as `macOS.disabled`, never as 0 in `numberOfVirtualMachines`: the previous release reads that key
+  and only offers one or two Macs, so a downgrade gets the last Mac count back.
 - Fleet tests drive `FakeHost` (`VirtualMachineFleetAdmissionTests.swift`): `hold("clone"|"delete")`/`resume`, `failingClonePrefix`,
   `finish(name)`. A drain waits for every guest that was cloned, including one not yet running, so tests that drain must keep
   finishing guests until the fleet stops.
@@ -31,6 +37,8 @@
 - `HostCapacityAdmission.read(templates:)` returns a `HostCapacityReading` (snapshot, both template specs, current reservations)
   and reserves nothing. `CapacityEstimate(reading:counts:maximumCounts:)` is pure: `decision`, `usage`, `firstExhausted`,
   `linuxFit(macOSCount:)`, `usage(macOSCount:linuxCount:)`, `memory`, `storage`. Reserved guests count toward their pool's count, once.
+  Storage growth per pool and `unmeasuredRunningGuests` use `CapacityPolicy.outstandingWrites(_:in:)` / `writtenBytes(_:in:)`, the
+  same snapshot measurement admission charges; production reservations never carry `ManagedGuest.writtenBytes`.
 - UI: `CapacityEstimateSection` (top of the Virtual Machines tab) and `CapacityReviewSheet` (tabs from `CapacityReviewTab`) in
   `Packages/Settings/Sources/SettingsUI/Internal/VirtualMachineSettings/Capacity/`. The app injects
   `readCapacity: { try await Composers.admission.read(templates: $0) }`. Accepting calls `SettingsStore.useCounts(_:)`, which only

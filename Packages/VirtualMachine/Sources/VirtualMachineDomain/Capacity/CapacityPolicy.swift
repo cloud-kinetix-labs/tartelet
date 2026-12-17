@@ -215,13 +215,28 @@ public struct CapacityPolicy: Equatable, Sendable {
         committed: [ManagedGuest],
         proposed: [GuestSpec]
     ) -> [StorageRole: UInt64] {
-        storageDemandParts(committed: committed, proposed: proposed).mapValues(\.total)
+        storageDemandParts(snapshot, committed: committed, proposed: proposed).mapValues(\.total)
     }
 
-    /// Remaining write budget of each managed guest; a guest that has written more than its budget owes nothing.
-    public func outstandingWrites(_ guest: ManagedGuest) -> UInt64 {
+    /// Bytes a managed guest's clone has written, preferring the snapshot's measurement of its directory.
+    /// Nil when neither the snapshot nor the reservation knows, so the full budget stays charged.
+    public func writtenBytes(_ guest: ManagedGuest, in snapshot: HostSnapshot) -> UInt64? {
+        if case let .known(guests) = snapshot.guests {
+            let directory = snapshot.managedVirtualMachinesDirectory + "/" + guest.name
+            let measured = guests.filter { $0.vmDirectory == directory }.compactMap(\.writtenBytes).max()
+            if let measured {
+                return measured
+            }
+        }
+        return guest.writtenBytes > 0 ? guest.writtenBytes : nil
+    }
+
+    /// Remaining write budget of a managed guest. Writes beyond the budget mean the budget or the measurement is wrong,
+    /// so the full budget stays charged.
+    public func outstandingWrites(_ guest: ManagedGuest, in snapshot: HostSnapshot) -> UInt64 {
         let budget = peakDiskWriteBytes[guest.spec.os] ?? 0
-        return budget > guest.writtenBytes ? budget - guest.writtenBytes : 0
+        let written = writtenBytes(guest, in: snapshot) ?? 0
+        return written <= budget ? budget - written : budget
     }
 }
 
@@ -243,11 +258,11 @@ private extension CapacityPolicy {
         }
     }
 
-    func storageDemandParts(committed: [ManagedGuest], proposed: [GuestSpec]) -> [StorageRole: StorageDemandParts] {
+    func storageDemandParts(_ snapshot: HostSnapshot, committed: [ManagedGuest], proposed: [GuestSpec]) -> [StorageRole: StorageDemandParts] {
         [
             .virtualMachines: StorageDemandParts(
                 reserved: cleanupHeadroomBytes,
-                committed: committed.reduce(0) { $0 + outstandingWrites($1) },
+                committed: committed.reduce(0) { $0 + outstandingWrites($1, in: snapshot) },
                 proposed: proposed.reduce(0) { $0 + (peakDiskWriteBytes[$1.os] ?? 0) }
             ),
             .cache: StorageDemandParts(reserved: cacheGrowthBytes),
@@ -274,7 +289,7 @@ private extension CapacityPolicy {
     }
 
     func storageUsage(_ snapshot: HostSnapshot, committed: [ManagedGuest], proposed: [GuestSpec]) -> [ResourceUsage] {
-        let demand = storageDemandParts(committed: committed, proposed: proposed)
+        let demand = storageDemandParts(snapshot, committed: committed, proposed: proposed)
         // Roles on one APFS container share its free space. A quota only matters when it leaves less than that.
         var scopes: [(device: String, available: UInt64, roles: [StorageRole])] = []
         func add(_ role: StorageRole, device: String, available: UInt64) {
