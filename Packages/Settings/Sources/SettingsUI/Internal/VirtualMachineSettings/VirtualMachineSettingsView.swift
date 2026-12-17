@@ -11,6 +11,7 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
     let readCapacity: HostCapacityReader
     let isSettingsEnabled: Bool
     let isPoolSettingsEnabled: (RunnerPool) -> Bool
+    let manualMachines: ManualMachines
 
     @State private var virtualMachineNames: [String] = []
     @State private var isRefreshingVirtualMachines = false
@@ -51,10 +52,15 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            ManualMachinesSection(manualMachines: manualMachines)
             Section {
                 Toggle(isOn: $settingsStore.startVirtualMachinesOnLaunch) {
                     Text(L10n.Settings.VirtualMachine.startVirtualMachinesOnAppLaunch)
                 }
+            } footer: {
+                Text(L10n.Settings.VirtualMachine.startOnLaunchFooter)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             Section {
                 TartHomeFolderPicker(
@@ -87,7 +93,9 @@ private extension VirtualMachineSettingsView {
             isRefreshingVirtualMachines = false
         }
         do {
-            virtualMachineNames = try await self.virtualMachinesSourceNameRepository.sourceNames()
+            // A persistent manual VM is never offered as a runner template, so its disk cannot become a clone source.
+            let copies = manualMachines.copyNamesInSelectedLibrary
+            virtualMachineNames = try await self.virtualMachinesSourceNameRepository.sourceNames().filter { !copies.contains($0) }
             for pool in RunnerPool.allCases where isPoolSettingsEnabled(pool) {
                 if case let .virtualMachine(name) = settingsStore[pool: pool, \.virtualMachine],
                    !virtualMachineNames.contains(name) {

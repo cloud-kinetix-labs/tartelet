@@ -20,6 +20,42 @@ final class StartAdmissionTests: XCTestCase {
         _ = await (first.result, second.result)
     }
 
+    func testManualStartAndRunnerStartShareTheLastSlot() async throws {
+        var snapshot = HostSnapshot.dedicated(guests: [.external("qa-1", .qaMac), .external("qa-2", .qaMac)])
+        snapshot.physicalMemoryBytes = 32 * .gib
+        let admission = HostCapacityAdmission(snapshotProvider: FakeSnapshotProvider(snapshot), logger: SilentLogger(), sleep: { _ in try await Task.sleep(for: .milliseconds(2)) })
+        _ = try await admission.admitNow(slot: "dev-box", template: "dev-box")
+        do {
+            _ = try await admission.admitNow(slot: "other-box", template: "other-box")
+            XCTFail("the second manual start must be refused")
+        } catch let refusal as CapacityRefusal {
+            XCTAssertFalse(refusal.reasons.isEmpty)
+        }
+        let runner = Task { try await admission.admit(slot: "fleet-1") }
+        try await Task.sleep(for: .milliseconds(30))
+        let reserved = await admission.reservedSlots
+        XCTAssertEqual(reserved, ["dev-box"], "a runner waits while the manual guest holds the slot")
+        runner.cancel()
+        _ = await runner.result
+    }
+
+    func testManualStartIsRefusedAtOnceUnderPressure() async throws {
+        var pressured = HostSnapshot.dedicated()
+        pressured.memoryPressure = .critical
+        let provider = FakeSnapshotProvider(pressured)
+        let admission = HostCapacityAdmission(snapshotProvider: provider, logger: SilentLogger())
+        do {
+            _ = try await admission.admitNow(slot: "dev-box", template: "dev-box")
+            XCTFail("a held host must refuse")
+        } catch let refusal as CapacityRefusal {
+            XCTAssertEqual(refusal.reasons, [.memoryPressure(.critical)])
+        }
+        let calls = await provider.calls
+        XCTAssertEqual(calls, 1)
+        let reserved = await admission.reservedSlots
+        XCTAssertEqual(reserved, [])
+    }
+
     func testHeldStartReportsReasonOnceAndAdmitsOnlyAfterStableRecovery() async throws {
         var pressured = HostSnapshot.dedicated()
         pressured.memoryPressure = .warning

@@ -18,12 +18,13 @@ public struct ResourceSample: Equatable, Sendable {
         self.unmeasuredClones = unmeasuredClones
     }
 
-    public init(_ snapshot: HostSnapshot) {
+    /// `excluding` names directories of persistent manual machines, which share the runner library but are not clones.
+    public init(_ snapshot: HostSnapshot, excluding manualDirectories: Set<String> = []) {
         var growth: [RunnerPool: UInt64] = [:]
         var unmeasured = 0
         if case let .known(guests) = snapshot.guests {
             let prefix = snapshot.managedVirtualMachinesDirectory + "/"
-            for guest in guests where guest.vmDirectory.hasPrefix(prefix) {
+            for guest in guests where guest.vmDirectory.hasPrefix(prefix) && !manualDirectories.contains(guest.vmDirectory) {
                 guard let pool = RunnerPool(guest.spec.os) else {
                     continue
                 }

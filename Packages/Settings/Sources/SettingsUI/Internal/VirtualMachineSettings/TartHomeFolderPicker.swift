@@ -13,10 +13,9 @@ struct TartHomeFolderPicker: View {
     }
 
     var body: some View {
+        // The path sits under the label so a long folder cannot push the buttons past the pane's edge.
         LabeledContent {
             HStack {
-                Text(folderPath)
-                    .foregroundStyle(.secondary)
                 Button {
                     if let selectedFolderURL = presentOpenPanel() {
                         Task {
@@ -36,8 +35,13 @@ struct TartHomeFolderPicker: View {
                 }
                 .disabled(!isEnabled)
             }
+            .fixedSize()
         } label: {
             Text(L10n.Settings.VirtualMachine.TartHome.folder)
+            Text(folderPath)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(folderPath)
         }
     }
 }

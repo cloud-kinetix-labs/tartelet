@@ -14,15 +14,20 @@ public final class VirtualMachinePools {
     private let macOS: VirtualMachineFleet
     private let linux: VirtualMachineFleet
     private let customRunnerName: (RunnerPool) -> String
+    private let protectedNames: () -> Set<String>
 
+    /// `protectedNames` are manual VMs in the runner library. A pool deletes its clones by name, so it never starts
+    /// with a template or clone name that one of them holds.
     public init(
         macOS: VirtualMachineFleet,
         linux: VirtualMachineFleet,
-        customRunnerName: @escaping (RunnerPool) -> String
+        customRunnerName: @escaping (RunnerPool) -> String,
+        protectedNames: @escaping () -> Set<String> = { [] }
     ) {
         self.macOS = macOS
         self.linux = linux
         self.customRunnerName = customRunnerName
+        self.protectedNames = protectedNames
     }
 
     public func fleet(_ pool: RunnerPool) -> VirtualMachineFleet {
@@ -73,6 +78,9 @@ private extension VirtualMachinePools {
         let other = self.fleet(otherPool)
         // Clones are deleted by name, so two pools must never be able to produce the same name.
         let names = Set([fleet.templateName] + fleet.slotNames(numberOfMachines: numberOfMachines))
+        if let manual = names.subtracting([fleet.templateName]).intersection(protectedNames()).sorted().first {
+            return "\(pool.title) would clone and later delete \(manual), a manual VM in this library. Select a different template or remove \(manual) from Manual VMs"
+        }
         let otherNames = other.slotNamesInUse.union(other.hasTemplate ? [other.templateName] : [])
         if let clash = names.intersection(otherNames).sorted().first {
             return "\(pool.title) and \(otherPool.title) would both use the virtual machine name \(clash). Select different templates"

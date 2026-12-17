@@ -32,7 +32,7 @@ public protocol VirtualMachineStartAdmission: AnyObject, Sendable {
     func release(_ claim: AdmissionClaim) async
 }
 
-public actor HostCapacityAdmission: VirtualMachineStartAdmission {
+public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineAdmission {
     private let snapshotProvider: HostSnapshotProvider
     public nonisolated let policy: CapacityPolicy
     private let logger: Logger
@@ -108,6 +108,25 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission {
             }
             try await sleep(recheckInterval)
         }
+    }
+
+    /// One fresh check for a manual start: reserves at once when the guest fits, otherwise refuses with the reasons.
+    /// Runner starts and this check share the reservations, so neither can spend the other's slot.
+    public func admitNow(slot: String, template: String) async throws -> AdmissionClaim {
+        let snapshot: HostSnapshot
+        do {
+            snapshot = try await snapshotProvider.snapshot(template: template)
+        } catch {
+            throw CapacityRefusal(reasons: [.snapshotUnavailable(error.localizedDescription)])
+        }
+        let committed = reservations.filter { $0.key != slot }.map(\.value.guest)
+        if case let .hold(reasons) = policy.evaluate(snapshot, committed: committed, proposed: [snapshot.template]) {
+            throw CapacityRefusal(reasons: reasons)
+        }
+        let claim = AdmissionClaim(slot: slot)
+        reservations[slot] = (claim, ManagedGuest(name: slot, spec: snapshot.template))
+        logger.info("Admitted manual start of \(slot)")
+        return claim
     }
 
     /// Reads the host and the reservations for an estimate. Nothing is reserved, started or changed.

@@ -42,6 +42,27 @@ final class VirtualMachinePoolsTests: XCTestCase {
         setup.stopAll()
     }
 
+    /// An unreferenced VM already named like a slot makes Tart refuse the clone (it never overwrites without
+    /// `--overwrite`). A pool deletes only guests it cloned itself, so retries, a stop and a drain leave that VM alone.
+    func testAnExistingVMNamedLikeASlotIsNeverDeleted() async throws {
+        let setup = await PoolsSetup()
+        setup.host.failingClonePrefix = "linux-2"
+        setup.pools.start(.linux, numberOfMachines: 2)
+        try await waitUntil { setup.host.running == ["linux-1"] }
+        try await waitUntil { setup.host.events.filter { $0 == "clone failed linux-2" }.count >= 3 }
+        setup.host.finish("linux-1")
+        try await waitUntil { setup.host.events.contains("delete linux-1") }
+        setup.pools.stop(.linux)
+        for _ in 0 ..< 1_000 where setup.pools.fleet(.linux).isStarted {
+            setup.host.finish("linux-1")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertFalse(setup.pools.fleet(.linux).isStarted, "the drain ends")
+        XCTAssertFalse(setup.host.events.contains("delete linux-2"), "\(setup.host.events)")
+        XCTAssertFalse(setup.host.events.contains("clone linux-2"))
+        try await waitUntil { await setup.admission.reservedSlots.isEmpty }
+    }
+
     func testBrokenPoolNeitherStopsNorHoldsCapacityFromTheHealthyPool() async throws {
         let setup = await PoolsSetup()
         setup.host.failingClonePrefix = "linux"
@@ -177,6 +198,18 @@ final class VirtualMachinePoolsTests: XCTestCase {
         setup.stopAll()
     }
 
+    func testAPoolNeverClonesOverAManualVMEvenWhenItsTemplateIsChosenLater() async throws {
+        let setup = await PoolsSetup(macTemplate: "base", protectedNames: ["base-1", "manual-vm-2"])
+
+        XCTAssertFalse(setup.pools.start(.macOS, numberOfMachines: 1))
+        XCTAssertTrue(setup.pools.start(.linux, numberOfMachines: 1), "unrelated numbered names stay allowed")
+        try await waitUntil { setup.host.running == ["linux-1"] }
+
+        XCTAssertNotNil(setup.pools.startRefusals[.macOS])
+        XCTAssertFalse(setup.host.events.contains { $0.contains("base-1") }, "the manual disk is neither cloned over nor deleted")
+        setup.stopAll()
+    }
+
     func testPoolsWithTheSameCustomRunnerNameAreRefused() async throws {
         let setup = await PoolsSetup(runnerNames: [.macOS: "CI Runner", .linux: "ci runner "])
 
@@ -206,7 +239,8 @@ private struct PoolsSetup {
         snapshot: HostSnapshot = .dedicated(),
         macTemplate: String = "mac",
         linuxTemplate: String = "linux",
-        runnerNames: [RunnerPool: String] = [:]
+        runnerNames: [RunnerPool: String] = [:],
+        protectedNames: Set<String> = []
     ) async {
         let provider = FakeSnapshotProvider(snapshot)
         await provider.setTemplates(Dictionary([(macTemplate, .mac), (linuxTemplate, .linux)]) { first, _ in first })
@@ -231,7 +265,8 @@ private struct PoolsSetup {
                 maximumNumberOfMachines: 8,
                 sleep: fastRetry
             ),
-            customRunnerName: { runnerNames[$0] ?? "" }
+            customRunnerName: { runnerNames[$0] ?? "" },
+            protectedNames: { protectedNames }
         )
     }
 

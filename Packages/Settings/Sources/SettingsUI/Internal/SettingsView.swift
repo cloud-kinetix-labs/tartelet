@@ -14,6 +14,7 @@ struct SettingsView<SettingsStoreType: SettingsStore & Observable>: View {
     let maximumLinuxCount: Int
     let readCapacity: HostCapacityReader
     let isSettingsEnabled: Bool
+    let manualMachines: ManualMachines
     let isPoolSettingsEnabled: (RunnerPool) -> Bool
 
     var body: some View {
@@ -32,7 +33,8 @@ struct SettingsView<SettingsStoreType: SettingsStore & Observable>: View {
                 maximumLinuxCount: maximumLinuxCount,
                 readCapacity: readCapacity,
                 isSettingsEnabled: isSettingsEnabled,
-                isPoolSettingsEnabled: isPoolSettingsEnabled
+                isPoolSettingsEnabled: isPoolSettingsEnabled,
+                manualMachines: manualMachines
             )
             .tabItem {
                 Label(L10n.Settings.virtualMachine, systemImage: "desktopcomputer")

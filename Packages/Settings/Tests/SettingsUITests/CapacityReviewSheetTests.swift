@@ -61,7 +61,8 @@ final class CapacityReviewSheetTests: XCTestCase {
                 maximumLinuxCount: 18,
                 readCapacity: { _ in CapacityEstimate.example.reading },
                 isSettingsEnabled: true,
-                isPoolSettingsEnabled: { _ in true }
+                isPoolSettingsEnabled: { _ in true },
+                manualMachines: .none()
             )
             .environment(SyntheticHistory.make())
             let host = render(view, size: NSSize(width: 650, height: 450), appearance: appearance)
@@ -168,7 +169,7 @@ private extension CapacityReviewSheetTests {
     }
 }
 
-private final class MemoryLogin: VirtualMachineSSHCredentialsStore {
+final class MemoryLogin: VirtualMachineSSHCredentialsStore {
     var username: String?
     var password: String?
 
@@ -332,4 +333,3 @@ private struct OfflineClient: GitHubJobHistoryClient {
         throw Offline()
     }
 }
-

@@ -19,7 +19,7 @@ enum Composers {
     static let settingsStore = AppStorageSettingsStore()
 
     /// One admission for every pool, so both pools and their pending starts share one host budget.
-    static let admission = HostCapacityAdmission(
+    static let admission: HostCapacityAdmission = HostCapacityAdmission(
         snapshotProvider: TartHostSnapshotProvider(
             homeProvider: SettingsTartHomeProvider(settingsStore: settingsStore),
             shell: ProcessShell()
@@ -27,9 +27,8 @@ enum Composers {
         logger: logger(subsystem: "HostCapacityAdmission"),
         // History keeps the peaks of the snapshots admission reads anyway; nothing extra is measured.
         observeSnapshot: { snapshot in
-            let sample = ResourceSample(snapshot)
             Task { @MainActor in
-                jobHistory.recordResources(sample)
+                jobHistory.recordResources(ResourceSample(snapshot, excluding: Set(manualMachines.directories)))
             }
         }
     )
@@ -41,7 +40,9 @@ enum Composers {
     static let pools = VirtualMachinePools(
         macOS: fleet(for: .macOS),
         linux: fleet(for: .linux),
-        customRunnerName: { settingsStore[pool: $0, \.runnerName] }
+        customRunnerName: { settingsStore[pool: $0, \.runnerName] },
+        // Pools start from the main thread (menu, settings, launch), where the manual list lives.
+        protectedNames: { MainActor.assumeIsolated { manualMachines.protectedNamesInSelectedLibrary } }
     )
 
     /// Local job history. Lifecycle events are recorded as fleets run; GitHub jobs are read only
@@ -66,6 +67,28 @@ enum Composers {
                     templateName: settingsStore[pool: pool, \.virtualMachine].name
                 )
             }
+        }
+    )
+
+    /// Persistent VMs beside the pools. They share the admission, so a manual start and a runner start are counted once,
+    /// and they need no GitHub setup. Only references are stored; removing one never touches the VM.
+    @MainActor static let manualMachines: ManualMachines = ManualMachines(
+        host: TartManualMachineHost(shell: ProcessShell()),
+        store: FileManualMachineStore(
+            fileURL: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "ManualMachines/machines.json")
+        ),
+        admission: admission,
+        selectedLibrary: {
+            (settingsStore.tartHomeFolderURL ?? FileManager.default.homeDirectoryForCurrentUser.appending(component: ".tart"))
+                .path(percentEncoded: false)
+        },
+        reservedNames: {
+            Set(RunnerPool.allCases.compactMap { pool -> String? in
+                if case let .virtualMachine(name) = settingsStore[pool: pool, \.virtualMachine] {
+                    return name
+                }
+                return nil
+            })
         }
     )
 
