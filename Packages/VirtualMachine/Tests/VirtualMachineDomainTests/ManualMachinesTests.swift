@@ -110,13 +110,131 @@ final class ManualMachinesTests: XCTestCase {
         try await machines.start(id)
         XCTAssertEqual(admission.checks, 2)
         XCTAssertEqual(host.launched, [id])
-        XCTAssertEqual(admission.held, ["dev-box"])
-        XCTAssertEqual(machines.machine(id)?.state, .starting)
-
-        host.libraries[selected]?["dev-box"] = .running
-        await machines.refresh()
         XCTAssertEqual(admission.held, [], "a running guest is counted by the inventory, so its reservation is released")
         XCTAssertEqual(machines.machine(id)?.state, .running)
+    }
+
+    func testALaunchThatExitsAtOnceFailsReleasesItsClaimAndCanBeRetriedWithAFreshCheck() async throws {
+        let host = FakeManualHost()
+        host.libraries[selected] = ["dev-box": .stopped]
+        host.launchBehavior = .exits(1)
+        let admission = FakeManualAdmission()
+        let machines = makeMachines(host: host, admission: admission)
+        try await machines.addCopyForTesting("dev-box")
+        let id = ManualMachineID(library: selected, name: "dev-box")
+        await assertThrows(try await machines.start(id))
+        XCTAssertEqual(admission.held, [])
+        XCTAssertEqual(machines.machine(id)?.state, .stopped)
+        XCTAssertNil(machines.machine(id)?.unavailableReason(.start))
+
+        host.launchBehavior = .runs
+        try await machines.start(id)
+        XCTAssertEqual(admission.checks, 2)
+        XCTAssertEqual(machines.machine(id)?.state, .running)
+    }
+
+    func testALaunchThatNeverRunsKeepsItsClaimUntilTartExits() async throws {
+        let host = FakeManualHost()
+        host.libraries[selected] = ["dev-box": .stopped]
+        host.launchBehavior = .hangs
+        let admission = FakeManualAdmission()
+        let machines = makeMachines(host: host, admission: admission)
+        try await machines.addCopyForTesting("dev-box")
+        let id = ManualMachineID(library: selected, name: "dev-box")
+        await assertThrows(try await machines.start(id))
+        XCTAssertEqual(admission.held, ["dev-box"], "a live tart run may still boot, so it stays counted")
+        await machines.refresh()
+        XCTAssertEqual(machines.machine(id)?.state, .starting)
+        await assertThrows(try await machines.start(id))
+        XCTAssertEqual(host.launched.count, 1)
+
+        host.lastLaunch?.exitStatus = 0
+        await machines.refresh()
+        XCTAssertEqual(admission.held, [])
+        XCTAssertEqual(machines.machine(id)?.state, .stopped)
+    }
+
+    func testTwoStartsAtOnceLaunchOneGuestAndHoldOneSlot() async throws {
+        let host = FakeManualHost()
+        host.libraries[selected] = ["dev-box": .stopped]
+        let admission = FakeManualAdmission()
+        admission.delay = .milliseconds(10)
+        let machines = makeMachines(host: host, admission: admission)
+        try await machines.addCopyForTesting("dev-box")
+        let id = ManualMachineID(library: selected, name: "dev-box")
+        let first = Task { try await machines.start(id) }
+        let second = Task { try await machines.start(id) }
+        let outcomes = [await first.result, await second.result]
+        XCTAssertEqual(outcomes.filter { if case .success = $0 { true } else { false } }.count, 1)
+        XCTAssertEqual(admission.checks, 1)
+        XCTAssertEqual(host.launched, [id])
+    }
+
+    func testAGuestStartedHereStaysOutOfRunnerHistoryAfterItsReferenceIsRemoved() async throws {
+        let host = FakeManualHost()
+        host.libraries[selected] = ["dev-box": .stopped]
+        let machines = makeMachines(host: host)
+        try await machines.addCopyForTesting("dev-box")
+        let id = ManualMachineID(library: selected, name: "dev-box")
+        try await machines.start(id)
+        machines.remove(id)
+        await machines.refresh()
+        XCTAssertEqual(machines.directories, [id.directory])
+        XCTAssertTrue(machines.protectedNamesInSelectedLibrary.contains("dev-box"))
+        host.libraries[selected]?["dev-box"] = .stopped
+        await machines.refresh()
+        XCTAssertEqual(machines.directories, [])
+    }
+
+    func testAnUnreadableListIsNeverOverwritten() async throws {
+        let host = FakeManualHost()
+        host.libraries[qa] = ["qa-1": .running]
+        host.running = [.init(library: qa, name: "qa-1")]
+        let store = FakeManualStore()
+        store.loadFailure = "corrupt"
+        let machines = makeMachines(host: host, store: store)
+        await machines.refresh()
+        XCTAssertNotNil(machines.storeProblem)
+        XCTAssertEqual(machines.machines.map(\.id.name), ["qa-1"], "discovered guests are still shown")
+        XCTAssertEqual(store.saves, 0)
+        await assertThrows(try await machines.addReference(library: qa, name: "qa-1"))
+        machines.remove(ManualMachineID(library: qa, name: "qa-1"))
+        XCTAssertEqual(store.saves, 0)
+    }
+
+    func testRunnerClonesAndCopiesAreNotTemplatesAndManualNamesAreProtected() async throws {
+        let host = FakeManualHost()
+        host.libraries[selected] = ["base": .stopped, "base-2": .stopped, "base-1": .stopped, "desk": .stopped]
+        let machines = makeMachines(host: host, reserved: ["base"])
+        await assertThrows(try await machines.createCopy(of: "base-2", named: "copy"), "a stopped runner clone")
+        try await machines.addCopyForTesting("desk")
+        await assertThrows(try await machines.createCopy(of: "desk", named: "copy"), "a persistent copy")
+        let sources = await machines.copySources()
+        XCTAssertEqual(sources, ["base"])
+        XCTAssertTrue(machines.protectedNamesInSelectedLibrary.contains("desk"))
+    }
+
+    func testAnotherSpellingOfTheSelectedLibraryIsTheSameLibrary() async throws {
+        let real = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).path(percentEncoded: false)
+        let alias = real + "-alias"
+        try FileManager.default.createDirectory(atPath: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: alias, withDestinationPath: real)
+        defer {
+            try? FileManager.default.removeItem(atPath: alias)
+            try? FileManager.default.removeItem(atPath: real)
+        }
+        let host = FakeManualHost()
+        host.libraries[ManualMachineID.standardized(real)] = ["base-1": .running, "desk": .stopped]
+        host.running = [ManualMachineID(library: real, name: "base-1")]
+        let machines = ManualMachines(
+            host: host, store: FakeManualStore(), admission: FakeManualAdmission(),
+            selectedLibrary: { alias }, reservedNames: { ["base"] }, pollInterval: .milliseconds(1)
+        )
+        await machines.refresh()
+        XCTAssertEqual(machines.machines, [], "a runner clone seen through another path is not discovered")
+        try await machines.adopt(ManualMachineReference(id: ManualMachineID(library: real, name: "desk"), ownership: .external))
+        XCTAssertEqual(machines.protectedNamesInSelectedLibrary, ["desk"])
+        XCTAssertEqual(machines.machines.first?.isInSelectedLibrary, true)
     }
 
     func testFailedLaunchReleasesItsReservation() async throws {
@@ -136,7 +254,7 @@ final class ManualMachinesTests: XCTestCase {
         var library = selected
         let machines = ManualMachines(
             host: host, store: FakeManualStore(), admission: FakeManualAdmission(),
-            selectedLibrary: { library }, reservedNames: { [] }, shutdownTimeout: .milliseconds(20), pollInterval: .milliseconds(1)
+            selectedLibrary: { library }, reservedNames: { [] }, shutdownTimeout: .milliseconds(20), startTimeout: .milliseconds(20), pollInterval: .milliseconds(1)
         )
         try await machines.addCopyForTesting("dev-box")
         library = qa
@@ -220,7 +338,7 @@ private extension ManualMachinesTests {
         ManualMachines(
             host: host, store: store ?? FakeManualStore(), admission: admission ?? FakeManualAdmission(),
             selectedLibrary: { [selected] in selected }, reservedNames: { reserved },
-            shutdownTimeout: .milliseconds(20), pollInterval: .milliseconds(1)
+            shutdownTimeout: .milliseconds(20), startTimeout: .milliseconds(20), pollInterval: .milliseconds(1)
         )
     }
 
@@ -251,6 +369,15 @@ final class FakeManualHost: ManualMachineHost {
     var launchFailure: String?
     var shutdownFailure: String?
     var stopOnShutdown = false
+    /// What the launched `tart run` does: reach running, exit at once with a status, or stay alive without running.
+    var launchBehavior = LaunchBehavior.runs
+    var lastLaunch: FakeLaunch?
+
+    enum LaunchBehavior {
+        case runs
+        case exits(Int32)
+        case hangs
+    }
 
     func machines(inLibrary library: String) async throws -> [String: TartMachineState] {
         guard let machines = libraries[library] else {
@@ -272,11 +399,22 @@ final class FakeManualHost: ManualMachineHost {
         libraries[id.library]?[id.name] = .stopped
     }
 
-    func launch(_ id: ManualMachineID) async throws {
+    func launch(_ id: ManualMachineID) async throws -> ManualLaunch {
         if let launchFailure {
             throw FakeError(message: launchFailure)
         }
         launched.append(id)
+        let launch = FakeLaunch()
+        lastLaunch = launch
+        switch launchBehavior {
+        case .runs:
+            libraries[id.library]?[id.name] = .running
+        case let .exits(status):
+            launch.exitStatus = status
+        case .hangs:
+            break
+        }
+        return launch
     }
 
     func requestShutdown(_ id: ManualMachineID, os: GuestOS?) async throws {
@@ -294,14 +432,24 @@ final class FakeManualHost: ManualMachineHost {
     }
 }
 
+final class FakeLaunch: ManualLaunch, @unchecked Sendable {
+    var exitStatus: Int32?
+}
+
 final class FakeManualStore: ManualMachineStore, @unchecked Sendable {
     var saved = ManualMachineList()
+    var loadFailure: String?
+    var saves = 0
 
     func load() throws -> ManualMachineList {
-        saved
+        if let loadFailure {
+            throw FakeError(message: loadFailure)
+        }
+        return saved
     }
 
     func save(_ list: ManualMachineList) throws {
+        saves += 1
         saved = list
     }
 }
@@ -311,9 +459,13 @@ final class FakeManualAdmission: ManualMachineAdmission {
     var refusal: [CapacityHoldReason]?
     var checks = 0
     var held: [String] = []
+    var delay: Duration?
 
     func admitNow(slot: String, template: String) async throws -> AdmissionClaim {
         checks += 1
+        if let delay {
+            try await Task.sleep(for: delay)
+        }
         if let refusal {
             throw CapacityRefusal(reasons: refusal)
         }

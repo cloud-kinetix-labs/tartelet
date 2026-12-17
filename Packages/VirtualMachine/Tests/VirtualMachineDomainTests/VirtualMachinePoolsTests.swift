@@ -177,6 +177,18 @@ final class VirtualMachinePoolsTests: XCTestCase {
         setup.stopAll()
     }
 
+    func testAPoolNeverClonesOverAManualVMEvenWhenItsTemplateIsChosenLater() async throws {
+        let setup = await PoolsSetup(macTemplate: "base", protectedNames: ["base-1", "alpha-tart-2"])
+
+        XCTAssertFalse(setup.pools.start(.macOS, numberOfMachines: 1))
+        XCTAssertTrue(setup.pools.start(.linux, numberOfMachines: 1), "unrelated numbered names stay allowed")
+        try await waitUntil { setup.host.running == ["linux-1"] }
+
+        XCTAssertNotNil(setup.pools.startRefusals[.macOS])
+        XCTAssertFalse(setup.host.events.contains { $0.contains("base-1") }, "the manual disk is neither cloned over nor deleted")
+        setup.stopAll()
+    }
+
     func testPoolsWithTheSameCustomRunnerNameAreRefused() async throws {
         let setup = await PoolsSetup(runnerNames: [.macOS: "CI Runner", .linux: "ci runner "])
 
@@ -206,7 +218,8 @@ private struct PoolsSetup {
         snapshot: HostSnapshot = .dedicated(),
         macTemplate: String = "mac",
         linuxTemplate: String = "linux",
-        runnerNames: [RunnerPool: String] = [:]
+        runnerNames: [RunnerPool: String] = [:],
+        protectedNames: Set<String> = []
     ) async {
         let provider = FakeSnapshotProvider(snapshot)
         await provider.setTemplates(Dictionary([(macTemplate, .mac), (linuxTemplate, .linux)]) { first, _ in first })
@@ -231,7 +244,8 @@ private struct PoolsSetup {
                 maximumNumberOfMachines: 8,
                 sleep: fastRetry
             ),
-            customRunnerName: { runnerNames[$0] ?? "" }
+            customRunnerName: { runnerNames[$0] ?? "" },
+            protectedNames: { protectedNames }
         )
     }
 

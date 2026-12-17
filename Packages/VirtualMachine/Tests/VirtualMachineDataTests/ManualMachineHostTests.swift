@@ -26,7 +26,7 @@ final class ManualMachineHostTests: XCTestCase {
 
     func testShutdownIsAskedOfTheGuestSystemAndNeverOfTart() async throws {
         let shell = RecordingShell()
-        let host = TartManualMachineHost(shell: shell, launchProcess: { _, _, _ in }, activate: { _ in true })
+        let host = TartManualMachineHost(shell: shell, launchProcess: { _, _, _ in StubLaunch() }, activate: { _ in true })
         let id = ManualMachineID(library: "/tmp/library", name: "desk")
         try await host.requestShutdown(id, os: .linux)
         try await host.requestShutdown(id, os: .macOS)
@@ -43,10 +43,24 @@ final class ManualMachineHostTests: XCTestCase {
     func testLaunchKeepsTheClipboardOffAndUsesTheMachinesOwnLibrary() async throws {
         let shell = RecordingShell(runHelp: "  --no-clipboard  Disable clipboard sharing")
         let launches = LaunchRecorder()
-        let host = TartManualMachineHost(shell: shell, launchProcess: { launches.append($1, $2) }, activate: { _ in true })
+        let host = TartManualMachineHost(shell: shell, launchProcess: { launches.append($1, $2); return StubLaunch() }, activate: { _ in true })
         try await host.launch(ManualMachineID(library: "/tmp/library", name: "desk"))
         XCTAssertEqual(launches.values.map(\.arguments), [["run", "--no-clipboard", "desk"]])
         XCTAssertEqual(launches.values.first?.environment, ["TART_HOME": "/tmp/library"])
+    }
+
+    func testLaunchIsRefusedWhenTartCannotKeepTheClipboardPrivate() async throws {
+        for help in ["", "  --no-graphics  Don't open a UI window"] {
+            let launches = LaunchRecorder()
+            let host = TartManualMachineHost(shell: RecordingShell(runHelp: help), launchProcess: { launches.append($1, $2); return StubLaunch() }, activate: { _ in true })
+            do {
+                _ = try await host.launch(ManualMachineID(library: "/tmp/library", name: "desk"))
+                XCTFail("a launch that could share the clipboard must be refused")
+            } catch {
+                XCTAssertEqual(error as? ManualMachineError, .clipboardCannotBeDisabled)
+            }
+            XCTAssertEqual(launches.values.count, 0)
+        }
     }
 
     func testStoreRoundTripsReferencesAndDismissals() throws {
@@ -102,4 +116,8 @@ private final class LaunchRecorder: @unchecked Sendable {
     func append(_ arguments: [String], _ environment: [String: String]) {
         lock.withLock { stored.append((arguments, environment)) }
     }
+}
+
+private final class StubLaunch: ManualLaunch, @unchecked Sendable {
+    var exitStatus: Int32? { nil }
 }

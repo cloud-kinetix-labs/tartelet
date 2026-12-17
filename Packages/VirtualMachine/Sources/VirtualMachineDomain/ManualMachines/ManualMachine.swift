@@ -132,13 +132,17 @@ public enum ManualMachineError: LocalizedError, Equatable {
     case unqualifiedSource(String)
     case unavailable(String)
     case shutdownNotAccepted(String)
+    case startFailed(String)
+    case clipboardCannotBeDisabled
 
     public var errorDescription: String? {
         switch self {
         case .libraryUnavailable:
             "The Tart library is not available"
-        case let .invalidName(reason), let .unqualifiedSource(reason), let .unavailable(reason):
+        case let .invalidName(reason), let .unqualifiedSource(reason), let .unavailable(reason), let .startFailed(reason):
             reason
+        case .clipboardCannotBeDisabled:
+            "Not started: this Tart cannot be told to keep the clipboard private (no --no-clipboard). Update Tart to 2.x or later."
         case let .shutdownNotAccepted(reason):
             "The guest did not accept the shutdown request (\(reason)). Nothing was forced; shut it down from its desktop."
         }

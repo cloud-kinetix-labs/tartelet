@@ -7,15 +7,19 @@ import VirtualMachineDomain
 /// persistent copy, and shutdown is asked of the guest's own system, so a busy guest can refuse it.
 public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable {
     private let shell: Shell
-    private let launchProcess: @Sendable (_ executable: String, _ arguments: [String], _ environment: [String: String]) throws -> Void
+    private let tartPath: String?
+    private let launchProcess: @Sendable (_ executable: String, _ arguments: [String], _ environment: [String: String]) throws -> ManualLaunch
     private let activate: @Sendable (Int32) async -> Bool
 
+    /// `tartPath` replaces the located Tart, for fixtures only.
     public init(
         shell: Shell,
-        launchProcess: @escaping @Sendable (String, [String], [String: String]) throws -> Void = TartManualMachineHost.detach,
+        tartPath: String? = nil,
+        launchProcess: @escaping @Sendable (String, [String], [String: String]) throws -> ManualLaunch = TartManualMachineHost.detach,
         activate: @escaping @Sendable (Int32) async -> Bool = TartManualMachineHost.activateWindow
     ) {
         self.shell = shell
+        self.tartPath = tartPath
         self.launchProcess = launchProcess
         self.activate = activate
     }
@@ -48,10 +52,13 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
         try await tart(["clone", source, id.name], library: id.library)
     }
 
-    public func launch(_ id: ManualMachineID) async throws {
+    /// Refuses rather than share the operator's clipboard when Tart cannot be shown to support turning it off.
+    public func launch(_ id: ManualMachineID) async throws -> ManualLaunch {
         let runHelp = try? await tart(["run", "--help"], library: id.library)
-        let arguments = ["run"] + (runHelp?.contains("--no-clipboard") == true ? ["--no-clipboard"] : []) + [id.name]
-        try launchProcess(try TartLocator(shell: shell).locate(), arguments, ["TART_HOME": id.library])
+        guard runHelp?.contains("--no-clipboard") == true else {
+            throw ManualMachineError.clipboardCannotBeDisabled
+        }
+        return try launchProcess(try locateTart(), ["run", "--no-clipboard", id.name], ["TART_HOME": id.library])
     }
 
     public func requestShutdown(_ id: ManualMachineID, os: GuestOS?) async throws {
@@ -74,7 +81,7 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
     }
 
     /// Starts Tart detached so the guest outlives a restart of Tartelet; its output is discarded.
-    public static func detach(executable: String, arguments: [String], environment: [String: String]) throws {
+    public static func detach(executable: String, arguments: [String], environment: [String: String]) throws -> ManualLaunch {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -83,6 +90,7 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
+        return ProcessLaunch(process)
     }
 
     /// Activates an app only when it is a regular windowed app; a background process is never touched.
@@ -117,13 +125,30 @@ private extension TartManualMachineHost {
         return (tart, processes.otherGuests)
     }
 
+    func locateTart() throws -> String {
+        try tartPath ?? TartLocator(shell: shell).locate()
+    }
+
     @discardableResult
     func tart(_ arguments: [String], library: String) async throws -> String {
         try await shell.runExecutable(
-            atPath: try TartLocator(shell: shell).locate(),
+            atPath: try locateTart(),
             withArguments: arguments,
             environment: ["TART_HOME": library]
         )
+    }
+}
+
+/// A detached `tart run`. Only its exit is observed; Tartelet never signals it.
+final class ProcessLaunch: ManualLaunch, @unchecked Sendable {
+    private let process: Process
+
+    init(_ process: Process) {
+        self.process = process
+    }
+
+    var exitStatus: Int32? {
+        process.isRunning ? nil : process.terminationStatus
     }
 }
 

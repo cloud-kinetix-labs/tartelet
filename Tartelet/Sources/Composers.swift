@@ -40,7 +40,9 @@ enum Composers {
     static let pools = VirtualMachinePools(
         macOS: fleet(for: .macOS),
         linux: fleet(for: .linux),
-        customRunnerName: { settingsStore[pool: $0, \.runnerName] }
+        customRunnerName: { settingsStore[pool: $0, \.runnerName] },
+        // Pools start from the main thread (menu, settings, launch), where the manual list lives.
+        protectedNames: { MainActor.assumeIsolated { manualMachines.protectedNamesInSelectedLibrary } }
     )
 
     /// Local job history. Lifecycle events are recorded as fleets run; GitHub jobs are read only
