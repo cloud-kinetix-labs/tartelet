@@ -69,8 +69,16 @@
 - Never use `tart stop` for a graceful shutdown: it sends SIGINT and Tart then calls `VZVirtualMachine.stop()`, a hard power-off,
   and SIGKILLs after its timeout. Shutdown is asked of the guest through `tart exec` (needs the Tart guest agent); a refusal or
   timeout leaves the guest running.
-- A manual start uses `HostCapacityAdmission.admitNow` (one check, no waiting, shares runner reservations). Its reservation is
-  released once the guest is seen running, after which the inventory counts it. `ResourceSample(snapshot, excluding:)` keeps
+- A manual start uses `HostCapacityAdmission.admitNow` (one check, no waiting, shares runner reservations). `start` then waits,
+  bounded, for Tart to report the guest running: a detached `tart run` that exits first fails and frees its claim; one still alive
+  keeps its claim until it runs or exits. Launch refuses when `tart run --help` does not list `--no-clipboard`.
+- `VirtualMachinePools(protectedNames:)` refuses a pool whose clone names hold a manual VM of the runner library: pools delete
+  clones by name, so a later template `base` would otherwise clone over and delete a manual `base-1`. Libraries compare by
+  file identity (`ManualMachineID.isSameLibrary`), not path text. An unreadable `machines.json` is reported and never overwritten.
+- Process-boundary test: `ManualMachineProcessTests` compiles a C stand-in for Tart with `/usr/bin/cc` (so `ps` shows
+  `…/tart run` and no shell runs) and drives it through `TartManualMachineHost(tartPath:)`.
+- Settings render tests that are `async` must wait with `Task.sleep`, not `RunLoop.main.run`: the run loop cannot drain main-actor
+  tasks from inside one, so the estimate never settles and the render shows a spinner. `ResourceSample(snapshot, excluding:)` keeps
   persistent copies in the runner library out of runner history, and persistent copies are filtered from the template pickers.
 - `Composers.admission` and `Composers.manualMachines` refer to each other; keep their explicit types or Swift reports a
   circular reference in the app build only (package builds pass).
