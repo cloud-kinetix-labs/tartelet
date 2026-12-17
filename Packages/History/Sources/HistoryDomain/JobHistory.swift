@@ -102,6 +102,11 @@ public final class JobHistory {
         refreshReport()
     }
 
+    /// What a replay reads, taken now; the replay itself runs on demand and away from the main actor.
+    public func allocationHistory() -> AllocationHistory {
+        AllocationHistory(ledger: ledger, now: now())
+    }
+
     public func refreshReport() {
         report = JobHistoryReport(ledger: ledger, now: now())
     }

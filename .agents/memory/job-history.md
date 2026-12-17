@@ -59,3 +59,37 @@ The History section is the fourth tab (`CapacityReviewTab.history`) of the Revie
 takes `jobHistory:` and puts it in the environment; `CapacityEstimateSection` passes it into the sheet, which shows
 `JobHistoryView` in a `ScrollView` so its title, picker and Cancel/Use footer stay fixed. The sheet opens only when an
 estimate can be read (a readable template), so history is not reachable before a template is chosen.
+
+## Allocation advice (ticket 06)
+
+`HistoryDomain/Allocation`: `AllocationAdvisor` replays measured jobs; `AllocationReview` is the review and
+save flow; `HistoryUI/AllocationReviewView` shows it inside the History pane (Check allocation).
+
+- Replay: per pool, FIFO by creation time then job ID then repository; earliest-free slot, lowest index on a
+  tie; 60 s between jobs; nothing starts while the pool was offline; jobs running across the coverage start
+  keep their slot. Cancelled attempts are not replayed (the ticket's numbers exclude them).
+- Rules (`AllocationRules`, both sides tested): 28 days of coverage (1 h slack), complete import,
+  availability recorded throughout; first 21 days choose, last 7 validate and never choose; 30/10 jobs per
+  pool with demand; replay within max(2 min, 40%) of the observed nearest-rank 90th percentile in both
+  windows; saving >= max(15 min/week, 10%) in training and in the held-out week, > 0 in every training week;
+  no pool's 90th percentile slower by more than max(1 min, 25%); a pool with demand keeps >= 1 slot; a tie
+  keeps the current mix. Uncertainty shown = spread of the four weekly saving shares plus the per-pool
+  model miss in the held-out week.
+- Capacity: `AllocationCapacity(policy:snapshot:templates:committed:)` judges every mix with the
+  admission's own `CapacityPolicy.evaluate` and `storageDemand`; the four inputs are exactly ticket 04's
+  `HostCapacityReading`. Requirements match 04's estimate (13 -> 14 cores, 120 -> 132 GiB for 1+5 -> 2+4).
+- Save: revalidates the saved counts and a fresh capacity reading, then calls one `save(RunnerMix)` for both
+  counts. It never starts, stops or interrupts a guest; the next start is admitted as before.
+- Tests: `AllocationAdvisorTests` (short sample diagnostic 8m 39s / 5m 16s, Linux miss 16m 27s; full-length
+  miss; valid 28-day synthetic picks 2+4, cross-checked by a separate brute force), `AllocationReviewTests`,
+  `AllocationReviewViewTests` (fits 650x400 and 600x340, light and dark; PNGs via
+  `TARTELET_HISTORY_SNAPSHOT_DIR`, named `synthetic-*`).
+
+## Not yet wired into the app
+
+`JobHistoryView(history:allocation:)` is not inserted anywhere. It belongs as a History tab of ticket 04's
+`CapacityReviewSheet` (`HistoryUI` added to `SettingsUI`'s dependencies, `JobHistory` passed down from
+`SettingsScene`). Build its `AllocationReview` with: `history: jobHistory.allocationHistory`,
+`currentCounts` from both `numberOfVirtualMachines` settings, `limits` macOS `0...2` and Linux
+`0...maximumLinuxCount`, `readCapacity` mapping `HostCapacityAdmission.read(templates:)`'s
+`HostCapacityReading` field for field into `AllocationCapacity`, and `save: settingsStore.useCounts`.
