@@ -27,7 +27,7 @@ final class ControlServiceTests: XCTestCase {
         let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(reply["ok"] as? Bool, true)
         XCTAssertEqual(reply["exit"] as? Int, 0)
-        XCTAssertEqual((reply["app"] as? [String: Any])?["version"] as? String, "9.9.9")
+        XCTAssertEqual((reply["app"] as? [String: Any])?["version"] as? String, "0.0.0-throwaway-break")
         let result = try XCTUnwrap(reply["result"] as? [String: Any])
         let pools = try XCTUnwrap(result["pools"] as? [String: [String: Any]])
         for pool in RunnerPool.allCases {
