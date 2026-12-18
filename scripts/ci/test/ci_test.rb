@@ -184,3 +184,16 @@ class SignoffTest < CITestCase
     assert_equal 'success', CI::Signoff.status(results['steps'][0], host: 'mac', base: BASE)['state']
   end
 end
+
+class FailureExcerptTest < Minitest::Test
+  def test_an_early_error_is_kept_when_later_output_passes
+    log = "Testing A\nA.swift:30: error: XCTAssertEqual failed\n" + (1..100).map { |i| "Test #{i} passed\n" }.join
+    excerpt = CI.failure_excerpt(log)
+    assert excerpt.start_with?("1 error line(s):\nA.swift:30: error: XCTAssertEqual failed\n")
+    assert excerpt.end_with?('Test 100 passed')
+  end
+
+  def test_errors_already_in_the_tail_are_not_repeated
+    assert_equal "noise\nB.swift:1: error: boom", CI.failure_excerpt("noise\nB.swift:1: error: boom\n")
+  end
+end

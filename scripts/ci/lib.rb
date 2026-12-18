@@ -141,6 +141,20 @@ module CI
     "#{seconds / 60}m#{format('%02d', seconds % 60)}s"
   end
 
+  ERROR_LINE = /error:|\bfailed\b|✘/.freeze
+  ERROR_LINES = 20
+
+  # A step can fail early and keep going (test-packages.sh tests every package), so the last lines alone may show
+  # only passing output: lead with the log's error lines, then its tail.
+  def self.failure_excerpt(text)
+    lines = text.gsub(/\e\[[0-9;]*[A-Za-z]/, '').lines.map { |l| l.chomp[0, 300] }
+    errors = lines.grep(ERROR_LINE).grep_v(/\A\s*warning:/).uniq.first(ERROR_LINES)
+    tail = lines.last(TAIL_LINES)
+    return tail.join("\n") if errors.empty? || (errors - tail).empty?
+
+    (["#{errors.size} error line(s):", *errors, '', "Last #{tail.size} lines:", *tail]).join("\n")
+  end
+
   def self.monotonic
     Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
@@ -310,8 +324,7 @@ module CI
     def tail(log_path)
       return '' unless File.file?(log_path)
 
-      text = File.binread(log_path).force_encoding('UTF-8').scrub
-      text.gsub(/\e\[[0-9;]*[A-Za-z]/, '').lines.last(TAIL_LINES).map { |l| l.chomp[0, 300] }.join("\n")
+      CI.failure_excerpt(File.binread(log_path).force_encoding('UTF-8').scrub)
     end
 
     def print_summary(results, total)
@@ -367,7 +380,7 @@ module CI
                  "#{CI.format_duration(s['timeout_minutes'] * 60)} |"
       end
       failed.each do |s|
-        lines += ['', "<details><summary>#{ICON.fetch(s['status'])} #{s['name']}: last #{TAIL_LINES} lines</summary>", '',
+        lines += ['', "<details><summary>#{ICON.fetch(s['status'])} #{s['name']}: error lines and last #{TAIL_LINES} lines</summary>", '',
                   '````text', s['tail'].to_s, '````', '</details>']
       end
       lines += ['', '**Not run locally**']
