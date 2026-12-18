@@ -25,7 +25,7 @@ final class NetworkingGitHubClientTests: XCTestCase {
             platform: .macOSARM64
         )
 
-        XCTAssertEqual(url.absoluteString, "https://example.com/osx-arm64.tar.gz")
+        XCTAssertEqual(url.absoluteString, "https://example.com/osx-arm64-broken.tar.gz")
         XCTAssertEqual(networkingService.requestedPaths, ["/orgs/example-org/actions/runners/downloads"])
     }
 
