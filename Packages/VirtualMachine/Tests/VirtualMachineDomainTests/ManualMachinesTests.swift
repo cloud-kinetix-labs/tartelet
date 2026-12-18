@@ -1,4 +1,5 @@
 @testable import VirtualMachineDomain
+import VirtualMachineTestSupport
 import XCTest
 
 @MainActor
@@ -299,7 +300,6 @@ final class ManualMachinesTests: XCTestCase {
         machines.remove(ManualMachineID(library: selected, name: "dev-box"))
         await machines.refresh()
         XCTAssertEqual(machines.machines, [])
-        XCTAssertEqual(host.deleted, [])
         XCTAssertEqual(host.libraries[selected]?["dev-box"], .stopped)
         let relaunched = makeMachines(host: host, store: store)
         await relaunched.refresh()
@@ -353,127 +353,5 @@ private extension ManualMachinesTests {
 extension ManualMachines {
     func addCopyForTesting(_ name: String) async throws {
         try await adopt(ManualMachineReference(id: ManualMachineID(library: selectedLibrary(), name: name), ownership: .persistentCopy))
-    }
-}
-
-@MainActor
-final class FakeManualHost: ManualMachineHost {
-    var libraries: [String: [String: TartMachineState]] = [:]
-    var running: [ManualMachineID] = []
-    var otherGuests: [RunningGuest] = []
-    var launched: [ManualMachineID] = []
-    var broughtForward: [ManualMachineID] = []
-    var shutdownRequests: [ManualMachineID] = []
-    var clones: [ManualMachineID] = []
-    var deleted: [ManualMachineID] = []
-    var launchFailure: String?
-    var shutdownFailure: String?
-    var stopOnShutdown = false
-    /// What the launched `tart run` does: reach running, exit at once with a status, or stay alive without running.
-    var launchBehavior = LaunchBehavior.runs
-    var lastLaunch: FakeLaunch?
-
-    enum LaunchBehavior {
-        case runs
-        case exits(Int32)
-        case hangs
-    }
-
-    func machines(inLibrary library: String) async throws -> [String: TartMachineState] {
-        guard let machines = libraries[library] else {
-            throw ManualMachineError.libraryUnavailable(library)
-        }
-        return machines
-    }
-
-    func spec(of id: ManualMachineID) async throws -> GuestSpec {
-        .qaMac
-    }
-
-    func runningGuests() async -> (tart: [ManualMachineID], other: [RunningGuest]) {
-        (running, otherGuests)
-    }
-
-    func clone(_ source: String, as id: ManualMachineID) async throws {
-        clones.append(id)
-        libraries[id.library]?[id.name] = .stopped
-    }
-
-    func launch(_ id: ManualMachineID) async throws -> ManualLaunch {
-        if let launchFailure {
-            throw FakeError(message: launchFailure)
-        }
-        launched.append(id)
-        let launch = FakeLaunch()
-        lastLaunch = launch
-        switch launchBehavior {
-        case .runs:
-            libraries[id.library]?[id.name] = .running
-        case let .exits(status):
-            launch.exitStatus = status
-        case .hangs:
-            break
-        }
-        return launch
-    }
-
-    func requestShutdown(_ id: ManualMachineID, os: GuestOS?) async throws {
-        if let shutdownFailure {
-            throw FakeError(message: shutdownFailure)
-        }
-        shutdownRequests.append(id)
-        if stopOnShutdown {
-            libraries[id.library]?[id.name] = .stopped
-        }
-    }
-
-    func bringForward(_ id: ManualMachineID) async throws {
-        broughtForward.append(id)
-    }
-}
-
-final class FakeLaunch: ManualLaunch, @unchecked Sendable {
-    var exitStatus: Int32?
-}
-
-final class FakeManualStore: ManualMachineStore, @unchecked Sendable {
-    var saved = ManualMachineList()
-    var loadFailure: String?
-    var saves = 0
-
-    func load() throws -> ManualMachineList {
-        if let loadFailure {
-            throw FakeError(message: loadFailure)
-        }
-        return saved
-    }
-
-    func save(_ list: ManualMachineList) throws {
-        saves += 1
-        saved = list
-    }
-}
-
-@MainActor
-final class FakeManualAdmission: ManualMachineAdmission {
-    var refusal: [CapacityHoldReason]?
-    var checks = 0
-    var held: [String] = []
-    var delay: Duration?
-
-    func admitNow(slot: String, template: String) async throws -> AdmissionClaim {
-        checks += 1
-        if let delay {
-            try await Task.sleep(for: delay)
-        }
-        if let refusal {
-            throw CapacityRefusal(reasons: refusal)
-        }
-        held.append(slot)
-        return AdmissionClaim(slot: slot)
-    }
-
-    func release(_ claim: AdmissionClaim) async {
-        held.removeAll { $0 == claim.slot }
     }
 }

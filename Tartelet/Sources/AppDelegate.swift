@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         beginObservingAppIconVisibility()
         Task { @MainActor in
             await Composers.jobHistory.load()
+            // After the load, so the first `tartelet history` reads the saved history rather than an empty one.
+            _ = Composers.controlServer.start()
         }
         if Composers.settingsStore.startVirtualMachinesOnLaunch {
             for pool in RunnerPool.allCases {
@@ -36,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Composers.controlServer.stop()
         Composers.editor.stop()
         for pool in RunnerPool.allCases {
             Composers.pools.stop(pool)

@@ -1,0 +1,187 @@
+import ControlProtocol
+import Darwin
+import Foundation
+import LoggingDomain
+
+/// The app's end of the control socket: one JSON line in, one JSON line out, then the connection closes.
+/// Only the user the app runs as may connect: the folder is 0700, the socket 0600, and each peer's uid is checked.
+public final class ControlServer: @unchecked Sendable {
+    public enum StartOutcome: Equatable, Sendable {
+        case listening
+        /// Another copy of the app answers on the socket; it is left alone.
+        case anotherInstanceAnswers
+        case failed(String)
+    }
+
+    public typealias Handler = @MainActor @Sendable (ControlRequest) async -> Data
+
+    private let socketPath: String
+    private let logger: Logger
+    private let requestTimeout: Duration
+    private let peerUID: @Sendable (Int32) -> uid_t?
+    private let handle: Handler
+    private let queue = DispatchQueue(label: "dk.shape.Tartelet.control")
+    private var listener: Int32 = -1
+    private var source: DispatchSourceRead?
+    private var boundInode: ino_t?
+
+    /// `peerUID` is replaceable so tests can present a connection from another user.
+    public init(
+        socketPath: String,
+        logger: Logger,
+        requestTimeout: Duration = .seconds(5),
+        peerUID: @escaping @Sendable (Int32) -> uid_t? = ControlServer.peerUID,
+        handle: @escaping Handler
+    ) {
+        self.socketPath = socketPath
+        self.logger = logger
+        self.requestTimeout = requestTimeout
+        self.peerUID = peerUID
+        self.handle = handle
+    }
+
+    public static let peerUID: @Sendable (Int32) -> uid_t? = { fd in
+        var uid = uid_t()
+        var gid = gid_t()
+        return getpeereid(fd, &uid, &gid) == 0 ? uid : nil
+    }
+
+    public func start() -> StartOutcome {
+        queue.sync {
+            guard listener < 0 else {
+                return .listening
+            }
+            let outcome = bind()
+            switch outcome {
+            case .listening:
+                logger.info("Control socket listening at \(socketPath)")
+            case .anotherInstanceAnswers:
+                logger.info("Control socket not opened: another Tartelet already answers at \(socketPath)")
+            case let .failed(reason):
+                logger.error("Control socket not opened: \(reason)")
+            }
+            return outcome
+        }
+    }
+
+    /// Closes the socket and removes its file, unless another copy of the app has since replaced it.
+    public func stop() {
+        queue.sync {
+            // The cancel handler closes the listener, once the source can no longer read it.
+            source?.cancel()
+            source = nil
+            listener = -1
+            var status = stat()
+            if let boundInode, lstat(socketPath, &status) == 0, status.st_ino == boundInode {
+                unlink(socketPath)
+            }
+            boundInode = nil
+        }
+    }
+}
+
+private extension ControlServer {
+    func bind() -> StartOutcome {
+        let folder = (socketPath as NSString).deletingLastPathComponent
+        do {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            return .failed("its folder could not be created (\(error.localizedDescription))")
+        }
+        var existing = stat()
+        if lstat(socketPath, &existing) == 0 {
+            guard existing.st_mode & S_IFMT == S_IFSOCK else {
+                return .failed("\(socketPath) exists and is not a socket")
+            }
+            let probe = UnixSocket.make()
+            guard probe >= 0 else {
+                return .failed("no socket could be created to probe \(socketPath) (\(String(cString: strerror(errno))))")
+            }
+            let error = UnixSocket.connect(probe, to: socketPath)
+            close(probe)
+            switch error {
+            case nil:
+                return .anotherInstanceAnswers
+            case ECONNREFUSED, ENOENT:
+                // Nothing answers: a copy of the app that quit without cleaning up left it behind.
+                unlink(socketPath)
+            case let error?:
+                // Any other failure says nothing about whether a copy of the app listens, so its socket stays.
+                return .failed("\(socketPath) could not be probed (\(String(cString: strerror(error))))")
+            }
+        }
+        let fd = UnixSocket.make()
+        guard fd >= 0 else {
+            return .failed("no socket could be created (\(String(cString: strerror(errno))))")
+        }
+        let bound = UnixSocket.withAddress(socketPath) { Darwin.bind(fd, $0, $1) }
+        guard let bound else {
+            close(fd)
+            return .failed("\(socketPath) is longer than \(ControlSocket.maximumPathBytes) bytes")
+        }
+        guard bound == 0, chmod(socketPath, 0o600) == 0, listen(fd, 16) == 0 else {
+            let reason = String(cString: strerror(errno))
+            close(fd)
+            return .failed(reason)
+        }
+        var status = stat()
+        boundInode = lstat(socketPath, &status) == 0 ? status.st_ino : nil
+        listener = fd
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in
+            self?.accept()
+        }
+        source.setCancelHandler {
+            close(fd)
+        }
+        source.resume()
+        self.source = source
+        return .listening
+    }
+
+    func accept() {
+        let connection = Darwin.accept(listener, nil, nil)
+        guard connection >= 0 else {
+            return
+        }
+        var on: Int32 = 1
+        setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        guard peerUID(connection) == getuid() else {
+            logger.error("Control socket refused a connection from another user")
+            _ = UnixSocket.writeAll(connection, ControlJSON.failure(.forbidden, code: "forbidden", message: "Only the user Tartelet runs as may use its control socket"))
+            close(connection)
+            return
+        }
+        let deadline = ContinuousClock.now.advanced(by: requestTimeout)
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            serve(connection, until: deadline)
+        }
+    }
+
+    func serve(_ connection: Int32, until deadline: ContinuousClock.Instant) {
+        let reply: (Data) -> Void = { data in
+            _ = UnixSocket.writeAll(connection, data)
+            close(connection)
+        }
+        switch UnixSocket.read(connection, until: deadline, limit: ControlRequest.maximumBytes, stop: { $0.contains(UInt8(ascii: "\n")) }) {
+        case let .complete(data):
+            let line = data.split(separator: UInt8(ascii: "\n"), maxSplits: 1, omittingEmptySubsequences: false).first ?? Data()
+            guard let request = try? JSONDecoder().decode(ControlRequest.self, from: line) else {
+                return reply(ControlJSON.failure(.usage, code: "usage", message: "The request is not a control request line"))
+            }
+            guard request.protocol == ControlRequest.currentProtocol else {
+                return reply(ControlJSON.failure(.usage, code: "protocol", message: "This app speaks control protocol \(ControlRequest.currentProtocol), not \(request.protocol)"))
+            }
+            let handle = handle
+            Task {
+                reply(await handle(request))
+            }
+        case .timedOut:
+            reply(ControlJSON.failure(.usage, code: "usage", message: "No complete request arrived within \(requestTimeout.components.seconds) s"))
+        case .tooLarge:
+            reply(ControlJSON.failure(.usage, code: "usage", message: "The request is larger than \(ControlRequest.maximumBytes) bytes"))
+        case .failed:
+            close(connection)
+        }
+    }
+}

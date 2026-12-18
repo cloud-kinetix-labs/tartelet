@@ -12,6 +12,9 @@ let package = Package(
         ]),
         .library(name: "VirtualMachineDomain", targets: [
             "VirtualMachineDomain"
+        ]),
+        .library(name: "VirtualMachineTestSupport", targets: [
+            "VirtualMachineTestSupport"
         ])
     ],
     dependencies: [
@@ -33,8 +36,12 @@ let package = Package(
             .product(name: "LoggingDomain", package: "Logging"),
             .product(name: "SSHDomain", package: "SSH")
         ]),
+        .target(name: "VirtualMachineTestSupport", dependencies: [
+            "VirtualMachineDomain"
+        ]),
         .testTarget(name: "VirtualMachineDomainTests", dependencies: [
             "VirtualMachineDomain",
+            "VirtualMachineTestSupport",
             .product(name: "GitHubDomain", package: "GitHub"),
             .product(name: "LoggingDomain", package: "Logging"),
             .product(name: "SSHDomain", package: "SSH")
