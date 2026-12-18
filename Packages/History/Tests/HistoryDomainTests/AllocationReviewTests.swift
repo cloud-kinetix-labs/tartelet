@@ -11,6 +11,7 @@ final class AllocationReviewTests: XCTestCase {
         var failSave = false
         var ledger = SyntheticHistory.ledger()
         var limits = SyntheticHistory.limits
+        var now = SyntheticHistory.end
     }
 
     private struct SaveFailed: LocalizedError {
@@ -22,7 +23,7 @@ final class AllocationReviewTests: XCTestCase {
             host.ledger = ledger
         }
         return AllocationReview(
-            history: { AllocationHistory(ledger: host.ledger, now: SyntheticHistory.end) },
+            history: { AllocationHistory(ledger: host.ledger, now: host.now) },
             currentCounts: { host.counts },
             limits: { host.limits },
             readCapacity: { host.capacity },
@@ -124,6 +125,21 @@ final class AllocationReviewTests: XCTestCase {
             return XCTFail("\(model.phase)")
         }
         XCTAssertEqual(details.blocker, "The history changed after the replay. Replay again before saving.")
+    }
+
+    func testTimePassingWithoutAnImportKeepsTheSuggestionSaveable() async {
+        let host = Host()
+        let model = review(host)
+        await model.replay()
+        host.now += 60
+        await model.review()
+        guard case let .reviewing(_, details) = model.phase else {
+            return XCTFail("\(model.phase)")
+        }
+        XCTAssertNil(details.blocker)
+        host.now += 60
+        await model.confirm()
+        XCTAssertEqual(host.saves, [RunnerMix(macOS: 2, linux: 4)])
     }
 
     func testASuggestionOutsideTheCountsAPoolAllowsNowCannotBeSaved() async {

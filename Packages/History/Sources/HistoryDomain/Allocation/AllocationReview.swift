@@ -43,8 +43,9 @@ public final class AllocationReview {
     private let advisor: AllocationAdvisor
     /// Bumped by `close()`, so a replay still running when the operator goes back shows nothing.
     private var generation = 0
-    /// The import and period the shown advice replayed; a later import makes it stale.
-    private var replayed: (lastImport: Date?, coverage: DateInterval?)
+    /// The import the shown advice replayed; a later import makes it stale. Only the coverage end is kept
+    /// because its start follows the clock as the 28-day window slides.
+    private var replayed: (lastImport: Date?, coverageEnd: Date?)
 
     /// - Parameters:
     ///   - readCapacity: A fresh, read-only reading of the host and the admission's reservations.
@@ -156,8 +157,8 @@ public final class AllocationReview {
 }
 
 private extension AllocationReview {
-    static func identity(_ history: AllocationHistory) -> (lastImport: Date?, coverage: DateInterval?) {
-        (history.report.lastImport, history.coverage)
+    static func identity(_ history: AllocationHistory) -> (lastImport: Date?, coverageEnd: Date?) {
+        (history.report.lastImport, history.coverage?.end)
     }
 
     func details(_ advice: AllocationAdvice, proposed: RunnerMix) async -> AllocationReviewDetails {
