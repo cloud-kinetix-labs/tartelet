@@ -375,6 +375,10 @@ private final class CountingAdmission: ManualMachineAdmission {
         return AdmissionClaim(slot: slot)
     }
 
+    func admitNow(slot: String, spec: GuestSpec) async throws -> AdmissionClaim {
+        try await admitNow(slot: slot, template: slot)
+    }
+
     func release(_ claim: AdmissionClaim) async {
         held.removeAll { $0 == claim.slot }
     }

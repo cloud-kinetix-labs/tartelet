@@ -470,8 +470,8 @@ internal enum L10n {
       internal static let openHelp = L10n.tr("Localizable", "settings.manual.open_help", fallback: "Brings this VM's existing window forward. It does not start, adopt or change the VM.")
       /// Start
       internal static let start = L10n.tr("Localizable", "settings.manual.start", fallback: "Start")
-      /// Starts this persistent copy after a capacity check. External VMs are only started by their own controller.
-      internal static let startHelp = L10n.tr("Localizable", "settings.manual.start_help", fallback: "Starts this persistent copy after a capacity check. External VMs are only started by their own controller.")
+      /// Starts this VM after a capacity check. External VMs are only started by their own controller.
+      internal static let startHelp = L10n.tr("Localizable", "settings.manual.start_help", fallback: "Starts this VM after a capacity check. External VMs are only started by their own controller.")
       /// Shut Down
       internal static let shutDown = L10n.tr("Localizable", "settings.manual.shut_down", fallback: "Shut Down")
       /// Remove from List
@@ -482,6 +482,8 @@ internal enum L10n {
       internal static let external = L10n.tr("Localizable", "settings.manual.external", fallback: "External controller")
       /// Persistent copy
       internal static let persistent = L10n.tr("Localizable", "settings.manual.persistent", fallback: "Persistent copy")
+      /// Launcher VM
+      internal static let launcher = L10n.tr("Localizable", "settings.manual.launcher", fallback: "Launcher VM")
       /// Outside Tart · read-only
       internal static let outsideTart = L10n.tr("Localizable", "settings.manual.outside_tart", fallback: "Outside Tart · read-only")
       /// Running
@@ -516,6 +518,20 @@ internal enum L10n {
       internal static let reference = L10n.tr("Localizable", "settings.manual.sheet.reference", fallback: "Existing VM")
       /// Persistent copy
       internal static let copy = L10n.tr("Localizable", "settings.manual.sheet.copy", fallback: "Persistent copy")
+      /// Run by another tool
+      internal static let launcherSource = L10n.tr("Localizable", "settings.manual.sheet.launcher", fallback: "Run by another tool")
+      /// Start command
+      internal static let launcherStart = L10n.tr("Localizable", "settings.manual.sheet.launcher_start", fallback: "Start command")
+      /// Stop command
+      internal static let launcherStop = L10n.tr("Localizable", "settings.manual.sheet.launcher_stop", fallback: "Stop command")
+      /// Status command
+      internal static let launcherStatus = L10n.tr("Localizable", "settings.manual.sheet.launcher_status", fallback: "Status command")
+      /// Guest name (optional)
+      internal static let launcherGuestName = L10n.tr("Localizable", "settings.manual.sheet.launcher_guest_name", fallback: "Guest name (optional)")
+      /// CPUs
+      internal static let launcherCPUs = L10n.tr("Localizable", "settings.manual.sheet.launcher_cpus", fallback: "CPUs")
+      /// Memory (GiB)
+      internal static let launcherMemory = L10n.tr("Localizable", "settings.manual.sheet.launcher_memory", fallback: "Memory (GiB)")
       /// Tart library
       internal static let library = L10n.tr("Localizable", "settings.manual.sheet.library", fallback: "Tart library")
       /// Choose…
@@ -536,6 +552,8 @@ internal enum L10n {
       internal static let referenceFooter = L10n.tr("Localizable", "settings.manual.sheet.reference_footer", fallback: "Its own controller keeps starting and stopping it. Tartelet shows its state and opens its window.")
       /// Creates one stopped copy in the selected library. The template is not changed. No GitHub setup, runner, labels or hooks.
       internal static let copyFooter = L10n.tr("Localizable", "settings.manual.sheet.copy_footer", fallback: "Creates one stopped copy in the selected library. The template is not changed. No GitHub setup, runner, labels or hooks.")
+      /// Tartelet runs these commands as you, in a shell. The status command prints running or stopped as its first word. Start checks that the host has room for the CPUs and memory above first. A guest name, such as the QEMU -name of its process, shows the running guest on this VM's row instead of listing it again as outside Tart. Shut Down runs the stop command and never ends the VM itself.
+      internal static let launcherFooter = L10n.tr("Localizable", "settings.manual.sheet.launcher_footer", fallback: "Tartelet runs these commands as you, in a shell. The status command prints running or stopped as its first word. Start checks that the host has room for the CPUs and memory above first. A guest name, such as the QEMU -name of its process, shows the running guest on this VM's row instead of listing it again as outside Tart. Shut Down runs the stop command and never ends the VM itself.")
       /// No VMs in this library
       internal static let noMachines = L10n.tr("Localizable", "settings.manual.sheet.no_machines", fallback: "No VMs in this library")
       /// %@ is still running. The shutdown request was delivered; nothing was forced.
@@ -554,6 +572,26 @@ internal enum L10n {
       internal static let startVirtualMachinesOnAppLaunch = L10n.tr("Localizable", "settings.virtual_machine.start_virtual_machines_on_app_launch", fallback: "Start Runner Pools on App Launch")
       /// Manual VMs are never started automatically.
       internal static let startOnLaunchFooter = L10n.tr("Localizable", "settings.virtual_machine.start_on_launch_footer", fallback: "Manual VMs are never started automatically.")
+      /// Start VMs at Memory Pressure
+      internal static let pressureTitle = L10n.tr("Localizable", "settings.virtual_machine.pressure.title", fallback: "Start VMs at Memory Pressure")
+      /// Normal only
+      internal static let pressureNormal = L10n.tr("Localizable", "settings.virtual_machine.pressure.normal", fallback: "Normal only")
+      /// Normal or warning
+      internal static let pressureWarning = L10n.tr("Localizable", "settings.virtual_machine.pressure.warning", fallback: "Normal or warning")
+      /// Critical memory pressure always holds a start. At warning, running VMs still count against the host's memory and CPUs.
+      internal static let pressureFooter = L10n.tr("Localizable", "settings.virtual_machine.pressure.footer", fallback: "Critical memory pressure always holds a start. At warning, running VMs still count against the host's memory and CPUs.")
+      /// CPU Oversubscription
+      internal static let cpuTitle = L10n.tr("Localizable", "settings.virtual_machine.cpu.title", fallback: "CPU Oversubscription")
+      /// None (1×)
+      internal static let cpuNone = L10n.tr("Localizable", "settings.virtual_machine.cpu.none", fallback: "None (1×)")
+      /// Up to 2×
+      internal static let cpuTwice = L10n.tr("Localizable", "settings.virtual_machine.cpu.twice", fallback: "Up to 2×")
+      /// Up to 3×
+      internal static let cpuThrice = L10n.tr("Localizable", "settings.virtual_machine.cpu.thrice", fallback: "Up to 3×")
+      /// Up to 4×
+      internal static let cpuFour = L10n.tr("Localizable", "settings.virtual_machine.cpu.four", fallback: "Up to 4×")
+      /// How many virtual CPUs a start may promise per physical core, counting every running VM. None keeps each VM on its own core.
+      internal static let cpuFooter = L10n.tr("Localizable", "settings.virtual_machine.cpu.footer", fallback: "How many virtual CPUs a start may promise per physical core, counting every running VM. None keeps each VM on its own core.")
       /// Tart Home
       internal static let tartHome = L10n.tr("Localizable", "settings.virtual_machine.tart_home", fallback: "Tart Home")
       /// Unknown

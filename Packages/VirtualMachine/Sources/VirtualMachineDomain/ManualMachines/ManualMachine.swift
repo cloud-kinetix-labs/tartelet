@@ -5,9 +5,22 @@ public struct ManualMachineID: Hashable, Codable, Comparable, Sendable {
     public let library: String
     public let name: String
 
+    /// Stands in for the library of a machine another tool starts through its launcher. A real library is always an
+    /// absolute path, so it never equals this.
+    public static let launcherLibrary = "launcher"
+
     public init(library: String, name: String) {
         self.library = Self.standardized(library)
         self.name = name
+    }
+
+    public init(launcher name: String) {
+        self.library = Self.launcherLibrary
+        self.name = name
+    }
+
+    public var isLauncher: Bool {
+        library == Self.launcherLibrary
     }
 
     public var directory: String {
@@ -29,6 +42,8 @@ public enum ManualMachineOwnership: String, Codable, Sendable {
     case external
     /// A stopped copy Tartelet created. Tartelet starts it and asks it to shut down, and never deletes it.
     case persistentCopy
+    /// Run by another tool. Tartelet starts it and asks it to stop only through the commands saved for it.
+    case launcher
 }
 
 public struct ManualMachineReference: Hashable, Codable, Sendable {
@@ -92,8 +107,13 @@ public struct ManualMachine: Identifiable, Equatable, Sendable {
         self.isInSelectedLibrary = isInSelectedLibrary
     }
 
+    private static let launcherWindowReason = "Its own app shows its window; Tartelet cannot bring it forward"
+
     /// Nil when the action is available; otherwise why it is not, in words the operator can act on.
     public func unavailableReason(_ action: ManualMachineAction) -> String? {
+        if ownership == .launcher, action == .open {
+            return Self.launcherWindowReason
+        }
         switch state {
         case .libraryUnavailable:
             return "Its Tart library is not available"
@@ -109,6 +129,12 @@ public struct ManualMachine: Identifiable, Equatable, Sendable {
             break
         }
         switch (action, ownership) {
+        case (.open, .launcher):
+            return Self.launcherWindowReason
+        case (.start, .launcher):
+            return state == .stopped ? nil : "It is already running"
+        case (.shutDown, .launcher):
+            return state == .running ? nil : "It is not running"
         case (.open, _):
             return state == .running ? nil : ownership == .external
                 ? "Its own controller starts it; there is no desktop to open"
@@ -135,13 +161,18 @@ public enum ManualMachineError: LocalizedError, Equatable {
     case refused(String)
     case shutdownNotAccepted(String)
     case startFailed(String)
+    /// A launcher's stop command exited non-zero; nothing else was tried.
+    case stopFailed(String)
+    /// A launcher command outlasted its wait and was ended; the VM itself was left alone.
+    case commandTimedOut(String)
     case clipboardCannotBeDisabled
 
     public var errorDescription: String? {
         switch self {
         case .libraryUnavailable:
             "The Tart library is not available"
-        case let .invalidName(reason), let .unqualifiedSource(reason), let .unavailable(reason), let .refused(reason), let .startFailed(reason):
+        case let .invalidName(reason), let .unqualifiedSource(reason), let .unavailable(reason), let .refused(reason),
+             let .startFailed(reason), let .stopFailed(reason), let .commandTimedOut(reason):
             reason
         case .clipboardCannotBeDisabled:
             "Not started: this Tart cannot be told to keep the clipboard private (no --no-clipboard). Update Tart to 2.x or later."

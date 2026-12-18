@@ -15,6 +15,8 @@ public struct ControlFlag: Codable, Equatable, Sendable {
 
 public struct ControlCommand: Codable, Equatable, Sendable {
     public var words: [String]
+    /// Names of the values that follow the words, before any flag, such as `NAME`.
+    public var arguments: [String]
     public var flags: [ControlFlag]
     public var summary: String
     public var details: String?
@@ -27,11 +29,15 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     }
 
     public var usage: String {
-        ([name] + flags.map { "[\($0.name) \($0.value)]" }).joined(separator: " ")
+        ([name] + arguments.map { "<\($0)>" } + flags.map { "[\($0.name) \($0.value)]" }).joined(separator: " ")
     }
 
-    init(_ words: [String], flags: [ControlFlag] = [], summary: String, details: String? = nil, writes: Bool = false, answeredLocally: Bool = false) {
+    init(
+        _ words: [String], arguments: [String] = [], flags: [ControlFlag] = [], summary: String,
+        details: String? = nil, writes: Bool = false, answeredLocally: Bool = false
+    ) {
         self.words = words
+        self.arguments = arguments
         self.flags = flags
         self.summary = summary
         self.details = details
@@ -42,6 +48,13 @@ public struct ControlCommand: Codable, Equatable, Sendable {
 
 public struct ControlUsageError: Error, Equatable {
     public var message: String
+}
+
+/// A command as the app reads it: the table's entry, the numbers given to its flags and the values after its words.
+public struct ControlInvocation: Equatable, Sendable {
+    public var command: ControlCommand
+    public var counts: [String: Int]
+    public var arguments: [String]
 }
 
 /// The one table behind help, schema and parsing, compiled into both the command and the app.
@@ -67,6 +80,24 @@ public enum ControlCommands {
             details: "Runs discovery as the Settings window does: running guests found in other Tart libraries are added to the saved list of manual VMs."
         ),
         ControlCommand(
+            ["vm", "start"],
+            arguments: ["NAME"],
+            summary: "Start a manual VM after one capacity check.",
+            details: "Runs the same check as the Settings window's Start. A VM another tool runs is started "
+                + "through the start command saved for it. Refused when the host cannot take it, naming the "
+                + "reasons; a refused start changes nothing. Waits until the VM reports running.",
+            writes: true
+        ),
+        ControlCommand(
+            ["vm", "stop"],
+            arguments: ["NAME"],
+            summary: "Ask a manual VM to shut down and wait until it has stopped.",
+            details: "Runs the same request as the Settings window's Shut Down: the guest's own shutdown, or "
+                + "the stop command saved for a VM another tool runs. Never kills the VM. Ends with an error "
+                + "naming the VM when it is still running after the wait.",
+            writes: true
+        ),
+        ControlCommand(
             ["history"],
             summary: "The local job history report.",
             details: "Reads what is already recorded. It does not import from GitHub."
@@ -83,13 +114,22 @@ public enum ControlCommands {
             .map { ($0, Array(argv.dropFirst($0.words.count))) }
     }
 
-    public static func parse(_ argv: [String]) throws -> (command: ControlCommand, counts: [String: Int]) {
+    public static func parse(_ argv: [String]) throws -> ControlInvocation {
         guard let (command, arguments) = match(argv) else {
             let problem = argv.isEmpty ? "No command given" : "Unknown command: \(argv.joined(separator: " "))"
             throw ControlUsageError(message: "\(problem). Run `tartelet help` for the list.")
         }
         var counts: [String: Int] = [:]
+        var values: [String] = []
         var remaining = arguments[...]
+        while values.count < command.arguments.count, let value = remaining.first, !value.hasPrefix("--") {
+            values.append(value)
+            remaining = remaining.dropFirst()
+        }
+        guard values.count == command.arguments.count else {
+            let missing = command.arguments[values.count]
+            throw ControlUsageError(message: "\(command.name) needs \(missing). Usage: tartelet \(command.usage)")
+        }
         while let argument = remaining.popFirst() {
             guard let flag = command.flags.first(where: { $0.name == argument }) else {
                 throw ControlUsageError(message: "\(command.name) does not take \(argument). Usage: tartelet \(command.usage)")
@@ -99,7 +139,7 @@ public enum ControlCommands {
             }
             counts[flag.name] = number
         }
-        return (command, counts)
+        return ControlInvocation(command: command, counts: counts, arguments: values)
     }
 
     public static func helpText(for argv: [String] = []) -> String {
@@ -111,7 +151,8 @@ public enum ControlCommands {
         let lines = all.map { "  " + $0.name.padding(toLength: width, withPad: " ", startingAt: 0) + "  " + $0.summary }
         let exits = ControlExit.allCases.map { "  \($0.rawValue)  \($0.meaning)" }
         return ([
-            "tartelet reads the running Tartelet app's state. It talks to the app over a private socket and never launches it.",
+            "tartelet asks the running Tartelet app, over a private socket, and never launches it.",
+            "Only commands marked as writes in `schema` change anything.",
             "",
             "Usage: tartelet <command> [flags]",
             "",
@@ -122,6 +163,8 @@ public enum ControlCommands {
             "",
             "Exit codes:"
         ] + exits + [
+            "",
+            "vm start and vm stop wait for the VM, up to a minute or two.",
             "",
             "A read can wait on macOS: status reads the Keychain, and capacity and vm list run tart against each Tart library,",
             "which can raise a Files & Folders prompt. While such a prompt waits on a locked screen, the command ends with 75."

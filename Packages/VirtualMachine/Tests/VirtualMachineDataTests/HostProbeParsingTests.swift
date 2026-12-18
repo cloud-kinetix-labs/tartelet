@@ -259,4 +259,56 @@ extension HostProbeParsing.VirtualizationProcess {
     static func unidentified(_ pid: Int32) -> Self {
         Self(pid: pid, directory: nil, spec: nil)
     }
+
+    func testDiskImageFoldersComeFromLargeFilesOnNumberedDescriptorsOnly() {
+        let gib: UInt64 = 1 << 30
+        let lsof = [
+            "p1", "fcwd", "s64", "n/",
+            "ftxt", "s\(4 * gib)", "n/System/Library/dyld/shared-cache",
+            "fmem", "s\(2 * gib)", "n/Example/mapped/big.bin",
+            "f3", "s\(1_611 << 20)", "n/Example/vms/one/system.erofs",
+            "f4", "s\(100)", "n/Example/vms/one/console.log",
+            "f5", "s\(8 * gib)", "n/Example/vms/one/data.img",
+            "f6", "s\(20 * gib)", "n/Example/lima/instance/disk",
+            "f7", "s\(300 << 20)", "n/Example/vms/small/nvram.bin",
+            "f8", "s\(256 * gib)", "n/Example/lume/guest/disk.img"
+        ].joined(separator: "\n") + "\n"
+        XCTAssertEqual(
+            HostProbeParsing.virtualizationDirectories(fromLsof: lsof),
+            ["/Example/vms/small", "/Example/lume/guest", "/Example/vms/one", "/Example/lima/instance"],
+            "the folders of disk.img and nvram.bin come first, then each large disk image's folder once"
+        )
+        let twoGiB = "p1\nf5\ns\(2 * gib)\nn/Example/a/disk\n"
+        XCTAssertEqual(HostProbeParsing.virtualizationDirectories(fromLsof: twoGiB, minimumDiskBytes: 4 * gib), [])
+        XCTAssertEqual(HostProbeParsing.virtualizationDirectories(fromLsof: ""), [])
+    }
+
+    func testLimaConfigSizeIsReadFromTheTopLevelOnly() {
+        let config = [
+            "# comment", "vmType: vz", "cpus: 4", "memory: 6144MiB", "disk: 20GiB",
+            "mounts:", "  - location: x", "    cpus: 99"
+        ].joined(separator: "\n")
+        let spec = HostProbeParsing.guestSpec(fromLimaConfig: config)
+        XCTAssertEqual(spec, GuestSpec(os: .linux, cpuCount: 4, memoryBytes: 6 << 30))
+        let quoted = HostProbeParsing.guestSpec(fromLimaConfig: "cpus: \"2\"\nmemory: '4GiB'\n")
+        XCTAssertEqual(quoted, GuestSpec(os: .linux, cpuCount: 2, memoryBytes: 4 << 30))
+        XCTAssertEqual(HostProbeParsing.guestSpec(fromLimaConfig: "cpus: 2\nmemory: 1.5GiB\n")?.memoryBytes, 3 << 29)
+        let unusable = [
+            "", "cpus: 4\n", "memory: 4GiB\n", "cpus: 0\nmemory: 4GiB\n",
+            "cpus: 4\nmemory: lots\n", "cpus: 4\nmemory: 4\n"
+        ]
+        for bad in unusable {
+            XCTAssertNil(HostProbeParsing.guestSpec(fromLimaConfig: bad), bad.debugDescription)
+        }
+    }
+
+    func testLaunchDescriptionSizeNeedsBothFields() {
+        XCTAssertEqual(
+            HostProbeParsing.guestSpec(fromLaunchDescription: Data(#"{"name":"box","cpus":2,"memory_mib":2048}"#.utf8)),
+            GuestSpec(os: .other, cpuCount: 2, memoryBytes: 2 << 30)
+        )
+        for bad in [#"{"cpus":2}"#, #"{"memory_mib":2048}"#, #"{"cpus":0,"memory_mib":2048}"#, "not json"] {
+            XCTAssertNil(HostProbeParsing.guestSpec(fromLaunchDescription: Data(bad.utf8)), bad)
+        }
+    }
 }

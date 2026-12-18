@@ -18,6 +18,36 @@ final class AppStorageSettingsStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testHighestStartPressureDefaultsToNormalAndKeepsWarningButNeverCritical() {
+        let store = AppStorageSettingsStore(userDefaults: defaults)
+        XCTAssertEqual(store.highestStartPressure, .normal)
+        store.highestStartPressure = .warning
+        XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults).highestStartPressure, .warning)
+        store.highestStartPressure = .critical
+        XCTAssertEqual(store.highestStartPressure, .warning, "critical always holds a start, so it is never a choice")
+        defaults.set("critical", forKey: "highestStartPressure")
+        XCTAssertEqual(store.highestStartPressure, .normal)
+        defaults.set("loud", forKey: "highestStartPressure")
+        XCTAssertEqual(store.highestStartPressure, .normal)
+        store.highestStartPressure = .normal
+        XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults).highestStartPressure, .normal)
+    }
+
+    func testCPUOvercommitDefaultsToOneAndStaysBetweenOneAndFour() {
+        let store = AppStorageSettingsStore(userDefaults: defaults)
+        XCTAssertEqual(store.cpuOvercommit, 1)
+        store.cpuOvercommit = 3
+        XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults).cpuOvercommit, 3)
+        store.cpuOvercommit = 9
+        XCTAssertEqual(store.cpuOvercommit, 4)
+        store.cpuOvercommit = -2
+        XCTAssertEqual(store.cpuOvercommit, 1)
+        defaults.set(12, forKey: "cpuOvercommit")
+        XCTAssertEqual(store.cpuOvercommit, 4)
+        defaults.set(0, forKey: "cpuOvercommit")
+        XCTAssertEqual(store.cpuOvercommit, 1)
+    }
+
     func testUsingSuggestedCountsChangesOnlyBothCountsForTheNextStart() {
         let store = AppStorageSettingsStore(userDefaults: defaults)
         store[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")

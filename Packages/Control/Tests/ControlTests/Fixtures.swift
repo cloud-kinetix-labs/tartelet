@@ -121,6 +121,9 @@ final class World {
     let pools: VirtualMachinePools
     let host = FakeManualHost()
     let manualStore = FakeManualStore()
+    let manualAdmission = FakeManualAdmission()
+    let launcher = FakeLauncherHost()
+    let launcherStore = FakeLauncherStore()
     let manualMachines: ManualMachines
     let historyStore = MemoryHistoryStore()
     let historyClient = CountingHistoryClient()
@@ -145,8 +148,10 @@ final class World {
         )
         let library = selectedLibrary
         manualMachines = ManualMachines(
-            host: host, store: manualStore, admission: FakeManualAdmission(),
-            selectedLibrary: { library }, reservedNames: { [] }
+            host: host, store: manualStore, admission: manualAdmission,
+            selectedLibrary: { library }, reservedNames: { [] },
+            shutdownTimeout: .milliseconds(30), startTimeout: .milliseconds(30), pollInterval: .milliseconds(1),
+            launcherHost: launcher, launcherStore: launcherStore, statusTimeout: .milliseconds(30)
         )
         history = JobHistory(
             host: "Example Mac", store: historyStore, client: historyClient,

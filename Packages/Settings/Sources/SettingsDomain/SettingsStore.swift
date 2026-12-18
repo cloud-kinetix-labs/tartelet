@@ -8,6 +8,10 @@ public protocol SettingsStore: AnyObject {
     var virtualMachine: VirtualMachine { get set }
     var numberOfVirtualMachines: Int { get set }
     var startVirtualMachinesOnLaunch: Bool { get set }
+    /// The highest memory pressure at which a start is still admitted: normal or warning. Critical always holds one.
+    var highestStartPressure: MemoryPressure { get set }
+    /// Virtual CPUs that may be promised per physical core, from 1 to 4. One keeps every guest on its own core.
+    var cpuOvercommit: Int { get set }
     var gitHubPrivateKeyName: String? { get set }
     var gitHubRunnerDisableUpdates: Bool { get set }
     var gitHubRunnerLabels: String { get set }

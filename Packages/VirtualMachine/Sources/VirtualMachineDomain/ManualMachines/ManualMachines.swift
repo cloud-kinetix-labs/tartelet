@@ -31,6 +31,8 @@ public protocol ManualMachineStore: Sendable {
 public protocol ManualMachineAdmission: AnyObject, Sendable {
     /// One fresh capacity check: a claim when the guest fits now, otherwise `CapacityRefusal`. Never waits.
     func admitNow(slot: String, template: String) async throws -> AdmissionClaim
+    /// The same check for a guest outside Tart, whose size is given instead of read from a template.
+    func admitNow(slot: String, spec: GuestSpec) async throws -> AdmissionClaim
     func release(_ claim: AdmissionClaim) async
 }
 
@@ -49,7 +51,7 @@ public final class ManualMachines {
     /// Running guests outside Tart, such as QEMU desktops; shown read-only.
     public private(set) var otherGuests: [RunningGuest] = []
     /// Why the saved list could not be read or written. While set, nothing is saved, so the file is never overwritten.
-    public private(set) var storeProblem: String?
+    public internal(set) var storeProblem: String?
 
     /// Directories of referenced machines and of guests this app started that still run, so runner history
     /// never mistakes one for a runner clone, even after its reference was removed.
@@ -72,15 +74,25 @@ public final class ManualMachines {
     }
 
     public let selectedLibrary: () -> String
-    private let host: ManualMachineHost
+    let host: ManualMachineHost
     private let store: ManualMachineStore
-    private let admission: ManualMachineAdmission
-    private let reservedNames: () -> Set<String>
-    private let shutdownTimeout: Duration
-    private let startTimeout: Duration
-    private let pollInterval: Duration
+    let admission: ManualMachineAdmission
+    let reservedNames: () -> Set<String>
+    let shutdownTimeout: Duration
+    let startTimeout: Duration
+    let pollInterval: Duration
+    let launcherHost: LauncherHost?
+    let launcherStore: LauncherMachineStore?
+    let statusTimeout: Duration
+    let launcherSettle: Duration
+    var launchers: [LauncherMachine] = []
+    /// The running guests that launcher VMs declare as their own, by their guest name.
+    var launcherGuests: [String: RunningGuest] = [:]
+    /// A launcher start's reservation outlives the start until its guest shows in the host's inventory, so the
+    /// seconds between "running" and a visible QEMU process are not counted as free.
+    var launcherClaims: [ManualMachineID: LauncherClaim] = [:]
     private var list: ManualMachineList
-    private var transitions: [ManualMachineID: ManualMachineState] = [:]
+    var transitions: [ManualMachineID: ManualMachineState] = [:]
     /// Launches that outlived the start's wait: their reservation is kept until Tart reports them running or they exit.
     private var pending: [ManualMachineID: (claim: AdmissionClaim, launch: ManualLaunch)] = [:]
     private var launched: Set<ManualMachineID> = []
@@ -93,7 +105,11 @@ public final class ManualMachines {
         reservedNames: @escaping () -> Set<String>,
         shutdownTimeout: Duration = .seconds(120),
         startTimeout: Duration = .seconds(60),
-        pollInterval: Duration = .seconds(2)
+        pollInterval: Duration = .seconds(2),
+        launcherHost: LauncherHost? = nil,
+        launcherStore: LauncherMachineStore? = nil,
+        statusTimeout: Duration = .seconds(15),
+        launcherSettle: Duration = .seconds(30)
     ) {
         self.host = host
         self.store = store
@@ -103,11 +119,21 @@ public final class ManualMachines {
         self.shutdownTimeout = shutdownTimeout
         self.startTimeout = startTimeout
         self.pollInterval = pollInterval
+        self.launcherHost = launcherHost
+        self.launcherStore = launcherStore
+        self.statusTimeout = statusTimeout
+        self.launcherSettle = launcherSettle
         do {
             list = try store.load()
         } catch {
             list = ManualMachineList()
             storeProblem = "The saved list of manual VMs could not be read (\(error.localizedDescription)). It is left as it is and nothing is saved until it is fixed."
+        }
+        do {
+            launchers = try launcherStore?.load() ?? []
+        } catch {
+            storeProblem = "The saved launcher VMs could not be read (\(error.localizedDescription)). "
+                + "They are left as they are and nothing is saved until they are fixed."
         }
     }
 
@@ -118,7 +144,14 @@ public final class ManualMachines {
     /// Reads every referenced library and adds running guests found in other libraries. Read-only towards Tart.
     public func refresh() async {
         let running = await host.runningGuests()
-        otherGuests = running.other
+        let declared = Set(launchers.compactMap(\.guestName))
+        launcherGuests = [:]
+        for guest in running.other {
+            if let name = guest.displayName, declared.contains(name), launcherGuests[name] == nil {
+                launcherGuests[name] = guest
+            }
+        }
+        otherGuests = running.other.filter { $0.displayName.map(declared.contains) != true }
         let selected = selectedLibrary()
         let reserved = reservedNames()
         let known = Set(list.references.map(\.id))
@@ -181,6 +214,9 @@ public final class ManualMachines {
     /// A launch that exits first, or never runs, ends as a failure with its reservation released.
     public func start(_ id: ManualMachineID) async throws {
         try requireAvailable(.start, id)
+        if let launcher = launcher(id) {
+            return try await startLauncher(launcher)
+        }
         // Marked before the first suspension, so a second Start cannot pass the check while this one awaits.
         transitions[id] = .starting
         update(id) { $0.state = .starting }
@@ -233,6 +269,9 @@ public final class ManualMachines {
     @discardableResult
     public func requestShutdown(_ id: ManualMachineID) async throws -> ManualShutdownOutcome {
         try requireAvailable(.shutDown, id)
+        if let launcher = launcher(id) {
+            return try await stopLauncher(launcher)
+        }
         do {
             try await host.requestShutdown(id, os: machine(id)?.spec?.os)
         } catch {
@@ -254,6 +293,12 @@ public final class ManualMachines {
 
     /// Forgets the reference. The machine, its disk and its controller are left exactly as they are.
     public func remove(_ id: ManualMachineID) {
+        if id.isLauncher {
+            launchers.removeAll { $0.id == id }
+            machines.removeAll { $0.id == id }
+            persistLaunchers()
+            return
+        }
         list.references.removeAll { $0.id == id }
         if !list.dismissed.contains(id) {
             list.dismissed.append(id)
@@ -272,7 +317,7 @@ public final class ManualMachines {
     }
 }
 
-private extension ManualMachines {
+extension ManualMachines {
     func readStates() async {
         let selected = selectedLibrary()
         var states: [String: Result<[String: TartMachineState], Error>] = [:]
@@ -307,6 +352,15 @@ private extension ManualMachines {
             result.append(ManualMachine(
                 id: id, ownership: reference.ownership, state: state, spec: spec,
                 isInSelectedLibrary: ManualMachineID.isSameLibrary(id.library, selected)
+            ))
+        }
+        let launcherStates = await readLauncherStates()
+        await settleLauncherClaims(launcherStates)
+        for launcher in launchers {
+            let state = transitions[launcher.id] ?? launcherStates[launcher.id] ?? .unknown("not read yet")
+            let spec = launcher.guestName.flatMap { launcherGuests[$0]?.spec } ?? launcher.spec
+            result.append(ManualMachine(
+                id: launcher.id, ownership: .launcher, state: state, spec: spec, isInSelectedLibrary: true
             ))
         }
         machines = result.sorted { $0.id < $1.id }
@@ -377,6 +431,9 @@ private extension ManualMachines {
 public extension ManualMachineID {
     /// Two spellings of one folder, such as a symlink or a firmlinked path, are one library.
     static func isSameLibrary(_ lhs: String, _ rhs: String) -> Bool {
+        guard lhs != launcherLibrary, rhs != launcherLibrary else {
+            return false
+        }
         let left = standardized(lhs)
         let right = standardized(rhs)
         if left == right {

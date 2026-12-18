@@ -40,10 +40,25 @@ public enum GuestInventory: Equatable, Sendable {
     case unknown(String)
 }
 
-public enum MemoryPressure: String, Codable, Sendable {
+public enum MemoryPressure: String, Codable, Sendable, Comparable {
     case normal
     case warning
     case critical
+
+    private var rank: Int {
+        switch self {
+        case .normal:
+            0
+        case .warning:
+            1
+        case .critical:
+            2
+        }
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        lhs.rank < rhs.rank
+    }
 }
 
 public enum StorageRole: String, CaseIterable, Sendable {

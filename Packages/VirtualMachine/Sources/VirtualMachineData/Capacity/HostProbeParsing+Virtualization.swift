@@ -31,6 +31,96 @@ extension HostProbeParsing {
             .map { (String($0.dropFirst()) as NSString).deletingLastPathComponent }
     }
 
+    /// Where a Virtualization process may keep the description of its guest, best candidate first: the folders of
+    /// `disk.img` and `nvram.bin`, then the folders of any other disk image the process holds open on a numbered
+    /// descriptor and that is at least `minimumDiskBytes` large (a `data.img`, a Lima `disk`). Needs `lsof -Ffns`.
+    /// Libraries and mapped files have no number, so they never count; a shared folder's large files can, which is why
+    /// the caller reads each candidate in turn and takes the first that describes a guest.
+    static func virtualizationDirectories(fromLsof output: String, minimumDiskBytes: UInt64 = 1 << 30) -> [String] {
+        var known: [String] = []
+        var large: [String] = []
+        var descriptorIsNumber = false
+        var size: UInt64?
+        for line in output.split(separator: "\n") {
+            switch line.first {
+            case "f":
+                descriptorIsNumber = line.dropFirst().allSatisfy(\.isNumber)
+                size = nil
+            case "s":
+                size = UInt64(line.dropFirst())
+            case "n" where line.hasPrefix("n/"):
+                let path = String(line.dropFirst())
+                let directory = (path as NSString).deletingLastPathComponent
+                if path.hasSuffix("/disk.img") || path.hasSuffix("/nvram.bin") {
+                    known.append(directory)
+                } else if descriptorIsNumber, let size, size >= minimumDiskBytes {
+                    large.append(directory)
+                }
+            default:
+                break
+            }
+        }
+        var seen = Set<String>()
+        return (known + large).filter { seen.insert($0).inserted }
+    }
+
+    /// Reads a Lima instance's size from its `lima.yaml`: `cpus: 4` and `memory: 6144MiB` at the top level.
+    static func guestSpec(fromLimaConfig text: String) -> GuestSpec? {
+        var cpus: Int?
+        var memory: UInt64?
+        for line in text.split(separator: "\n") where !line.hasPrefix(" ") && !line.hasPrefix("#") {
+            let unwanted = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'"))
+            let pair = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: unwanted) }
+            guard pair.count == 2 else {
+                continue
+            }
+            switch pair[0] {
+            case "cpus":
+                cpus = Int(pair[1])
+            case "memory":
+                memory = limaBytes(pair[1])
+            default:
+                break
+            }
+        }
+        guard let cpus, cpus > 0, let memory, memory > 0 else {
+            return nil
+        }
+        return GuestSpec(os: .linux, cpuCount: cpus, memoryBytes: memory)
+    }
+
+    /// Reads the size from a launch description with `cpus` and `memory_mib`, kept beside the disk by some launchers.
+    static func guestSpec(fromLaunchDescription data: Data) -> GuestSpec? {
+        struct Description: Decodable {
+            let cpus: Int
+            let memory_mib: UInt64
+        }
+        guard let description = try? JSONDecoder().decode(Description.self, from: data),
+              description.cpus > 0, description.memory_mib > 0 else {
+            return nil
+        }
+        return GuestSpec(os: .other, cpuCount: description.cpus, memoryBytes: description.memory_mib << 20)
+    }
+
+    /// The files beside a guest's disk that describe it, in the order they are tried.
+    static let guestDescriptions: [(file: String, read: @Sendable (Data) -> GuestSpec?)] = [
+        ("config.json", { guestSpec(fromVirtualMachineConfig: $0) }),
+        ("lima.yaml", { String(data: $0, encoding: .utf8).flatMap { guestSpec(fromLimaConfig: $0) } }),
+        ("vm.json", { guestSpec(fromLaunchDescription: $0) })
+    ]
+
+    private static func limaBytes(_ text: String) -> UInt64? {
+        let units: [(suffix: String, bytes: UInt64)] = [
+            ("TiB", 1 << 40), ("GiB", 1 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10),
+            ("TB", 1_000_000_000_000), ("GB", 1_000_000_000), ("MB", 1_000_000), ("KB", 1_000)
+        ]
+        guard let unit = units.first(where: { text.hasSuffix($0.suffix) }),
+              let amount = Double(text.dropLast(unit.suffix.count)), amount > 0, amount.isFinite else {
+            return nil
+        }
+        return UInt64(amount * Double(unit.bytes))
+    }
+
     static func inventory(
         tartGuests: [RunningGuest],
         virtualizationProcesses: [VirtualizationProcess],

@@ -39,6 +39,50 @@ final class HostSnapshotProviderTests: XCTestCase {
         )
     }
 
+    func testSizesVirtualizationGuestsByTheirLargeDiskImageAndTheFileBesideIt() async throws {
+        let box = root.appending(path: "launcher-vms/box")
+        let lima = root.appending(path: "lima/instance")
+        let unsized = root.appending(path: "other-vms/unsized")
+        for directory in [box, lima, unsized] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try Data(#"{"cpus":2,"memory_mib":2048}"#.utf8).write(to: box.appending(component: "vm.json"))
+        let limaConfig = "vmType: vz\ncpus: 4\nmemory: 6144MiB\ndisk: 20GiB\n"
+        try Data(limaConfig.utf8).write(to: lima.appending(component: "lima.yaml"))
+        func lsof(_ directory: URL, _ image: String) -> String {
+            let library = "ftxt\ns\(3 << 30)\nn/System/Library/dyld/shared-cache\n"
+            let image = "f6\ns\(8 << 30)\nn\(directory.path(percentEncoded: false))/\(image)\n"
+            return "p1\nfcwd\ns64\nn/\n" + library + image
+        }
+        func run(_ directory: URL, _ image: String) async throws -> GuestInventory {
+            let shell = ScriptedShell { executable, arguments in
+                switch executable {
+                case "ps":
+                    return " 500     1 \(Self.virtualizationExecutable)\n"
+                case "lsof" where arguments.contains("500"):
+                    XCTAssertTrue(arguments.contains("-Ffns"), "sizes are needed to tell a disk image from a library")
+                    return lsof(directory, image)
+                default:
+                    return try Self.answer(executable)
+                }
+            }
+            return try await provider(shell).hostSnapshot().guests
+        }
+        let boxGuests = try await run(box, "data.img")
+        let boxSpec = GuestSpec(os: .other, cpuCount: 2, memoryBytes: 2 << 30)
+        let boxGuest = RunningGuest(vmDirectory: box.path(percentEncoded: false), spec: boxSpec, displayName: "box")
+        XCTAssertEqual(boxGuests, .known([boxGuest]))
+        let limaGuests = try await run(lima, "disk")
+        let limaSpec = GuestSpec(os: .linux, cpuCount: 4, memoryBytes: 6 << 30)
+        let limaDirectory = lima.path(percentEncoded: false)
+        let limaGuest = RunningGuest(vmDirectory: limaDirectory, spec: limaSpec, displayName: "instance")
+        XCTAssertEqual(limaGuests, .known([limaGuest]))
+        guard case let .unknown(reason) = try await run(unsized, "data.img") else {
+            return XCTFail("a guest whose size cannot be read must keep the inventory unknown")
+        }
+        XCTAssertTrue(reason.contains("unsized"), reason)
+    }
+
     // A Tart guest whose Virtualization process has not appeared yet must not hide a Lume guest that is running.
     func testCountsALumeGuestBesideATartGuestStillStarting() async throws {
         let lume = root.appending(path: "lume-vms/guest-1")
@@ -54,7 +98,7 @@ final class HostSnapshotProviderTests: XCTestCase {
             case "lsof" where arguments.contains("400"):
                 return "p400\nf8\nn\(tartDirectory)/config.json\n"
             case "lsof" where arguments.contains("500"):
-                return "p500\nf9\nn\(lumeDirectory)/disk.img\n"
+                return "p500\nf9\ns\(8 << 30)\nn\(lumeDirectory)/disk.img\n"
             default:
                 return try Self.answer(executable)
             }

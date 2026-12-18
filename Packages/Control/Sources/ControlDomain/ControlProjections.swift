@@ -49,6 +49,8 @@ struct StatusProjection: Encodable {
     var tartHome: String?
     var selectedLibrary: String
     var startPoolsAtLaunch: Bool
+    var highestStartPressure: String
+    var cpuOvercommit: Int
     var pools: [String: Pool]
     var gitHub: GitHub
 }
@@ -118,6 +120,10 @@ struct CapacityProjection: Encodable {
         var cpus: Int
         var memoryBytes: UInt64
         var memoryPressure: String
+        /// The highest pressure at which a start is still admitted; critical always holds one.
+        var highestStartPressure: String
+        /// Virtual CPUs a start may promise per physical core.
+        var cpuOvercommit: Int
         var swapUsedBytes: UInt64?
         var managedDirectory: String
         var guestsKnown: Bool
@@ -180,6 +186,8 @@ struct CapacityProjection: Encodable {
             cpus: snapshot.physicalCPUCount,
             memoryBytes: snapshot.physicalMemoryBytes,
             memoryPressure: snapshot.memoryPressure.rawValue,
+            highestStartPressure: reading.policy.highestStartPressure.rawValue,
+            cpuOvercommit: reading.policy.cpuOvercommit,
             swapUsedBytes: snapshot.swapUsedBytes,
             managedDirectory: snapshot.managedVirtualMachinesDirectory,
             guestsKnown: guestsUnknownReason == nil,
@@ -237,13 +245,21 @@ struct CapacityProjection: Encodable {
     }
 }
 
+struct MachineChangeProjection: Encodable {
+    var name: String
+    var action: String
+    var state: String
+}
+
 struct ManualMachinesProjection: Encodable {
     struct Machine: Encodable {
         var name: String
-        var library: String
+        /// Nil for a VM another tool runs through its launcher, which has no Tart library.
+        var library: String?
         var ownership: String
         var state: String
         var stateDetail: String?
+        /// False for a VM another tool runs, which has no Tart library.
         var inSelectedLibrary: Bool
         var spec: SpecProjection?
         /// Actions the Settings window would offer now.
@@ -271,11 +287,11 @@ struct ManualMachinesProjection: Encodable {
             let (state, detail) = Self.state(machine.state)
             return Machine(
                 name: machine.id.name,
-                library: machine.id.library,
+                library: machine.id.isLauncher ? nil : machine.id.library,
                 ownership: machine.ownership.rawValue,
                 state: state,
                 stateDetail: detail,
-                inSelectedLibrary: machine.isInSelectedLibrary,
+                inSelectedLibrary: !machine.id.isLauncher && machine.isInSelectedLibrary,
                 spec: machine.spec.map(SpecProjection.init),
                 available: actions.filter { machine.unavailableReason($0.1) == nil }.map(\.0),
                 unavailable: Dictionary(uniqueKeysWithValues: actions.compactMap { name, action in machine.unavailableReason(action).map { (name, $0) } })
@@ -285,7 +301,7 @@ struct ManualMachinesProjection: Encodable {
         storeProblem = manualMachines.storeProblem
     }
 
-    private static func state(_ state: ManualMachineState) -> (String, String?) {
+    static func state(_ state: ManualMachineState) -> (String, String?) {
         switch state {
         case .running:
             ("running", nil)

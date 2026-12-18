@@ -2,7 +2,8 @@ import SwiftUI
 import VirtualMachineDomain
 
 /// Persistent VMs below the runner pools. Works without any GitHub setup; actions a machine cannot take are disabled
-/// with the reason shown, and an external machine is never started or stopped from here.
+/// with the reason shown. An external machine is never started or stopped from here, except a launcher VM, which
+/// is started and stopped only through the commands saved for it.
 struct ManualMachinesSection: View {
     let manualMachines: ManualMachines
 
@@ -92,14 +93,16 @@ private struct ManualMachineRow: View {
         LabeledContent {
             HStack(spacing: 8) {
                 StateBadge(state: machine.state)
-                if machine.ownership == .persistentCopy {
+                if machine.ownership != .external {
                     if machine.state == .running || machine.state == .stopping {
                         actionButton(.shutDown, L10n.Settings.Manual.shutDown)
                     } else {
                         actionButton(.start, L10n.Settings.Manual.start, help: L10n.Settings.Manual.startHelp)
                     }
                 }
-                actionButton(.open, L10n.Settings.Manual.open, help: L10n.Settings.Manual.openHelp)
+                if machine.ownership != .launcher {
+                    actionButton(.open, L10n.Settings.Manual.open, help: L10n.Settings.Manual.openHelp)
+                }
                 Menu {
                     Button(L10n.Settings.Manual.remove, role: .destructive, action: remove)
                 } label: {
@@ -133,14 +136,30 @@ private struct ManualMachineRow: View {
         if let spec = machine.spec {
             parts.append(ManualMachineText.spec(spec))
         }
-        parts.append(machine.ownership == .external ? L10n.Settings.Manual.external : L10n.Settings.Manual.persistent)
-        parts.append(ManualMachineText.library(machine.id.library))
+        switch machine.ownership {
+        case .external:
+            parts.append(L10n.Settings.Manual.external)
+        case .persistentCopy:
+            parts.append(L10n.Settings.Manual.persistent)
+        case .launcher:
+            parts.append(L10n.Settings.Manual.launcher)
+        }
+        if !machine.id.isLauncher {
+            parts.append(ManualMachineText.library(machine.id.library))
+        }
         return parts.joined(separator: " · ")
     }
 
     /// The reason behind the action the operator most likely wants, so a disabled button is never unexplained.
     private var primaryReason: String? {
-        let action: ManualMachineAction = machine.ownership == .persistentCopy && machine.state == .stopped ? .start : .open
+        let action: ManualMachineAction = switch machine.ownership {
+        case .persistentCopy:
+            machine.state == .stopped ? .start : .open
+        case .launcher:
+            machine.state == .stopped ? .start : .shutDown
+        case .external:
+            .open
+        }
         return machine.unavailableReason(action)
     }
 

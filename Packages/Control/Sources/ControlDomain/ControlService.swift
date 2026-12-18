@@ -6,8 +6,9 @@ import SettingsDomain
 import VirtualMachineDomain
 
 /// Runs each command through the objects the Settings window and the menu bar use, and answers in JSON.
-/// Reads only: nothing here saves a setting, reserves capacity or starts a guest. `vm list` runs the same
-/// discovery the Settings window runs, which can add running guests from other libraries to the saved list.
+/// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do. Nothing here
+/// saves a setting. `vm list` runs the same discovery the Settings window runs, which can add running guests from
+/// other libraries to the saved list.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -40,23 +41,27 @@ public final class ControlService<Store: SettingsStore> {
     }
 
     public func handle(_ request: ControlRequest) async -> Data {
-        let command: ControlCommand
-        let counts: [String: Int]
+        let invocation: ControlInvocation
         do {
-            (command, counts) = try ControlCommands.parse(request.argv)
+            invocation = try ControlCommands.parse(request.argv)
         } catch let error as ControlUsageError {
             return ControlJSON.failure(.usage, code: "usage", message: error.message, app: app)
         } catch {
             return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
         }
+        let command = invocation.command
         switch command.words {
         case ["status"]:
             return reply(status())
         case ["capacity"]:
-            return await capacity(counts)
+            return await capacity(invocation.counts)
         case ["vm", "list"]:
             await manualMachines.refresh()
             return reply(ManualMachinesProjection(manualMachines))
+        case ["vm", "start"]:
+            return await change(invocation.arguments[0], starting: true)
+        case ["vm", "stop"]:
+            return await change(invocation.arguments[0], starting: false)
         case ["history"]:
             jobHistory.refreshReport()
             return reply(HistoryProjection(jobHistory))
@@ -83,6 +88,8 @@ private extension ControlService {
             tartHome: settingsStore.tartHomeFolderURL?.path(percentEncoded: false),
             selectedLibrary: ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library,
             startPoolsAtLaunch: settingsStore.startVirtualMachinesOnLaunch,
+            highestStartPressure: settingsStore.highestStartPressure.rawValue,
+            cpuOvercommit: settingsStore.cpuOvercommit,
             pools: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { pool in
                 let fleet = pools.fleet(pool)
                 let sshCredentials = sshCredentialsStores[pool]
@@ -121,6 +128,44 @@ private extension ControlService {
                 privateKey: Secret(isSet: gitHubCredentialsStore.privateKey != nil)
             )
         )
+    }
+
+    /// `vm start` and `vm stop`: the same calls as the Settings window's buttons, so the same checks, the same
+    /// capacity gate and the same refusals apply.
+    func change(_ name: String, starting: Bool) async -> Data {
+        await manualMachines.refresh()
+        let matches = manualMachines.machines.filter { $0.id.name == name }
+        guard let machine = matches.first, matches.count == 1 else {
+            let message = matches.isEmpty
+                ? "No manual VM is named \(name). `tartelet vm list` shows them."
+                : "More than one manual VM is named \(name), so none was changed."
+            let code = matches.isEmpty ? "notFound" : "ambiguous"
+            return ControlJSON.failure(.usage, code: code, message: message, app: app)
+        }
+        do {
+            if starting {
+                try await manualMachines.start(machine.id)
+            } else if try await manualMachines.requestShutdown(machine.id) == .stillRunning {
+                return ControlJSON.failure(
+                    .refused, code: "stillRunning",
+                    message: "\(name) is still running: the stop request was delivered but it has not stopped in time. "
+                        + "Nothing was forced.",
+                    app: app
+                )
+            }
+        } catch let refusal as CapacityRefusal {
+            return ControlJSON.failure(
+                .refused, code: "capacity", message: refusal.localizedDescription,
+                reasons: refusal.reasons.map(\.description), app: app
+            )
+        } catch ManualMachineError.commandTimedOut(let message) {
+            return ControlJSON.failure(.timedOut, code: "timedOut", message: message, app: app)
+        } catch {
+            return ControlJSON.failure(.refused, code: "refused", message: error.localizedDescription, app: app)
+        }
+        let state = manualMachines.machine(machine.id).map { ManualMachinesProjection.state($0.state) }
+        let action = starting ? "start" : "stop"
+        return reply(MachineChangeProjection(name: name, action: action, state: state?.0 ?? "unknown"))
     }
 
     func capacity(_ flags: [String: Int]) async -> Data {

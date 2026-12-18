@@ -26,7 +26,8 @@ public protocol VirtualMachineStartAdmission: AnyObject, Sendable {
 
 public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineAdmission {
     private let snapshotProvider: HostSnapshotProvider
-    nonisolated public let policy: CapacityPolicy
+    private let basePolicy: CapacityPolicy
+    private let limits: @Sendable () -> CapacityLimits
     private let logger: Logger
     private let sleep: @Sendable (Duration) async throws -> Void
     private let recheckInterval: Duration
@@ -35,6 +36,16 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
     /// A read that overlaps a release may predate the released guest, which then counts nowhere, so that read is repeated.
     private var releaseCount = 0
 
+    /// The policy as it stands now: the limits are read again for every decision, so a changed setting applies to the
+    /// next start without a restart.
+    nonisolated public var policy: CapacityPolicy {
+        var policy = basePolicy
+        let limits = limits()
+        policy.highestStartPressure = limits.highestStartPressure
+        policy.cpuOvercommit = limits.cpuOvercommit
+        return policy
+    }
+
     var reservedSlots: [String] {
         reservations.keys.sorted()
     }
@@ -42,6 +53,7 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
     public init(
         snapshotProvider: HostSnapshotProvider,
         policy: CapacityPolicy = CapacityPolicy(),
+        limits: (@Sendable () -> CapacityLimits)? = nil,
         logger: Logger,
         recheckInterval: Duration = .seconds(30),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -49,7 +61,10 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
     ) {
         self.observeSnapshot = observeSnapshot
         self.snapshotProvider = snapshotProvider
-        self.policy = policy
+        self.basePolicy = policy
+        self.limits = limits ?? {
+            CapacityLimits(highestStartPressure: policy.highestStartPressure, cpuOvercommit: policy.cpuOvercommit)
+        }
         self.logger = logger
         self.recheckInterval = recheckInterval
         self.sleep = sleep
@@ -121,12 +136,31 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
                 throw CapacityRefusal(reasons: [.snapshotUnavailable(error.localizedDescription)])
             }
         } while releaseCount != releasesBeforeRead
+        return try admit(slot: slot, host: start.host, spec: start.template)
+    }
+
+    /// The same check for a guest whose size is given, such as a QEMU guest another tool starts.
+    public func admitNow(slot: String, spec: GuestSpec) async throws -> AdmissionClaim {
+        var host: HostSnapshot
+        var releasesBeforeRead: Int
+        repeat {
+            releasesBeforeRead = releaseCount
+            do {
+                host = try await snapshotProvider.hostSnapshot()
+            } catch {
+                throw CapacityRefusal(reasons: [.snapshotUnavailable(error.localizedDescription)])
+            }
+        } while releaseCount != releasesBeforeRead
+        return try admit(slot: slot, host: host, spec: spec)
+    }
+
+    private func admit(slot: String, host: HostSnapshot, spec: GuestSpec) throws -> AdmissionClaim {
         let committed = reservations.filter { $0.key != slot }.map(\.value.guest)
-        if case let .hold(reasons) = policy.evaluate(start.host, committed: committed, proposed: [start.template]) {
+        if case let .hold(reasons) = policy.evaluate(host, committed: committed, proposed: [spec]) {
             throw CapacityRefusal(reasons: reasons)
         }
         let claim = AdmissionClaim(slot: slot)
-        reservations[slot] = (claim, ManagedGuest(name: slot, spec: start.template))
+        reservations[slot] = (claim, ManagedGuest(name: slot, spec: spec))
         logger.info("Admitted manual start of \(slot)")
         return claim
     }
