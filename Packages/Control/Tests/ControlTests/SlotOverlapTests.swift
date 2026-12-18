@@ -71,4 +71,20 @@ final class SlotOverlapTests: XCTestCase {
         let presets = try FileSlotStore(directory: rig.world.slotsFolder).loadConfig().presets.map(\.name)
         XCTAssertEqual(presets, ["runner-plus-qa", "solo"])
     }
+
+    func testASplitNamingARoleRemovedMeanwhileIsRefused() async throws {
+        let rig = try await started()
+        let before = try await rig.world.slots.apply(SlotSplit(pool: 2, vms: []), dryRun: false)
+        XCTAssertEqual(before.plan?.generation, 2)
+        duringTheNextRead(rig) { slots in
+            _ = try? await slots.removeRole("qa-1", dryRun: false)
+        }
+        do {
+            _ = try await rig.world.slots.use(preset: "runner-plus-qa", dryRun: false)
+            XCTFail("a plan must not give a seat to a role removed while it was prepared")
+        } catch let error as SlotError {
+            XCTAssertEqual(error.code, .notFound)
+        }
+        XCTAssertEqual(try FileSlotStore(directory: rig.world.slotsFolder).loadPlan()?.generation, 2)
+    }
 }

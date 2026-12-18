@@ -67,3 +67,27 @@ extension SlotController {
         )
     }
 }
+
+extension SlotController {
+    /// Reads the roles and presets again and saves `change` to them with no suspension in between, so two writes to the
+    /// folder never undo each other's change.
+    @discardableResult
+    func updateConfig(dryRun: Bool, _ change: (inout SlotsConfig) throws -> Void) throws -> SlotsConfig {
+        var config: SlotsConfig
+        do {
+            config = try store.loadConfig()
+        } catch {
+            throw SlotError(.storeUnreadable, "The roles and presets in \(store.directory) cannot be read (\(error.localizedDescription)).")
+        }
+        try change(&config)
+        guard !dryRun else {
+            return config
+        }
+        do {
+            try store.saveConfig(config)
+        } catch {
+            throw SlotError(.planUnwritable, "The roles and presets could not be written to \(store.directory) (\(error.localizedDescription)).")
+        }
+        return config
+    }
+}

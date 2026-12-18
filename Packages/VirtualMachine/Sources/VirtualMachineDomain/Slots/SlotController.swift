@@ -50,7 +50,8 @@ public final class SlotController {
         }
         await manualMachines.refresh()
         let host = await macOSGuests()
-        if let plan, plan.generation != failuresGeneration {
+        // Only a newer generation clears them: a read that began under an older plan can finish after a newer one.
+        if let plan, plan.generation > failuresGeneration {
             failures = [:]
             failuresGeneration = plan.generation
         }
@@ -174,11 +175,11 @@ public final class SlotController {
                 "Generation \(plan.generation) is still being carried out and would stop \(name). Wait for it to settle, or cancel it, first."
             )
         }
-        // Roles are told apart by name, so a second VM of the same name in another library cannot be one.
-        if observation.config.roles.contains(where: { $0.name == name && $0 != machine.id }) {
-            throw SlotError(.ambiguous, "A role named \(name) already exists for a VM in another library. Remove that role first.")
-        }
         observation.config = try updateConfig(dryRun: dryRun) { config in
+            // Roles are told apart by name, so a second VM of the same name in another library cannot be one.
+            if config.roles.contains(where: { $0.name == name && $0 != machine.id }) {
+                throw SlotError(.ambiguous, "A role named \(name) already exists for a VM in another library. Remove that role first.")
+            }
             if !config.roles.contains(machine.id) {
                 config.roles.append(machine.id)
             }
@@ -194,7 +195,13 @@ public final class SlotController {
             throw SlotError(.notFound, "No role is named \(name). `tartelet slots roles` lists them.")
         }
         observation.config = try updateConfig(dryRun: dryRun) { config in
-            if (try? store.loadPlan())?.vms.contains(name) == true {
+            let plan: SlotPlan?
+            do {
+                plan = try store.loadPlan()
+            } catch {
+                throw SlotError(.storeUnreadable, "The plan in \(store.directory) cannot be read, so no role was removed.")
+            }
+            if plan?.vms.contains(name) == true {
                 throw SlotError(.roleInUse, "The plan gives \(name) a seat. Switch it off first, for example `tartelet slots switch \(name) pool`.")
             }
             config.roles.removeAll { $0.name == name }
@@ -357,17 +364,21 @@ private extension SlotController {
     ) throws -> SlotObservation {
         try validate(split, observation, ownPoolSeats: observation.inventory.ownPoolSeats, checkOutside: checkOutside)
         let stored: SlotPlan?
-        let settled: Int
+        let config: SlotsConfig
         do {
             stored = try store.loadPlan()
-            settled = try store.loadConfig().settledGeneration
+            config = try store.loadConfig()
         } catch {
             throw SlotError(.storeUnreadable, "The slot files in \(store.directory) cannot be read (\(error.localizedDescription)). Nothing was changed.")
         }
         if relative, let current = stored?.generation, current != observation.plan?.generation {
             throw SlotError(.planChanged, "Another write saved generation \(current) while this one was prepared. Nothing was changed; run it again.")
         }
-        let generation = max(stored?.generation ?? 0, settled) + 1
+        // A role removed while this write read the host is not given a seat.
+        if let gone = split.vms.first(where: { name in !config.roles.contains { $0.name == name } }) {
+            throw SlotError(.notFound, "No role is named \(gone). `tartelet slots roles` lists them.")
+        }
+        let generation = max(stored?.generation ?? 0, config.settledGeneration) + 1
         let plan = SlotPlan(generation: generation, split: split, updatedAt: now())
         if !dryRun {
             do {
@@ -382,29 +393,5 @@ private extension SlotController {
         result.dryRun = dryRun
         result.assessment = assessment(of: result)
         return result
-    }
-}
-
-extension SlotController {
-    /// Reads the roles and presets again and saves `change` to them with no suspension in between, so two writes to the
-    /// folder never undo each other's change.
-    @discardableResult
-    func updateConfig(dryRun: Bool, _ change: (inout SlotsConfig) throws -> Void) throws -> SlotsConfig {
-        var config: SlotsConfig
-        do {
-            config = try store.loadConfig()
-        } catch {
-            throw SlotError(.storeUnreadable, "The roles and presets in \(store.directory) cannot be read (\(error.localizedDescription)).")
-        }
-        try change(&config)
-        guard !dryRun else {
-            return config
-        }
-        do {
-            try store.saveConfig(config)
-        } catch {
-            throw SlotError(.planUnwritable, "The roles and presets could not be written to \(store.directory) (\(error.localizedDescription)).")
-        }
-        return config
     }
 }

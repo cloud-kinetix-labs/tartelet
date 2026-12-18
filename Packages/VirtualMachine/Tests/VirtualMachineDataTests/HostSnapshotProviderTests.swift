@@ -298,7 +298,6 @@ private extension HostSnapshotProviderTests {
         }
     }
 
-    /// Ignores cancellation, like a process stuck behind a permission prompt.
     /// A process that ignores the stop for ten seconds. It waits off the concurrency pool: a loop over `try? Task.sleep`
     /// spins once cancelled and holds a pool thread, which on a runner with few cores starves the next read's timer.
     static func hang() async throws -> String {
