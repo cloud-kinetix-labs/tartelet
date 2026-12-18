@@ -61,4 +61,20 @@ final class ProcessLauncherHostTests: XCTestCase {
         try Data("not json".utf8).write(to: directory.appending(path: "ManualMachines/launchers.json"))
         XCTAssertThrowsError(try store.load())
     }
+
+    func testAFileWrittenBeforeGuestNamesExistedStillLoadsAndAGuestNameRoundTrips() throws {
+        let name = "tartelet-launchers-\(UUID().uuidString)"
+        let directory = FileManager.default.temporaryDirectory.appending(path: name)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appending(path: "launchers.json")
+        let old = #"[{"name":"a","startCommand":"s","stopCommand":"t","statusCommand":"u","cpuCount":2,"memoryBytes":1024}]"#
+        try Data(old.utf8).write(to: file)
+        let store = FileLauncherMachineStore(fileURL: file)
+        XCTAssertNil(try store.load().first?.guestName)
+        var named = try XCTUnwrap(store.load().first)
+        named.guestName = "Example"
+        try store.save([named])
+        XCTAssertEqual(try store.load().first?.guestName, "Example")
+    }
 }

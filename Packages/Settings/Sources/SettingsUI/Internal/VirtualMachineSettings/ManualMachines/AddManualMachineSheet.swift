@@ -31,6 +31,7 @@ struct AddManualMachineSheet: View {
     @State private var startCommand = ""
     @State private var stopCommand = ""
     @State private var statusCommand = ""
+    @State private var guestName = ""
     @State private var cpuCount = 4
     @State private var memoryGiB = 8
     @State private var error: String?
@@ -135,6 +136,7 @@ struct AddManualMachineSheet: View {
         TextField(L10n.Settings.Manual.launcherStart, text: $startCommand)
         TextField(L10n.Settings.Manual.launcherStop, text: $stopCommand)
         TextField(L10n.Settings.Manual.launcherStatus, text: $statusCommand)
+        TextField(L10n.Settings.Manual.launcherGuestName, text: $guestName)
         Stepper(value: $cpuCount, in: 1 ... 128) {
             LabeledContent(L10n.Settings.Manual.launcherCPUs, value: "\(cpuCount)")
         }
@@ -202,7 +204,8 @@ struct AddManualMachineSheet: View {
                         stopCommand: stopCommand.trimmingCharacters(in: .whitespaces),
                         statusCommand: statusCommand.trimmingCharacters(in: .whitespaces),
                         cpuCount: cpuCount,
-                        memoryBytes: UInt64(memoryGiB) << 30
+                        memoryBytes: UInt64(memoryGiB) << 30,
+                        guestName: guestName.allSatisfy(\.isWhitespace) ? nil : guestName.trimmingCharacters(in: .whitespaces)
                     ))
                 }
                 dismiss()

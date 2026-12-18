@@ -204,7 +204,7 @@ public final class FakeLauncherStore: LauncherMachineStore, @unchecked Sendable 
 public extension LauncherMachine {
     /// A launcher VM as a test writes it: three commands of an example launcher and a size of 2 CPUs and 8 GiB.
     static func example(
-        _ name: String = "example-vm", cpuCount: Int = 2, memoryBytes: UInt64 = 8 << 30
+        _ name: String = "example-vm", cpuCount: Int = 2, memoryBytes: UInt64 = 8 << 30, guestName: String? = nil
     ) -> LauncherMachine {
         LauncherMachine(
             name: name,
@@ -212,7 +212,8 @@ public extension LauncherMachine {
             stopCommand: "vm-launcher --vm \(name) down",
             statusCommand: "vm-launcher --vm \(name) status",
             cpuCount: cpuCount,
-            memoryBytes: memoryBytes
+            memoryBytes: memoryBytes,
+            guestName: guestName
         )
     }
 }

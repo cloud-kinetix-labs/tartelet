@@ -92,6 +92,8 @@ public final class ManualMachines {
     private let statusTimeout: Duration
     private let launcherSettle: Duration
     private var launchers: [LauncherMachine] = []
+    /// The running guests that launcher VMs declare as their own, by their guest name.
+    private var launcherGuests: [String: RunningGuest] = [:]
     /// A launcher start's reservation outlives the start until its guest shows in the host's inventory, so the
     /// seconds between "running" and a visible QEMU process are not counted as free.
     private var launcherClaims: [ManualMachineID: LauncherClaim] = [:]
@@ -148,7 +150,12 @@ public final class ManualMachines {
     /// Reads every referenced library and adds running guests found in other libraries. Read-only towards Tart.
     public func refresh() async {
         let running = await host.runningGuests()
-        otherGuests = running.other
+        let declared = Set(launchers.compactMap(\.guestName))
+        launcherGuests = Dictionary(
+            running.other.compactMap { guest in guest.displayName.flatMap { declared.contains($0) ? ($0, guest) : nil } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        otherGuests = running.other.filter { $0.displayName.map(declared.contains) != true }
         let selected = selectedLibrary()
         let reserved = reservedNames()
         let known = Set(list.references.map(\.id))
@@ -369,8 +376,9 @@ private extension ManualMachines {
         await settleLauncherClaims(launcherStates)
         for launcher in launchers {
             let state = transitions[launcher.id] ?? launcherStates[launcher.id] ?? .unknown("not read yet")
+            let spec = launcher.guestName.flatMap { launcherGuests[$0]?.spec } ?? launcher.spec
             result.append(ManualMachine(
-                id: launcher.id, ownership: .launcher, state: state, spec: launcher.spec, isInSelectedLibrary: true
+                id: launcher.id, ownership: .launcher, state: state, spec: spec, isInSelectedLibrary: true
             ))
         }
         machines = result.sorted { $0.id < $1.id }
@@ -425,9 +433,16 @@ private extension ManualMachines {
         guard !launcherClaims.isEmpty else {
             return
         }
-        let visible = await host.runningGuests().other.count
+        let visible = await host.runningGuests().other
         for (id, entry) in launcherClaims {
-            let isCounted = states[id] == .running && visible > entry.guestsBefore
+            // A VM that names its guest is counted once that guest runs; one that does not, once any guest has appeared.
+            let appeared: Bool
+            if let name = launcher(id)?.guestName {
+                appeared = visible.contains { $0.displayName == name }
+            } else {
+                appeared = visible.count > entry.guestsBefore
+            }
+            let isCounted = states[id] == .running && appeared
             guard isCounted || ContinuousClock.now >= entry.releaseAfter else {
                 continue
             }

@@ -526,6 +526,8 @@ internal enum L10n {
       internal static let launcherStop = L10n.tr("Localizable", "settings.manual.sheet.launcher_stop", fallback: "Stop command")
       /// Status command
       internal static let launcherStatus = L10n.tr("Localizable", "settings.manual.sheet.launcher_status", fallback: "Status command")
+      /// Guest name (optional)
+      internal static let launcherGuestName = L10n.tr("Localizable", "settings.manual.sheet.launcher_guest_name", fallback: "Guest name (optional)")
       /// CPUs
       internal static let launcherCPUs = L10n.tr("Localizable", "settings.manual.sheet.launcher_cpus", fallback: "CPUs")
       /// Memory (GiB)
@@ -550,8 +552,8 @@ internal enum L10n {
       internal static let referenceFooter = L10n.tr("Localizable", "settings.manual.sheet.reference_footer", fallback: "Its own controller keeps starting and stopping it. Tartelet shows its state and opens its window.")
       /// Creates one stopped copy in the selected library. The template is not changed. No GitHub setup, runner, labels or hooks.
       internal static let copyFooter = L10n.tr("Localizable", "settings.manual.sheet.copy_footer", fallback: "Creates one stopped copy in the selected library. The template is not changed. No GitHub setup, runner, labels or hooks.")
-      /// Tartelet runs these commands as you, in a shell. The status command prints running or stopped as its first word. Start checks that the host has room for the CPUs and memory above first. Shut Down runs the stop command and never ends the VM itself.
-      internal static let launcherFooter = L10n.tr("Localizable", "settings.manual.sheet.launcher_footer", fallback: "Tartelet runs these commands as you, in a shell. The status command prints running or stopped as its first word. Start checks that the host has room for the CPUs and memory above first. Shut Down runs the stop command and never ends the VM itself.")
+      /// Tartelet runs these commands as you, in a shell. The status command prints running or stopped as its first word. Start checks that the host has room for the CPUs and memory above first. A guest name, such as the QEMU -name of its process, shows the running guest on this VM's row instead of listing it again as outside Tart. Shut Down runs the stop command and never ends the VM itself.
+      internal static let launcherFooter = L10n.tr("Localizable", "settings.manual.sheet.launcher_footer", fallback: "Tartelet runs these commands as you, in a shell. The status command prints running or stopped as its first word. Start checks that the host has room for the CPUs and memory above first. A guest name, such as the QEMU -name of its process, shows the running guest on this VM's row instead of listing it again as outside Tart. Shut Down runs the stop command and never ends the VM itself.")
       /// No VMs in this library
       internal static let noMachines = L10n.tr("Localizable", "settings.manual.sheet.no_machines", fallback: "No VMs in this library")
       /// %@ is still running. The shutdown request was delivered; nothing was forced.

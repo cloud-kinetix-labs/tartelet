@@ -11,6 +11,9 @@ public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
     /// The size the capacity check counts before the VM runs; once it runs, its own processes are counted.
     public var cpuCount: Int
     public var memoryBytes: UInt64
+    /// The `-name` its running guest carries, such as the QEMU `-name guest=Example`. When set, that guest is this
+    /// VM's own: it is shown once, on this VM's row, and not again as a guest outside Tart. An exact match only.
+    public var guestName: String?
 
     public init(
         name: String,
@@ -18,7 +21,8 @@ public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
         stopCommand: String,
         statusCommand: String,
         cpuCount: Int,
-        memoryBytes: UInt64
+        memoryBytes: UInt64,
+        guestName: String? = nil
     ) {
         self.name = name
         self.startCommand = startCommand
@@ -26,6 +30,7 @@ public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
         self.statusCommand = statusCommand
         self.cpuCount = cpuCount
         self.memoryBytes = memoryBytes
+        self.guestName = guestName
     }
 
     public var id: ManualMachineID {

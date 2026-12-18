@@ -186,6 +186,23 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertEqual((machine["unavailable"] as? [String: String])?["start"], "It is already running")
     }
 
+    func testVMListShowsALauncherOwnedGuestOnceAndLeavesOtherGuestsOutsideTart() async throws {
+        let world = World()
+        world.launcher.add(.example(), status: "running (pid 1)")
+        let size = GuestSpec(os: .other, cpuCount: 4, memoryBytes: 16 << 30)
+        world.host.otherGuests = [
+            RunningGuest(vmDirectory: "process 7", spec: size, displayName: "Example"),
+            RunningGuest(vmDirectory: "process 9", spec: size, displayName: "Unrelated")
+        ]
+        try await world.manualMachines.addLauncher(.example(guestName: "Example"))
+        let result = try await world.result("vm", "list")
+        let machines = try XCTUnwrap(result["machines"] as? [[String: Any]])
+        XCTAssertEqual(machines.map { $0["name"] as? String }, ["example-vm"])
+        let others = try XCTUnwrap(result["otherGuests"] as? [[String: Any]])
+        XCTAssertEqual(others.map { $0["name"] as? String }, ["Unrelated"], "the owned guest is not listed twice")
+        XCTAssertEqual((machines[0]["spec"] as? [String: Any])?["cpus"] as? Int, 4)
+    }
+
     func testVMStartRunsTheSameGateAsTheWindowAndNamesTheReasonsWhenRefused() async throws {
         let world = World()
         world.launcher.add(.example())

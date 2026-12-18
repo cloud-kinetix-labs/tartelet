@@ -216,6 +216,7 @@
 "settings.manual.sheet.launcher_start" = "Start command";
 "settings.manual.sheet.launcher_stop" = "Stop command";
 "settings.manual.sheet.launcher_status" = "Status command";
+"settings.manual.sheet.launcher_guest_name" = "Guest name (optional)";
 "settings.manual.sheet.launcher_cpus" = "CPUs";
 "settings.manual.sheet.launcher_memory" = "Memory (GiB)";
 "settings.manual.sheet.library" = "Tart library";
@@ -228,6 +229,6 @@
 "settings.manual.sheet.create" = "Create Copy";
 "settings.manual.sheet.reference_footer" = "Its own controller keeps starting and stopping it. Tartelet shows its state and opens its window.";
 "settings.manual.sheet.copy_footer" = "Creates one stopped copy in the selected library. The template is not changed. No GitHub setup, runner, labels or hooks.";
-"settings.manual.sheet.launcher_footer" = "Tartelet runs these commands as you, in a shell. The status command prints running or stopped as its first word. Start checks that the host has room for the CPUs and memory above first. Shut Down runs the stop command and never ends the VM itself.";
+"settings.manual.sheet.launcher_footer" = "Tartelet runs these commands as you, in a shell. The status command prints running or stopped as its first word. Start checks that the host has room for the CPUs and memory above first. A guest name, such as the QEMU -name of its process, shows the running guest on this VM's row instead of listing it again as outside Tart. Shut Down runs the stop command and never ends the VM itself.";
 "settings.manual.sheet.no_machines" = "No VMs in this library";
 "settings.manual.still_running" = "%@ is still running. The shutdown request was delivered; nothing was forced.";
