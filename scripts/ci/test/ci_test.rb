@@ -232,6 +232,11 @@ class RunnerTest < CITestCase
     assert_raises(CI::Error) { CI::Runner.new(l, root: @root, only: ['nope']) }
   end
 
+  def test_an_empty_only_selects_nothing_and_is_an_error
+    error = assert_raises(CI::Error) { CI::Runner.new(list(steps: [step('a')]), root: @root, only: []) }
+    assert_includes error.message, 'gives no step name'
+  end
+
   def test_a_step_past_its_limit_is_stopped_with_its_children
     l = list(steps: [step('slow', 'sleep 30 & sleep 30', 0.02)])
     started = CI.monotonic

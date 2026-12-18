@@ -60,6 +60,7 @@ module CI
 
     def select(only)
       return steps if only.nil?
+      raise Error, "--only gives no step name (known: #{steps.map(&:name).join(', ')})" if only.empty?
 
       unknown = only - steps.map(&:name)
       raise Error, "unknown step(s): #{unknown.join(', ')} (known: #{steps.map(&:name).join(', ')})" unless unknown.empty?
