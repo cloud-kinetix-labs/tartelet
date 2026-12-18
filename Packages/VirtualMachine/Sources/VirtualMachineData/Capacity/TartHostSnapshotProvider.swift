@@ -21,21 +21,29 @@ enum HostSnapshotError: LocalizedError, Equatable {
 }
 
 /// Reads host capacity fresh for every start. Guests in other Tart homes are found through
-/// the config file each `tart run` process holds open; any other running virtual machine
-/// makes the inventory unknown rather than being counted as zero.
+/// the config file each `tart run` process holds open; other Apple Virtualization guests (Lume)
+/// through the folder their Virtualization process holds open. A guest whose size cannot be read
+/// makes the inventory unknown rather than being counted as zero. Every read is bounded, so a
+/// command stuck behind a macOS prompt is reported by name instead of waited on.
 public struct TartHostSnapshotProvider: HostSnapshotProvider, @unchecked Sendable {
     private let homeProvider: TartHomeProvider
     private let shell: Shell
     private let startupVolumePath: String
+    private let tartPath: String?
+    private let readTimeout: Duration
 
     public init(
         homeProvider: TartHomeProvider,
         shell: Shell,
-        startupVolumePath: String = "/System/Volumes/VM"
+        startupVolumePath: String = "/System/Volumes/VM",
+        tartPath: String? = nil,
+        readTimeout: Duration = .seconds(20)
     ) {
         self.homeProvider = homeProvider
         self.shell = shell
         self.startupVolumePath = startupVolumePath
+        self.tartPath = tartPath
+        self.readTimeout = readTimeout
     }
 
     public func snapshot(template templateName: String) async throws -> StartSnapshot {
@@ -50,7 +58,7 @@ public struct TartHostSnapshotProvider: HostSnapshotProvider, @unchecked Sendabl
             physicalMemoryBytes: try sysctlValue("hw.memsize") as UInt64,
             memoryPressure: try HostProbeParsing.memoryPressure(level: sysctlValue("kern.memorystatus_vm_pressure_level")),
             guests: await guestInventory(),
-            storage: await storage(homePath: homePath),
+            storage: try await storage(homePath: homePath),
             managedVirtualMachinesDirectory: (homePath as NSString).appendingPathComponent("vms"),
             swapUsedBytes: swapUsedBytes()
         )
@@ -76,74 +84,161 @@ private extension TartHostSnapshotProvider {
         return usage.xsu_used
     }
 
+    func bounded<Value>(
+        _ step: String,
+        mayAwaitPermission: Bool,
+        _ operation: @escaping () async throws -> Value
+    ) async throws -> Value {
+        try await boundedRead(
+            HostReadTimedOut(step: step, timeout: readTimeout, mayAwaitPermission: mayAwaitPermission),
+            operation
+        )
+    }
+
+    /// A file system call can block on a volume behind a macOS prompt. It runs on one serial queue, off the concurrency
+    /// pool, so a stuck call holds one thread however often the host is re-read; later calls wait and time out by name.
+    func fileRead<Value>(_ step: String, _ body: @escaping () -> Value) async throws -> Value {
+        try await bounded(step, mayAwaitPermission: true) {
+            await withCheckedContinuation { continuation in
+                fileReadQueue.async {
+                    continuation.resume(returning: body())
+                }
+            }
+        }
+    }
+
+    func run(_ step: String, _ executable: String, _ arguments: [String], environment: [String: String] = [:]) async throws -> String {
+        try await bounded(step, mayAwaitPermission: executable != "/bin/ps") {
+            try await shell.runExecutable(atPath: executable, withArguments: arguments, environment: environment)
+        }
+    }
+
+    /// The timeout when a read timed out, otherwise the fallback, so a hold says which step stopped.
+    func reason(_ error: Error, otherwise fallback: String) -> String {
+        (error as? HostReadTimedOut)?.localizedDescription ?? fallback
+    }
+
     func guestInventory() async -> GuestInventory {
-        guard let processList = try? await shell.runExecutable(atPath: "/bin/ps", withArguments: ["-axo", "pid=,ppid=,args="]) else {
-            return .unknown("the process list could not be read")
+        let processList: String
+        do {
+            processList = try await run("ps", "/bin/ps", ["-axo", "pid=,ppid=,args="])
+        } catch {
+            return .unknown(reason(error, otherwise: "the process list could not be read"))
         }
         let processes = HostProbeParsing.virtualMachineProcesses(processList)
         var guests: [RunningGuest] = []
         for pid in processes.tartRunProcessIDs {
-            let openFiles = try? await shell.runExecutable(atPath: "/usr/sbin/lsof", withArguments: ["-a", "-p", "\(pid)", "-Fn"])
-            guard let vmDirectory = openFiles.flatMap(HostProbeParsing.virtualMachineDirectory),
-                  let spec = try? await guestSpec(
+            do {
+                let openFiles = try await run("lsof for Tart process \(pid)", "/usr/sbin/lsof", ["-a", "-p", "\(pid)", "-Fn"])
+                guard let vmDirectory = HostProbeParsing.virtualMachineDirectory(fromLsof: openFiles) else {
+                    return .unknown("Tart process \(pid) could not be matched to a virtual machine")
+                }
+                let spec = try await guestSpec(
                     named: (vmDirectory as NSString).lastPathComponent,
                     tartHome: ((vmDirectory as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
-                  ) else {
-                return .unknown("Tart process \(pid) could not be matched to a virtual machine")
+                )
+                let written = try await fileRead("Measuring \(vmDirectory)") {
+                    HostProbeParsing.writtenBytes(inVirtualMachineDirectory: vmDirectory)
+                }
+                guests.append(RunningGuest(vmDirectory: vmDirectory, spec: spec, writtenBytes: written))
+            } catch {
+                return .unknown(reason(error, otherwise: "Tart process \(pid) could not be matched to a virtual machine"))
             }
-            guests.append(RunningGuest(
-                vmDirectory: vmDirectory,
-                spec: spec,
-                writtenBytes: HostProbeParsing.writtenBytes(inVirtualMachineDirectory: vmDirectory)
-            ))
+        }
+        var virtualizationProcesses = processes.virtualizationProcessIDs.map { pid in
+            HostProbeParsing.VirtualizationProcess(pid: pid, directory: nil, spec: nil)
+        }
+        // Only when Tart cannot account for every Virtualization process is each one tied to its guest's folder.
+        if virtualizationProcesses.count > guests.count {
+            do {
+                virtualizationProcesses = try await identify(virtualizationProcesses)
+            } catch {
+                return .unknown(reason(error, otherwise: "the Virtualization processes could not be read"))
+            }
         }
         return HostProbeParsing.inventory(
             tartGuests: guests,
-            virtualizationProcessCount: processes.virtualizationProcessCount,
+            virtualizationProcesses: virtualizationProcesses,
             otherGuests: processes.otherGuests,
             unreadableProcessIDs: processes.unreadableProcessIDs
         )
     }
 
+    /// Ties each Virtualization process to the folder of the disk it holds and reads the size from that folder's
+    /// `config.json`, which Tart and Lume both write. A process or config that cannot be read keeps a nil field.
+    func identify(_ processes: [HostProbeParsing.VirtualizationProcess]) async throws -> [HostProbeParsing.VirtualizationProcess] {
+        var identified: [HostProbeParsing.VirtualizationProcess] = []
+        for var process in processes {
+            let openFiles: String?
+            do {
+                openFiles = try await run("lsof for Virtualization process \(process.pid)", "/usr/sbin/lsof", ["-a", "-p", "\(process.pid)", "-Fn"])
+            } catch let timedOut as HostReadTimedOut {
+                throw timedOut
+            } catch {
+                openFiles = nil
+            }
+            process.directory = openFiles.flatMap(HostProbeParsing.virtualizationDirectory(fromLsof:))
+            if let directory = process.directory {
+                let config = (directory as NSString).appendingPathComponent("config.json")
+                let data = try await fileRead("Reading \(config)") {
+                    FileManager.default.contents(atPath: config)
+                }
+                process.spec = data.flatMap(HostProbeParsing.guestSpec(fromVirtualMachineConfig:))
+            }
+            identified.append(process)
+        }
+        return identified
+    }
+
     func guestSpec(named name: String, tartHome: String) async throws -> GuestSpec {
-        let tartPath = try TartLocator(shell: shell).locate()
-        let output = try await shell.runExecutable(
-            atPath: tartPath,
-            withArguments: ["get", name, "--format", "json"],
-            environment: ["TART_HOME": tartHome]
-        )
+        let tartPath = try tartPath ?? TartLocator(shell: shell).locate()
+        let output = try await run("tart get \(name)", tartPath, ["get", name, "--format", "json"], environment: ["TART_HOME": tartHome])
         guard let spec = HostProbeParsing.guestSpec(fromTartGet: Data(output.utf8)) else {
             throw HostSnapshotError.unreadableGuest(name)
         }
         return spec
     }
 
-    func storage(homePath: String) async -> [StorageRole: StorageLocation] {
-        guard FileManager.default.fileExists(atPath: homePath) else {
-            return [:]
-        }
-        let paths: [StorageRole: String] = [
-            .virtualMachines: (homePath as NSString).appendingPathComponent("vms"),
-            .cache: (homePath as NSString).appendingPathComponent("cache"),
-            .startup: startupVolumePath
-        ]
-        var storage: [StorageRole: StorageLocation] = [:]
-        for (role, path) in paths {
+    func storage(homePath: String) async throws -> [StorageRole: StorageLocation] {
+        let startupPath = startupVolumePath
+        let paths = try await fileRead("Reading the Tart library \(homePath)") { () -> [StorageRole: String]? in
+            let fileManager = FileManager.default
+            guard fileManager.fileExists(atPath: homePath) else {
+                return nil
+            }
             // The Tart home's subfolders may not exist yet; they live on the home's volume.
-            let resolvedPath = role == .startup || FileManager.default.fileExists(atPath: path) ? path : homePath
-            storage[role] = await storageLocation(atPath: resolvedPath)
+            func existing(_ name: String) -> String {
+                let path = (homePath as NSString).appendingPathComponent(name)
+                return fileManager.fileExists(atPath: path) ? path : homePath
+            }
+            return [.virtualMachines: existing("vms"), .cache: existing("cache"), .startup: startupPath]
+        }
+        var storage: [StorageRole: StorageLocation] = [:]
+        for (role, path) in paths ?? [:] {
+            storage[role] = try await storageLocation(atPath: path)
         }
         return storage
     }
 
-    func storageLocation(atPath path: String) async -> StorageLocation? {
-        var stats = statfs()
-        guard statfs(path, &stats) == 0 else {
+    /// Nil when the volume cannot be resolved; throws only when a read timed out.
+    func storageLocation(atPath path: String) async throws -> StorageLocation? {
+        let volume = try await fileRead("Reading free space of \(path)") { () -> (String, UInt64)? in
+            var stats = statfs()
+            guard statfs(path, &stats) == 0 else {
+                return nil
+            }
+            let mountPoint = withUnsafeBytes(of: stats.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            return (mountPoint, UInt64(stats.f_bavail) * UInt64(stats.f_bsize))
+        }
+        guard let (mountPoint, volumeAvailable) = volume else {
             return nil
         }
-        let mountPoint = withUnsafeBytes(of: stats.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-        let volumeAvailable = UInt64(stats.f_bavail) * UInt64(stats.f_bsize)
-        guard let info = try? await shell.runExecutable(atPath: "/usr/sbin/diskutil", withArguments: ["info", "-plist", mountPoint]) else {
+        let info: String
+        do {
+            info = try await run("diskutil info \(mountPoint)", "/usr/sbin/diskutil", ["info", "-plist", mountPoint])
+        } catch let timedOut as HostReadTimedOut {
+            throw timedOut
+        } catch {
             return nil
         }
         return HostProbeParsing.storageLocation(diskutilInfo: Data(info.utf8), volumeAvailableBytes: volumeAvailable)
@@ -158,6 +253,8 @@ private extension TartHostSnapshotProvider {
         return value
     }
 }
+
+private let fileReadQueue = DispatchQueue(label: "TartHostSnapshotProvider.fileReads", qos: .utility)
 
 /// One machine in `tart get --format json`.
 private struct TartGet: Decodable {
@@ -195,7 +292,7 @@ enum HostProbeParsing {
 
     struct VirtualMachineProcesses: Equatable {
         var tartRunProcessIDs: [Int32] = []
-        var virtualizationProcessCount = 0
+        var virtualizationProcessIDs: [Int32] = []
         /// QEMU guests, read from the CPU and memory options they were started with.
         var otherGuests: [RunningGuest] = []
         /// QEMU processes whose CPU or memory could not be read with confidence.
@@ -219,7 +316,7 @@ enum HostProbeParsing {
             }
             let arguments = fields[2].split(separator: " ")
             if arguments.first?.hasSuffix("/com.apple.Virtualization.VirtualMachine") == true {
-                result.virtualizationProcessCount += 1
+                result.virtualizationProcessIDs.append(pid)
             } else if arguments.count > 1, arguments[0].hasSuffix("/tart"), arguments[1] == "run" {
                 result.tartRunProcessIDs.append(pid)
             } else if isQEMU(arguments) {
@@ -266,23 +363,6 @@ enum HostProbeParsing {
         output.split(separator: "\n")
             .first { $0.hasPrefix("n/") && $0.hasSuffix("/config.json") && $0.contains("/vms/") }
             .map { (String($0.dropFirst()) as NSString).deletingLastPathComponent }
-    }
-
-    static func inventory(
-        tartGuests: [RunningGuest],
-        virtualizationProcessCount: Int,
-        otherGuests: [RunningGuest],
-        unreadableProcessIDs: [Int32]
-    ) -> GuestInventory {
-        // QEMU does not use Virtualization.framework, so only Tart guests account for its processes.
-        guard virtualizationProcessCount <= tartGuests.count else {
-            let unseen = virtualizationProcessCount - tartGuests.count
-            return .unknown("\(unseen) virtual machine(s) are running outside Tart")
-        }
-        if let pid = unreadableProcessIDs.first {
-            return .unknown("the CPU and memory of the QEMU virtual machine in process \(pid) could not be read")
-        }
-        return .known(tartGuests + otherGuests)
     }
 
     static func storageLocation(diskutilInfo data: Data, volumeAvailableBytes: UInt64) -> StorageLocation? {

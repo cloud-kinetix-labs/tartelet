@@ -141,8 +141,16 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
     public func read(templates names: [RunnerPool: String]) async throws -> HostCapacityReading {
         var templates: [RunnerPool: GuestSpec] = [:]
         for pool in RunnerPool.allCases {
-            if let name = names[pool], let spec = try? await snapshotProvider.guestSpec(template: name) {
-                templates[pool] = spec
+            guard let name = names[pool] else {
+                continue
+            }
+            do {
+                templates[pool] = try await snapshotProvider.guestSpec(template: name)
+            } catch let timedOut as HostReadTimedOut {
+                // A template behind a stuck read is not a missing template; show why the read stopped.
+                throw timedOut
+            } catch {
+                continue
             }
         }
         let snapshot: HostSnapshot

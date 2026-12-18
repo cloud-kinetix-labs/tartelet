@@ -1,0 +1,181 @@
+import Foundation
+import ShellData
+import ShellDomain
+@testable import VirtualMachineData
+import VirtualMachineDomain
+import XCTest
+
+final class HostSnapshotProviderTests: XCTestCase {
+    private let root = FileManager.default.temporaryDirectory.appending(component: "host-snapshot-\(UUID().uuidString)")
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: root.appending(path: "tart-home/vms"), withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    func testCountsAFakeLumeGuestFromItsConfig() async throws {
+        let guest = root.appending(path: "lume-vms/guest-1")
+        try FileManager.default.createDirectory(at: guest, withIntermediateDirectories: true)
+        let config = #"{"cpuCount":4,"memorySize":8589934592,"os":"macOS","diskSize":161061273600}"#
+        try Data(config.utf8).write(to: guest.appending(component: "config.json"))
+        let directory = guest.path(percentEncoded: false)
+        let shell = ScriptedShell { executable, arguments in
+            switch executable {
+            case "ps":
+                return " 500     1 \(Self.virtualizationExecutable)\n"
+            case "lsof" where arguments.contains("500"):
+                return "p500\nf9\nn\(directory)/disk.img\n"
+            default:
+                return try Self.answer(executable)
+            }
+        }
+        let snapshot = try await provider(shell).hostSnapshot()
+        XCTAssertEqual(
+            snapshot.guests,
+            .known([RunningGuest(vmDirectory: directory, spec: GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30), displayName: "guest-1")])
+        )
+    }
+
+    func testBlockedTemplateReadTimesOutNamingTheStep() async throws {
+        let shell = ScriptedShell { executable, _ in
+            executable == "tart" ? try await Self.hang() : try Self.answer(executable)
+        }
+        let started = ContinuousClock.now
+        do {
+            _ = try await provider(shell).snapshot(template: "linux-template")
+            XCTFail("A blocked tart get must time out")
+        } catch let error as HostReadTimedOut {
+            XCTAssertEqual(error.step, "tart get linux-template")
+            XCTAssertTrue(error.localizedDescription.contains("removable volume"), error.localizedDescription)
+        }
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(5))
+    }
+
+    func testBlockedProcessListMakesGuestsUnknownInsteadOfSpinning() async throws {
+        let shell = ScriptedShell { executable, _ in
+            executable == "ps" ? try await Self.hang() : try Self.answer(executable)
+        }
+        let snapshot = try await provider(shell).hostSnapshot()
+        guard case let .unknown(reason) = snapshot.guests else {
+            return XCTFail("Expected unknown guests, got \(snapshot.guests)")
+        }
+        XCTAssertTrue(reason.contains("ps"), reason)
+        XCTAssertTrue(reason.contains("did not finish"), reason)
+    }
+
+    func testBlockedVolumeReadTimesOutNamingTheStep() async throws {
+        let shell = ScriptedShell { executable, _ in
+            executable == "diskutil" ? try await Self.hang() : try Self.answer(executable)
+        }
+        do {
+            _ = try await provider(shell).hostSnapshot()
+            XCTFail("A blocked diskutil must time out")
+        } catch let error as HostReadTimedOut {
+            XCTAssertTrue(error.step.hasPrefix("diskutil info"), error.step)
+        }
+    }
+
+    // Pool starts read the host at once, one per slot. Stuck processes must not take the threads their timeouts run on.
+    func testMoreStuckReadsThanThreadsAllTimeOut() throws {
+        let marker = "62.\(Int.random(in: 1_000 ... 9_999))"
+        let stub = root.appending(component: "tart")
+        try Data("#!/bin/sh\nexec /bin/sleep \(marker)\n".utf8).write(to: stub)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path(percentEncoded: false))
+        defer { _ = try? Process.run(URL(filePath: "/usr/bin/pkill"), arguments: ["-f", "sleep \(marker)"]).waitUntilExit() }
+        let provider = TartHostSnapshotProvider(
+            homeProvider: FixedHome(url: root.appending(component: "tart-home")),
+            shell: ProcessShell(),
+            tartPath: stub.path(percentEncoded: false),
+            readTimeout: .milliseconds(500)
+        )
+        let reads = ProcessInfo.processInfo.activeProcessorCount * 2
+        let timedOut = expectation(description: "every stuck read times out")
+        timedOut.expectedFulfillmentCount = reads
+        for _ in 0 ..< reads {
+            _ = Task.detached {
+                do {
+                    _ = try await provider.guestSpec(template: "linux-template")
+                } catch is HostReadTimedOut {
+                    timedOut.fulfill()
+                }
+            }
+        }
+        // Waits on the main thread, so a starved concurrency pool fails here instead of hanging the run.
+        wait(for: [timedOut], timeout: 15)
+    }
+
+    // A real process that never answers is stopped, so a stuck tart does not outlive the read.
+    func testTimedOutProcessIsTerminated() async throws {
+        let marker = "61.\(Int.random(in: 1_000 ... 9_999))"
+        let stub = root.appending(component: "tart")
+        try Data("#!/bin/sh\nexec /bin/sleep \(marker)\n".utf8).write(to: stub)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path(percentEncoded: false))
+        let provider = TartHostSnapshotProvider(
+            homeProvider: FixedHome(url: root.appending(component: "tart-home")),
+            shell: ProcessShell(),
+            tartPath: stub.path(percentEncoded: false),
+            readTimeout: .milliseconds(500)
+        )
+        do {
+            _ = try await provider.guestSpec(template: "linux-template")
+            XCTFail("A blocked tart get must time out")
+        } catch is HostReadTimedOut {}
+        try await Task.sleep(for: .milliseconds(500))
+        let survivors = try await ProcessShell().runExecutable(atPath: "/bin/ps", withArguments: ["-axo", "args="])
+        XCTAssertFalse(survivors.contains("sleep \(marker)"))
+    }
+}
+
+private extension HostSnapshotProviderTests {
+    static let virtualizationExecutable = "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/"
+        + "com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine"
+
+    func provider(_ shell: Shell) -> TartHostSnapshotProvider {
+        TartHostSnapshotProvider(
+            homeProvider: FixedHome(url: root.appending(component: "tart-home")),
+            shell: shell,
+            startupVolumePath: root.path(percentEncoded: false),
+            tartPath: "/usr/local/bin/tart",
+            readTimeout: .milliseconds(300)
+        )
+    }
+
+    static func answer(_ executable: String) throws -> String {
+        switch executable {
+        case "ps":
+            return ""
+        case "tart":
+            return #"{"CPU":2,"Memory":2048,"OS":"linux"}"#
+        case "diskutil":
+            let plist = ["DeviceIdentifier": "disk9s1", "APFSContainerReference": "disk9", "APFSContainerFree": 1 << 40] as [String: Any]
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            return String(bytes: data, encoding: .utf8) ?? ""
+        default:
+            throw FakeShellError.unexpected(executable)
+        }
+    }
+
+    /// Ignores cancellation, like a process stuck behind a permission prompt.
+    static func hang() async throws -> String {
+        let end = Date().addingTimeInterval(10)
+        while Date() < end {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return ""
+    }
+}
+
+private enum FakeShellError: Error {
+    case unexpected(String)
+}
+
+private struct ScriptedShell: Shell {
+    let respond: (String, [String]) async throws -> String
+
+    func runExecutable(atPath executablePath: String, withArguments arguments: [String], environment: [String: String]) async throws -> String {
+        try await respond((executablePath as NSString).lastPathComponent, arguments)
+    }
+}
