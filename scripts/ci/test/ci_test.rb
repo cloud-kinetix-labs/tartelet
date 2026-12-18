@@ -16,20 +16,21 @@ class CITestCase < Minitest::Test
     FileUtils.rm_rf(@root)
   end
 
-  def list(steps:, not_mirrored: [], toolchain: [])
-    CI::List.new({ 'steps' => steps, 'not_mirrored' => not_mirrored, 'toolchain' => toolchain, 'pr_gate' => GATE }, 'steps.yml')
+  def list(steps:, not_mirrored: [], toolchain: [], runs_on: nil)
+    CI::List.new({ 'steps' => steps, 'not_mirrored' => not_mirrored, 'toolchain' => toolchain, 'pr_gate' => GATE,
+                   'runs_on' => runs_on }, 'steps.yml')
   end
 
   def step(name, run = 'true', timeout = 1)
     { 'name' => name, 'run' => run, 'timeout_minutes' => timeout }
   end
 
-  def workflow(file, jobs, trigger: "pull_request: {}\n  push: {}")
+  def workflow(file, jobs, trigger: "pull_request: {}\n  push: {}", runs_on: 'macos-15')
     body = +"name: W\non:\n  #{trigger}\njobs:\n"
     jobs.each do |id, (gate, runs)|
       body << "  #{id}:\n"
       body << "    if: >-\n      #{gate}\n" if gate
-      body << "    runs-on: macos-15\n    steps:\n      - uses: actions/checkout@v4\n"
+      body << "    runs-on: #{runs_on}\n    steps:\n      - uses: actions/checkout@v4\n"
       runs.each { |name, run| body << "      - name: #{name}\n        run: #{run}\n" }
     end
     File.write(File.join(@root, '.github/workflows', file), body)
@@ -79,6 +80,15 @@ class ParityTest < CITestCase
     workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run']]] })
     assert_equal ['a.yml › Lint: its `if:` is not the ci:local switch (pr_gate in scripts/ci/steps.yml)'],
                  CI::Parity.check(@root, list(steps: [step('lint')]))
+  end
+
+  def test_a_pr_job_on_another_image_than_the_pinned_one_fails
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run']]] }, runs_on: 'macos-15')
+    assert_equal ['a.yml › Lint: runs-on is "macos-15", the image carrying the pinned toolchain is "xcode-27" ' \
+                  '(runs_on in scripts/ci/steps.yml)'],
+                 CI::Parity.check(@root, list(steps: [step('lint')], runs_on: 'xcode-27'))
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run']]] }, runs_on: 'xcode-27')
+    assert_equal [], CI::Parity.check(@root, list(steps: [step('lint')], runs_on: 'xcode-27'))
   end
 
   def test_workflows_without_a_pull_request_trigger_are_ignored
@@ -138,6 +148,36 @@ class RunnerTest < CITestCase
     refute File.exist?(File.join(@root, 'ran.txt'))
   end
 
+  def test_the_pinned_developer_dir_is_exported_to_the_version_check_and_the_steps_when_it_exists
+    dir = File.join(@root, 'Xcode_9.9.app')
+    FileUtils.mkdir_p(dir)
+    tools = [{ 'name' => 'xc', 'pinned' => dir, 'version_command' => 'echo "$DEVELOPER_DIR"', 'developer_dir' => dir }]
+    l = list(steps: [step('use', 'echo "$DEVELOPER_DIR" > seen.txt').merge('tools' => ['xc'])], toolchain: tools)
+    code, results, out = run_list(l)
+    assert_equal 0, code
+    assert_equal dir, File.read(File.join(@root, 'seen.txt')).strip
+    assert_includes out, "DEVELOPER_DIR #{dir}"
+    assert_equal dir, results['toolchain'][0]['version']
+  end
+
+  def test_a_developer_dir_that_is_absent_leaves_the_selected_tool_to_the_version_check
+    tools = [{ 'name' => 'xc', 'pinned' => 'Xcode 27.2', 'version_command' => 'echo Xcode 26.3',
+               'developer_dir' => File.join(@root, 'not-installed') }]
+    code, results, = run_list(list(steps: [step('use').merge('tools' => ['xc'])], toolchain: tools))
+    assert_equal 3, code
+    assert_equal ['xc: found Xcode 26.3, the workflows pin Xcode 27.2'], results['mismatches']
+  end
+
+  def test_toolchain_only_checks_the_pins_and_runs_no_step
+    tools = [{ 'name' => 'lint', 'pinned' => '1.2.3', 'version_command' => 'echo 1.2.3' }]
+    l = list(steps: [step('lint', 'touch ran.txt').merge('tools' => ['lint'])], toolchain: tools)
+    results = File.join(@root, 'results.json')
+    code = CI::Runner.new(l, root: @root, results: results, out: StringIO.new, github: false).run(toolchain_only: true)
+    assert_equal 0, code
+    refute File.exist?(File.join(@root, 'ran.txt'))
+    assert_equal [], JSON.parse(File.read(results))['mismatches']
+  end
+
   def test_a_missing_tool_a_step_needs_is_a_mismatch
     tools = [{ 'name' => 'gen', 'version_command' => 'definitely-not-a-command --version' }]
     l = list(steps: [step('build').merge('tools' => ['gen'])], toolchain: tools)
@@ -182,6 +222,22 @@ class SignoffTest < CITestCase
     assert_equal({ 'state' => 'failure', 'context' => 'signoff/tests',
                    'description' => 'FAILED in 2m02s on mac, merged onto base bbbbbbb' }, failed)
     assert_equal 'success', CI::Signoff.status(results['steps'][0], host: 'mac', base: BASE)['state']
+  end
+end
+
+class RefusalTest < Minitest::Test
+  def test_a_clean_toolchain_report_is_not_refused
+    assert_nil CI::Signoff.refusal('toolchain' => [], 'mismatches' => [])
+  end
+
+  def test_a_mismatch_is_refused_and_both_versions_are_named
+    message = CI::Signoff.refusal('toolchain' => [], 'mismatches' => ['xcode: found Xcode 26.3, the workflows pin Xcode 27.2'])
+    assert_includes message, 'refusing to sign off'
+    assert_includes message, 'found Xcode 26.3, the workflows pin Xcode 27.2'
+  end
+
+  def test_a_run_that_reported_no_toolchain_is_refused
+    refute_nil CI::Signoff.refusal({})
   end
 end
 
