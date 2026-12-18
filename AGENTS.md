@@ -8,6 +8,14 @@ Job history (what is collected, retention, GitHub access, data limits, where the
 
 The `tartelet` agent command, its control socket, the signed build (`scripts/build-app.sh`) and the shared test fakes: `.agents/memory/agent-cli.md`.
 
+## Local CI mode
+
+PR checks are the steps of `scripts/ci/steps.yml`, run by GitHub and by this Mac alike. While iterating, run
+`scripts/ci/pr --only <step,…>` (no posting). To sign off, run `scripts/ci/pr [PR]` with no `--only`: it labels the PR
+`ci:local` (remote PR jobs skip), runs every step on the head merged onto its base, and posts `signoff/<step>` statuses and
+one PR comment. Remove the label to bring the remote jobs back. Details, the parity check and the push trap for
+workflow edits: `.agents/memory/local-ci.md`.
+
 ## Traps
 
 - The runner tests in `Packages/VirtualMachine/Tests` execute the generated start command in a real local zsh or bash with stubbed `uname`, `curl`, `sudo`, `open` and `systemd-run`. That command ends with `sudo -n shutdown -h now`. A system `/etc/zshenv` that resets `PATH` (nix-darwin does) makes zsh use the host's real tools, so `GuestFixture` refuses to run unless every stub wins, under `-c` and under a shebang. Never weaken that check.
