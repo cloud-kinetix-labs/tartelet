@@ -5,8 +5,6 @@ require 'stringio'
 require_relative '../lib'
 
 class CITestCase < Minitest::Test
-  GATE = "github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'ci:local')"
-
   def setup
     @root = Dir.mktmpdir('ci-test-')
     FileUtils.mkdir_p(File.join(@root, '.github/workflows'))
@@ -17,7 +15,7 @@ class CITestCase < Minitest::Test
   end
 
   def list(steps:, not_mirrored: [], toolchain: [], runs_on: nil, pool: nil)
-    CI::List.new({ 'steps' => steps, 'not_mirrored' => not_mirrored, 'toolchain' => toolchain, 'pr_gate' => GATE,
+    CI::List.new({ 'steps' => steps, 'not_mirrored' => not_mirrored, 'toolchain' => toolchain,
                    'runs_on' => runs_on, 'pool' => pool }, 'steps.yml')
   end
 
@@ -39,8 +37,8 @@ end
 
 class ParityTest < CITestCase
   def test_covered_and_declared_steps_pass
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint'], ['Setup', 'brew install x']]],
-                      'Test' => [GATE, [['Test', 'scripts/ci/run --only test']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint'], ['Setup', 'brew install x']]],
+                      'Test' => [nil, [['Test', 'scripts/ci/run --only test']]] })
     l = list(steps: [step('lint'), step('test')], not_mirrored: [{ 'step' => 'a.yml › Lint › Setup', 'reason' => 'provisioning' }])
     assert_equal [], CI::Parity.check(@root, l)
   end
@@ -53,13 +51,13 @@ class ParityTest < CITestCase
   end
 
   def test_a_workflow_command_outside_the_list_fails_by_name
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint'], ['Sneak', 'make extra-check']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint'], ['Sneak', 'make extra-check']]] })
     problems = CI::Parity.check(@root, list(steps: [step('lint')]))
     assert_equal ['a.yml › Lint › Sneak: workflow step is neither a `scripts/ci/run` call nor declared in not_mirrored'], problems
   end
 
   def test_a_runner_call_with_extra_commands_is_not_coverage
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint && make more']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint && make more']]] })
     problems = CI::Parity.check(@root, list(steps: [step('lint')]))
     assert_includes problems, 'a.yml › Lint › Lint: workflow step is neither a `scripts/ci/run` call nor declared in not_mirrored'
     assert_includes problems, 'list step lint runs in no pull_request workflow'
@@ -71,56 +69,66 @@ class ParityTest < CITestCase
   end
 
   def test_a_runner_call_that_cannot_fail_its_job_fails_by_name
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint']]] })
     amend('a.yml', "run: scripts/ci/run --only lint\n", '        continue-on-error: true')
     assert_equal ['a.yml › Lint › Lint: `continue-on-error` lets a failing runner call pass'],
                  CI::Parity.check(@root, list(steps: [step('lint')]))
 
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint']]] })
     amend('a.yml', "runs-on: macos-15\n", '    continue-on-error: ${{ true }}')
     assert_equal ['a.yml › Lint: `continue-on-error` lets a failing runner call pass'],
                  CI::Parity.check(@root, list(steps: [step('lint')]))
 
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint']]] })
     amend('a.yml', "run: scripts/ci/run --only lint\n", "        if: github.actor == 'nobody'")
     assert_equal ['a.yml › Lint › Lint: its own `if:` can skip the runner call'],
                  CI::Parity.check(@root, list(steps: [step('lint')]))
 
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint']]] })
     amend('a.yml', "run: scripts/ci/run --only lint\n", '        continue-on-error: false')
     assert_equal [], CI::Parity.check(@root, list(steps: [step('lint')]))
   end
 
   def test_a_declaration_for_a_removed_step_fails
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run']]] })
     l = list(steps: [step('lint')], not_mirrored: [{ 'step' => 'a.yml › Lint › Gone', 'reason' => 'was setup' }])
     assert_equal ['not_mirrored names a.yml › Lint › Gone, which is not a run: step of any pull_request workflow'],
                  CI::Parity.check(@root, l)
   end
 
   def test_a_list_step_no_workflow_runs_fails
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint']]] })
     assert_equal ['list step test runs in no pull_request workflow'],
                  CI::Parity.check(@root, list(steps: [step('lint'), step('test')]))
   end
 
   def test_an_unknown_step_in_a_workflow_fails
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint,lnit']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint,lnit']]] })
     assert_equal ['a.yml › Lint › Lint: runs unknown list step(s) lnit'], CI::Parity.check(@root, list(steps: [step('lint')]))
   end
 
-  def test_a_pr_job_without_the_switch_fails
-    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run']]] })
-    assert_equal ['a.yml › Lint: its `if:` is not the ci:local label-event gate (pr_gate in scripts/ci/steps.yml)'],
+  def test_a_pr_job_with_its_own_if_fails_by_name
+    workflow('a.yml', { 'Lint' => ['always()', [['Lint', 'scripts/ci/run']]] })
+    assert_equal ['a.yml › Lint: its `if:` can skip the job and leave an earlier result standing'],
                  CI::Parity.check(@root, list(steps: [step('lint')]))
   end
 
+  def test_a_pr_trigger_on_label_events_fails_by_name
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run']]] },
+             trigger: "pull_request:\n    types: [opened, synchronize, reopened, labeled, unlabeled]")
+    assert_equal ['a.yml: pull_request runs on labeled, unlabeled; a label event starts a run whose skipped jobs replace ' \
+                  'earlier check results'],
+                 CI::Parity.check(@root, list(steps: [step('lint')]))
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run']]] }, trigger: "pull_request:\n    types: [opened, synchronize]")
+    assert_equal [], CI::Parity.check(@root, list(steps: [step('lint')]))
+  end
+
   def test_a_pr_job_on_another_image_than_the_pinned_one_fails
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run']]] }, runs_on: 'macos-15')
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run']]] }, runs_on: 'macos-15')
     assert_equal ['a.yml › Lint: runs-on is "macos-15", the image carrying the pinned toolchain is "xcode-27" ' \
                   '(runs_on in scripts/ci/steps.yml)'],
                  CI::Parity.check(@root, list(steps: [step('lint')], runs_on: 'xcode-27'))
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run']]] }, runs_on: 'xcode-27')
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run']]] }, runs_on: 'xcode-27')
     assert_equal [], CI::Parity.check(@root, list(steps: [step('lint')], runs_on: 'xcode-27'))
   end
 
@@ -143,8 +151,8 @@ class ParityTest < CITestCase
   end
 
   def test_a_routed_job_and_a_job_on_the_image_pass
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']], routed],
-                      'SignedAppBuild' => [GATE, [['Build', 'scripts/ci/run --only build']], 'img'] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint']], routed],
+                      'SignedAppBuild' => [nil, [['Build', 'scripts/ci/run --only build']], 'img'] })
     assert_equal [], CI::Parity.check(@root, pool_list)
   end
 
@@ -155,24 +163,24 @@ class ParityTest < CITestCase
       'label' => " && contains(github.event.pull_request.labels.*.name, 'ci:local')"
     }.each do |guard, clause|
       assert_includes want, clause, guard
-      workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']], routed(want.sub(clause, ''))],
-                        'Build' => [GATE, [['Build', 'scripts/ci/run --only build']], 'img'] })
+      workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint']], routed(want.sub(clause, ''))],
+                        'Build' => [nil, [['Build', 'scripts/ci/run --only build']], 'img'] })
       assert_equal ["a.yml › Lint: runs-on is not the ci:local pool routing (pool in scripts/ci/steps.yml): want #{want}"],
                    CI::Parity.check(@root, pool_list), "dropping the #{guard} clause"
     end
   end
 
   def test_a_routed_job_with_an_extra_clause_fails
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']],
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint']],
                                    routed(CI.routed_runs_on(POOL['labels'], 'img').sub('fromJSON(', 'fromJSON(true || '))],
-                      'Build' => [GATE, [['Build', 'scripts/ci/run --only build']], 'img'] })
+                      'Build' => [nil, [['Build', 'scripts/ci/run --only build']], 'img'] })
     assert_equal 1, CI::Parity.check(@root, pool_list).grep(/Lint: runs-on is not the ci:local pool routing/).size
   end
 
   def test_a_job_outside_the_pool_may_not_use_the_pool
     [routed, '[self-hosted, pool]'].each do |runs_on|
-      workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']], routed],
-                        'SignedAppBuild' => [GATE, [['Build', 'scripts/ci/run --only build']], runs_on] })
+      workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint']], routed],
+                        'SignedAppBuild' => [nil, [['Build', 'scripts/ci/run --only build']], runs_on] })
       problems = CI::Parity.check(@root, pool_list)
       assert_equal 1, problems.size, problems.inspect
       assert_match(/\Aa\.yml › SignedAppBuild: runs-on is .*, the image carrying the pinned toolchain is "img"/, problems.first)
@@ -180,7 +188,7 @@ class ParityTest < CITestCase
   end
 
   def test_a_pool_job_no_workflow_has_fails
-    workflow('a.yml', { 'Build' => [GATE, [['Build', 'scripts/ci/run']], 'img'] })
+    workflow('a.yml', { 'Build' => [nil, [['Build', 'scripts/ci/run']], 'img'] })
     assert_equal ['pool job Lint is no job of any pull_request workflow'], CI::Parity.check(@root, pool_list)
   end
 
@@ -192,17 +200,16 @@ class ParityTest < CITestCase
   end
 
   def test_workflows_without_a_pull_request_trigger_are_ignored
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run']]] })
     workflow('release.yml', { 'Ship' => [nil, [['Ship', 'make release']]] }, trigger: 'workflow_dispatch: {}')
     assert_equal [], CI::Parity.check(@root, list(steps: [step('lint')]))
   end
 
   def test_a_pull_request_target_workflow_is_checked_like_a_pull_request_one
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint']]] })
     workflow('target.yml', { 'Sneak' => [nil, [['Sneak', 'make extra-check']]] }, trigger: 'pull_request_target: {}')
-    workflow('list.yml', { 'Other' => [nil, [['Other', 'scripts/ci/run --only lint']]] }, trigger: '[pull_request_target]')
-    assert_equal ['list.yml › Other: its `if:` is not the ci:local label-event gate (pr_gate in scripts/ci/steps.yml)',
-                  'target.yml › Sneak: its `if:` is not the ci:local label-event gate (pr_gate in scripts/ci/steps.yml)',
+    workflow('list.yml', { 'Other' => ['always()', [['Other', 'scripts/ci/run --only lint']]] }, trigger: '[pull_request_target]')
+    assert_equal ['list.yml › Other: its `if:` can skip the job and leave an earlier result standing',
                   'target.yml › Sneak › Sneak: workflow step is neither a `scripts/ci/run` call nor declared in not_mirrored'],
                  CI::Parity.check(@root, list(steps: [step('lint')]))
   end
