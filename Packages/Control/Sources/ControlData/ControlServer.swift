@@ -19,6 +19,7 @@ public final class ControlServer: @unchecked Sendable {
     private let logger: Logger
     private let requestTimeout: Duration
     private let replyTimeout: Duration
+    private let answerLimit: Duration
     private let peerUID: @Sendable (Int32) -> uid_t?
     private let handle: Handler
     private let queue = DispatchQueue(label: "dk.shape.Tartelet.control")
@@ -32,6 +33,7 @@ public final class ControlServer: @unchecked Sendable {
         logger: Logger,
         requestTimeout: Duration = .seconds(5),
         replyTimeout: Duration = .seconds(30),
+        answerLimit: Duration = .seconds(600),
         peerUID: @escaping @Sendable (Int32) -> uid_t? = ControlServer.peerUID,
         handle: @escaping Handler
     ) {
@@ -39,6 +41,7 @@ public final class ControlServer: @unchecked Sendable {
         self.logger = logger
         self.requestTimeout = requestTimeout
         self.replyTimeout = replyTimeout
+        self.answerLimit = answerLimit
         self.peerUID = peerUID
         self.handle = handle
     }
@@ -219,11 +222,17 @@ private extension ControlServer {
             }
             answer.set(await handle(request))
         }
-        switch UnixSocket.wait(for: readEnd, orHangupOf: connection) {
+        switch UnixSocket.wait(for: readEnd, orHangupOf: connection, until: ContinuousClock.now.advanced(by: answerLimit)) {
         case .answered:
             _ = UnixSocket.writeAll(connection, answer.take())
         case .hungUp:
             task.cancel()
+        case .timedOut:
+            task.cancel()
+            _ = UnixSocket.writeAll(
+                connection,
+                ControlJSON.failure(.timedOut, code: "timedOut", message: "The app did not answer within \(answerLimit.components.seconds) s")
+            )
         }
         close(connection)
     }

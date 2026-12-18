@@ -270,6 +270,28 @@ final class ControlSocketTests: XCTestCase {
         XCTAssertLessThan(data.count, size, "the server stopped writing once the command had not read for longer than the limit")
     }
 
+    func testAHandlerThatNeverFinishesIsGivenUpOnAndItsConnectionAnswered() async throws {
+        let sawCancellation = Flag()
+        let neverFinishes: ControlServer.Handler = { _ in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            sawCancellation.raise()
+            return Data()
+        }
+        let server = ControlServer(socketPath: path, logger: SilentLogger(), answerLimit: .milliseconds(300), handle: neverFinishes)
+        servers.append(server)
+        XCTAssertEqual(server.start(), .listening)
+        let fd = try connectAndSend(["status"])
+        defer { close(fd) }
+        XCTAssertEqual(shutdown(fd, SHUT_WR), 0, "a half-closed command that keeps waiting must not pin the connection either")
+        guard case let .complete(data) = UnixSocket.read(fd, until: .now.advanced(by: .seconds(5)), limit: 1 << 12) else {
+            return XCTFail("the server answers a request it gave up on")
+        }
+        XCTAssertEqual((try json(String(decoding: data, as: UTF8.self))["error"] as? [String: Any])?["code"] as? String, "timedOut")
+        try await waitUntil("the handler is cancelled", timeout: .seconds(3)) { sawCancellation.isRaised }
+    }
+
     private func connectAndSend(_ argv: [String]) throws -> Int32 {
         let fd = UnixSocket.make()
         XCTAssertNil(UnixSocket.connect(fd, to: path))

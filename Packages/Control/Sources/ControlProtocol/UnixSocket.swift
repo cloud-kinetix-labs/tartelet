@@ -72,12 +72,14 @@ public enum UnixSocket {
     public enum Wake: Equatable {
         case answered
         case hungUp
+        case timedOut
     }
 
     /// Blocks until `signal` becomes readable or the peer of `connection` has closed it. A peer that only closed its
     /// sending side (`shutdown(SHUT_WR)`) still waits for its answer, and poll reports both the same way, so after end
     /// of input an empty write tells them apart: it fails with EPIPE only once the peer has closed the connection.
-    public static func wait(for signal: Int32, orHangupOf connection: Int32) -> Wake {
+    /// Gives up with `.timedOut` once `deadline` passes, so a handler that never finishes cannot hold the caller for good.
+    public static func wait(for signal: Int32, orHangupOf connection: Int32, until deadline: ContinuousClock.Instant) -> Wake {
         var descriptors = [
             pollfd(fd: signal, events: Int16(POLLIN), revents: 0),
             pollfd(fd: connection, events: Int16(POLLIN), revents: 0)
@@ -85,8 +87,13 @@ public enum UnixSocket {
         var buffer = [UInt8](repeating: 0, count: 256)
         var inputEnded = false
         while true {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else {
+                return .timedOut
+            }
             // Once input ended, the connection stays readable for good: look at it every tick instead of spinning.
-            if poll(&descriptors, inputEnded ? 1 : 2, inputEnded ? 100 : -1) < 0 {
+            let tick = Int32(min((remaining / .milliseconds(1)).rounded(.up), inputEnded ? 100 : Double(Int32.max)))
+            if poll(&descriptors, inputEnded ? 1 : 2, tick) < 0 {
                 if errno == EINTR {
                     continue
                 }
