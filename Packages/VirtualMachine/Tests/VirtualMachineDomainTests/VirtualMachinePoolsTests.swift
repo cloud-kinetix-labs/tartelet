@@ -76,7 +76,7 @@ final class VirtualMachinePoolsTests: XCTestCase {
 
         XCTAssertTrue(setup.pools.fleet(.macOS).isStarted)
         XCTAssertTrue(setup.pools.fleet(.linux).isStarted)
-        setup.pools.stopImmediately(.linux)
+        setup.pools.fleet(.linux).stopImmediately()
         try await waitUntil { !setup.pools.fleet(.linux).isStarted }
         try await waitUntil { await setup.admission.reservedSlots == ["mac-1"] }
         XCTAssertEqual(setup.host.running, ["mac-1"])
@@ -272,7 +272,7 @@ private struct PoolsSetup {
 
     func stopAll() {
         for pool in RunnerPool.allCases {
-            pools.stopImmediately(pool)
+            pools.fleet(pool).stopImmediately()
         }
     }
 }

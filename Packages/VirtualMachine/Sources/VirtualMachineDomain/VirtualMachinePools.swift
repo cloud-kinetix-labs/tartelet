@@ -59,10 +59,6 @@ public final class VirtualMachinePools {
     public func stop(_ pool: RunnerPool) {
         fleet(pool).stop()
     }
-
-    public func stopImmediately(_ pool: RunnerPool) {
-        fleet(pool).stopImmediately()
-    }
 }
 
 private extension VirtualMachinePools {
