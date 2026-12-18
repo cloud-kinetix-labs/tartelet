@@ -69,7 +69,7 @@ public struct JobHistoryLedger: Codable, Equatable, Sendable {
 
     /// Replaces stored attempts that share a repository and job ID, so re-imports never duplicate.
     public mutating func upsert(_ records: [JobRecord]) {
-        var byKey = Dictionary(jobs.map { (JobKey($0), $0) }, uniquingKeysWith: { _, new in new })
+        var byKey = Dictionary(jobs.map { (JobKey($0), $0) }) { _, new in new }
         for record in records {
             byKey[JobKey(record)] = record
         }

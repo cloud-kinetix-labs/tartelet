@@ -111,7 +111,10 @@ private extension AllocationContent {
         case let .reviewing(_, details):
             ReviewDetailsView(details: details, isWorking: isWorking, onCancel: { onAction(.cancel) }, onSave: { onAction(.save) })
         case let .saved(mix):
-            Text("Saved \(mix.macOS) macOS and \(mix.linux) Linux guests. Each pool uses its count at its next start, after the usual capacity check. Running guests were not touched.")
+            Text("""
+                Saved \(mix.macOS) macOS and \(mix.linux) Linux guests. Each pool uses its count at its next start, \
+                after the usual capacity check. Running guests were not touched.
+                """)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

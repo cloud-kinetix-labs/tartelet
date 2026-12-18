@@ -120,18 +120,18 @@ struct SampleFixture: Decodable {
 
     var jobsByRun: [Int: [GitHubWorkflowJob]] {
         Dictionary(uniqueKeysWithValues: runs.map { run in
-            (run.id, run.jobs.map {
+            (run.id, run.jobs.map { sample in
                 job(
-                    $0.id,
-                    run: $0.run_id,
-                    attempt: $0.run_attempt,
-                    status: $0.status,
-                    conclusion: $0.conclusion,
-                    created: $0.created_at,
-                    started: $0.started_at,
-                    completed: $0.completed_at,
-                    labels: $0.labels,
-                    runner: $0.runner_name
+                    sample.id,
+                    run: sample.run_id,
+                    attempt: sample.run_attempt,
+                    status: sample.status,
+                    conclusion: sample.conclusion,
+                    created: sample.created_at,
+                    started: sample.started_at,
+                    completed: sample.completed_at,
+                    labels: sample.labels,
+                    runner: sample.runner_name
                 )
             })
         })
