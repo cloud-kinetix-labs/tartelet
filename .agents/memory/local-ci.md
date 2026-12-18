@@ -24,6 +24,12 @@ one with `scripts/ci/run --only <step>`; `scripts/ci/pr` runs the whole list on 
   checksum-verified release into `~/Library/Caches/tartelet-ci` (CI: `$RUNNER_TEMP`). Xcode, Swift and xcodegen are
   not pinned by the workflows (macos-15 image default), so their versions are only reported, in the comment too.
 - Honour-based: GitHub Free enforces no required check.
+- A local pass is not a macos-15 pass: that image runs Xcode 16.4 / Swift 6.1.2 (2026-12-18), this Mac ran Xcode 27.2 /
+  Swift 6.4.2, and the workflows pin neither. Before trusting a signoff on compiler-sensitive changes, compare the
+  comment's Toolchain table with the remote job's `Toolchain:` lines.
+- A hosted `macos-15` job can wait for a runner for 15+ minutes and then be cancelled at exactly 15m02s with zero steps
+  (PR #1's `PackageTests`, run 50169059659). That is queue starvation, not a test failure: `gh api
+  repos/{owner}/{repo}/actions/jobs/<id>` shows an empty `runner_name`. Rerun it, or sign off locally.
 
 ## Changing the checks
 
