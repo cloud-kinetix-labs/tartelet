@@ -24,6 +24,8 @@ public struct ControlClient: Sendable {
     public var socketPath: String
     public var version: Version
     public var timeout: Duration
+    /// Replaceable so a test can present a socket that another user's process serves.
+    public var peerUID: @Sendable (Int32) -> uid_t? = UnixSocket.peerUID
 
     public init(socketPath: String, version: Version, timeout: Duration = .seconds(200)) {
         self.socketPath = socketPath
@@ -126,6 +128,10 @@ private extension ControlClient {
         defer { close(fd) }
         if let error = UnixSocket.connect(fd, to: socketPath) {
             return unreachable(error)
+        }
+        // The socket may sit in a folder others can write to, where another user could have bound the path first.
+        guard peerUID(fd) == getuid() else {
+            return .failure(.forbidden, code: "forbidden", message: "The control socket at \(socketPath) is served by another user, so nothing was sent to it")
         }
         // A refused connection is answered and closed before the request is read, so a failed write still reads the answer.
         let sent = UnixSocket.writeAll(fd, ControlJSON.line(request))

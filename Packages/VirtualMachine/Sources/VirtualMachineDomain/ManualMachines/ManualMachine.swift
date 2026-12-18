@@ -165,6 +165,8 @@ public enum ManualMachineError: LocalizedError, Equatable {
     case stopFailed(String)
     /// A launcher command outlasted its wait and was ended; the VM itself was left alone.
     case commandTimedOut(String)
+    /// A start or shutdown of this machine is already running, so a second one would act twice.
+    case inProgress(String)
     case clipboardCannotBeDisabled
 
     public var errorDescription: String? {
@@ -172,7 +174,7 @@ public enum ManualMachineError: LocalizedError, Equatable {
         case .libraryUnavailable:
             "The Tart library is not available"
         case let .invalidName(reason), let .unqualifiedSource(reason), let .unavailable(reason), let .refused(reason),
-             let .startFailed(reason), let .stopFailed(reason), let .commandTimedOut(reason):
+             let .startFailed(reason), let .stopFailed(reason), let .commandTimedOut(reason), let .inProgress(reason):
             reason
         case .clipboardCannotBeDisabled:
             "Not started: this Tart cannot be told to keep the clipboard private (no --no-clipboard). Update Tart to 2.x or later."

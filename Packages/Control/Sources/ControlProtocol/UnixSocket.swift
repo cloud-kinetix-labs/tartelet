@@ -38,6 +38,20 @@ public enum UnixSocket {
         return result == 0 ? nil : errno
     }
 
+    /// The user the process at the other end runs as, or nil when the system does not say.
+    public static func peerUID(_ fd: Int32) -> uid_t? {
+        var uid = uid_t()
+        var gid = gid_t()
+        return getpeereid(fd, &uid, &gid) == 0 ? uid : nil
+    }
+
+    /// Gives up on a write that waits longer than `timeout`, so a peer that never reads cannot hold a thread for good.
+    public static func limitWrites(_ fd: Int32, to timeout: Duration) {
+        let parts = timeout.components
+        var value = timeval(tv_sec: Int(parts.seconds), tv_usec: Int32(parts.attoseconds / 1_000_000_000_000))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &value, socklen_t(MemoryLayout<timeval>.size))
+    }
+
     public static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
         data.withUnsafeBytes { buffer in
             var offset = 0
@@ -52,6 +66,52 @@ public enum UnixSocket {
                 offset += written
             }
             return true
+        }
+    }
+
+    public enum Wake: Equatable {
+        case answered
+        case hungUp
+        case timedOut
+    }
+
+    /// Blocks until `signal` becomes readable or the peer of `connection` has closed it. A peer that only closed its
+    /// sending side (`shutdown(SHUT_WR)`) still waits for its answer, and poll reports both the same way, so after end
+    /// of input an empty write tells them apart: it fails with EPIPE only once the peer has closed the connection.
+    /// Gives up with `.timedOut` once `deadline` passes, so a handler that never finishes cannot hold the caller for good.
+    public static func wait(for signal: Int32, orHangupOf connection: Int32, until deadline: ContinuousClock.Instant) -> Wake {
+        var descriptors = [
+            pollfd(fd: signal, events: Int16(POLLIN), revents: 0),
+            pollfd(fd: connection, events: Int16(POLLIN), revents: 0)
+        ]
+        var buffer = [UInt8](repeating: 0, count: 256)
+        var inputEnded = false
+        while true {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else {
+                return .timedOut
+            }
+            // Once input ended, the connection stays readable for good: look at it every tick instead of spinning.
+            let tick = Int32(min((remaining / .milliseconds(1)).rounded(.up), inputEnded ? 100 : Double(Int32.max)))
+            if poll(&descriptors, inputEnded ? 1 : 2, tick) < 0 {
+                if errno == EINTR {
+                    continue
+                }
+                return .hungUp
+            }
+            if descriptors[0].revents != 0 {
+                return .answered
+            }
+            if !inputEnded, descriptors[1].revents != 0 {
+                let count = Darwin.read(connection, &buffer, buffer.count)
+                if count < 0, errno != EINTR, errno != EAGAIN {
+                    return .hungUp
+                }
+                inputEnded = count == 0
+            }
+            if inputEnded, Darwin.write(connection, buffer, 0) < 0, errno != EINTR, errno != EAGAIN {
+                return .hungUp
+            }
         }
     }
 

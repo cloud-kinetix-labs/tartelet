@@ -224,6 +224,57 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertEqual(world.manualAdmission.admittedSpecs.count, 2)
     }
 
+    func testAStartWhoseCommandWentAwayBeforeItRanChangesNothing() async throws {
+        let world = World()
+        world.launcher.add(.example())
+        try await world.manualMachines.addLauncher(.example())
+        let request = Task { await world.service.handle(ControlRequest(argv: ["vm", "start", "example-vm"])) }
+        request.cancel()
+        let data = await request.value
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual((reply["error"] as? [String: Any])?["code"] as? String, "cancelled")
+        XCTAssertEqual(world.manualAdmission.checks, 0, "not even the capacity check ran")
+        XCTAssertFalse(world.launcher.ran.contains(LauncherMachine.example().startCommand))
+    }
+
+    func testAStartWhoseCommandWentAwayDuringTheCapacityCheckLaunchesNothing() async throws {
+        let world = World()
+        world.launcher.add(.example())
+        try await world.manualMachines.addLauncher(.example())
+        world.manualAdmission.delay = .milliseconds(150)
+        let request = Task { await world.service.handle(ControlRequest(argv: ["vm", "start", "example-vm"])) }
+        while world.manualAdmission.checks == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        request.cancel()
+        let data = await request.value
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual((reply["error"] as? [String: Any])?["code"] as? String, "cancelled")
+        XCTAssertFalse(world.launcher.ran.contains(LauncherMachine.example().startCommand), "the start command must not run later")
+        XCTAssertEqual(world.manualAdmission.held, [], "the reservation is given back")
+        let listing = try await world.launcherListing()
+        XCTAssertEqual(listing["state"] as? String, "stopped")
+    }
+
+    func testASecondStartOfAVMThatIsStartingIsRefusedByName() async throws {
+        let world = World()
+        world.launcher.add(.example())
+        try await world.manualMachines.addLauncher(.example())
+        world.manualAdmission.delay = .milliseconds(150)
+        let first = Task { await world.service.handle(ControlRequest(argv: ["vm", "start", "example-vm"])) }
+        while world.manualAdmission.checks == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let second = try await world.run("vm", "start", "example-vm")
+        XCTAssertEqual(second["exit"] as? Int, 1)
+        let error = try XCTUnwrap(second["error"] as? [String: Any])
+        XCTAssertEqual(error["code"] as? String, "inProgress")
+        XCTAssertTrue((error["message"] as? String ?? "").hasPrefix("example-vm: It is already starting"))
+        _ = await first.value
+        XCTAssertEqual(world.manualAdmission.checks, 1, "the second start never reached the capacity check")
+        XCTAssertEqual(world.launcher.ran.filter { $0 == LauncherMachine.example().startCommand }.count, 1)
+    }
+
     func testVMStopWaitsForStoppedAndReportsAStuckOrHungStopByName() async throws {
         let world = World()
         let vm = world.launcher.add(.example(), status: "running (pid 7)")

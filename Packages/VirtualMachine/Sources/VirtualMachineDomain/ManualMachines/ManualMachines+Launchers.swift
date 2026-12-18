@@ -91,13 +91,17 @@ extension ManualMachines {
 
     /// Reserves capacity for the configured size, runs the start command, and waits, bounded, for the status command to
     /// say running. A refusal or a failed command ends with nothing reserved and nothing started by Tartelet.
-    func startLauncher(_ launcher: LauncherMachine) async throws {
+    func startLauncher(_ launcher: LauncherMachine, abandoned: () -> Bool) async throws {
         let id = launcher.id
         transitions[id] = .starting
         update(id) { $0.state = .starting }
         let claim: AdmissionClaim
         do {
             claim = try await admission.admitNow(slot: launcher.slot, spec: launcher.spec)
+            if abandoned() {
+                await admission.release(claim)
+                throw CancellationError()
+            }
         } catch {
             transitions[id] = nil
             await readStates()
@@ -185,7 +189,8 @@ extension ManualMachines {
         } catch LauncherCommandError.timedOut {
             throw ManualMachineError.commandTimedOut(
                 "The \(role) command of \(launcher.name) did not finish within \(timeout.components.seconds) s and "
-                    + "was ended. The VM itself was not touched; check its status."
+                    + "was ended. Tartelet signals only that command, but a launcher that runs the VM as its own child ends "
+                    + "the VM with it; check its status."
             )
         } catch {
             throw ManualMachineError.unavailable(

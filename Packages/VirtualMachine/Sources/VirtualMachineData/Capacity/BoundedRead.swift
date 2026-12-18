@@ -22,6 +22,20 @@ func boundedRead<Value>(_ timeout: HostReadTimedOut, _ operation: @escaping () a
     }
 }
 
+/// A file system call can block on a volume behind a macOS prompt. It runs on one serial queue, off the concurrency
+/// pool, so a stuck call holds one thread however often a read is repeated; later calls wait and time out by name.
+func boundedFileRead<Value>(_ timeout: HostReadTimedOut, _ body: @escaping () -> Value) async throws -> Value {
+    try await boundedRead(timeout) {
+        await withCheckedContinuation { continuation in
+            fileReadQueue.async {
+                continuation.resume(returning: body())
+            }
+        }
+    }
+}
+
+private let fileReadQueue = DispatchQueue(label: "VirtualMachineData.fileReads", qos: .utility)
+
 /// Resumes a bounded read once, with whichever of the read and its timer finishes first, then cancels the other.
 private final class BoundedRead<Value>: @unchecked Sendable {
     private let lock = NSLock()

@@ -152,8 +152,12 @@ module CI
         end
       end
 
+      # A declaration names a step by its name, so a second step of that name would be excused by it too.
+      run_steps.each_with_object(Hash.new(0)) { |key, counts| counts[key] += 1 }.each do |key, count|
+        problems << "#{key}: #{count} workflow steps have this name, so a not_mirrored entry cannot name one" if count > 1
+      end
       declared = list.not_mirrored.map { |d| d['step'] }
-      (run_steps - declared).each do |key|
+      (run_steps.uniq - declared).each do |key|
         problems << "#{key}: workflow step is neither a `scripts/ci/run` call nor declared in not_mirrored"
       end
       (declared - run_steps).each do |key|
@@ -216,11 +220,37 @@ module CI
     Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
 
-  def self.capture(env, command, chdir:)
-    out = IO.popen(env, BASH + [command], chdir: chdir, err: %i[child out], &:read)
-    [out.to_s.strip, $?.success?]
+  # How long a version probe may run. It runs outside any step's limit, so a hung `xcodebuild -version` would otherwise
+  # hold the job until the runner's own cap.
+  PROBE_TIMEOUT = 60
+
+  # Runs a probe in its own process group and returns its trimmed output and whether it succeeded. One that outlasts
+  # `timeout` is stopped with everything it started and reported as failed.
+  def self.capture(env, command, chdir:, timeout: PROBE_TIMEOUT)
+    reader, writer = IO.pipe
+    pid = Process.spawn(env, *BASH, command, chdir: chdir, out: writer, err: writer, in: File::NULL, pgroup: true)
+    writer.close
+    output = +''
+    pump = Thread.new { output << reader.read }
+    waiter = Process.detach(pid)
+    timed_out = waiter.join(timeout).nil?
+    if timed_out
+      signal_group(pid, 'TERM')
+      signal_group(pid, 'KILL') unless waiter.join(10)
+      waiter.join
+    end
+    pump.join(5) || reader.close
+    return ["`#{command}` did not finish within #{timeout} s", false] if timed_out
+
+    [output.strip, waiter.value.success?]
   rescue SystemCallError => e
     [e.message, false]
+  end
+
+  def self.signal_group(pid, signal)
+    Process.kill(signal, -pid)
+  rescue Errno::ESRCH, Errno::EPERM
+    nil
   end
 
   class Runner
@@ -279,7 +309,7 @@ module CI
         FileUtils.mkdir_p(dest)
         archive = File.join(dest, File.basename(tool.install.fetch('url')))
         @out.puts "Installing #{tool.name} #{tool.pinned}"
-        system('curl', '-fsSL', tool.install.fetch('url'), '-o', archive) || raise(Error, "#{tool.name}: download failed")
+        system('curl', '-fsSL', '--max-time', '300', tool.install.fetch('url'), '-o', archive) || raise(Error, "#{tool.name}: download failed")
         actual = Digest::SHA256.file(archive).hexdigest
         raise Error, "#{tool.name}: checksum #{actual} is not the pinned #{sha}" unless actual == sha
 
