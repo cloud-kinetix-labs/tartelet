@@ -51,14 +51,16 @@ final class SlotRig {
     static let lab = "/Volumes/Lab/tart-home"
 
     let world = World()
-    let socket = "/tmp/tt-slots-\(UUID().uuidString.prefix(8)).sock"
+    let socket: String
     let qa: FakeLauncherHost.Machine
     private var server: ControlServer?
     /// The simulated pool's macOS guests; the host counts them with every running role.
     var poolRunning = 0
     var outsideGuests = 0
 
-    init() async throws {
+    init(socket: String = "/tmp/tt-slots-\(UUID().uuidString.prefix(8)).sock", retryAfter: TimeInterval = 60) async throws {
+        self.socket = socket
+        world.slotRetryAfter = retryAfter
         let world = world
         world.host.libraries = [world.selectedLibrary: ["base": .stopped], Self.lab: ["lab-2": .running]]
         world.host.running = [ManualMachineID(library: Self.lab, name: "lab-2")]
@@ -121,6 +123,15 @@ final class SlotRig {
     /// The pool applies whatever plan is saved, keeping `running` guests.
     func poolApplies(running: Int) throws {
         let plan = try FileSlotStore(directory: world.slotsFolder).loadPlan()
+        try report(applied: plan?.generation ?? 0, running: running)
+    }
+
+    /// One step of a pool that obeys the plan: a job above the plan finishes, or a free pool seat fills.
+    func poolFollowsThePlan() throws {
+        let plan = try FileSlotStore(directory: world.slotsFolder).loadPlan()
+        let cap = plan?.externalPool.macOS ?? 0
+        let room = max(0, 2 - (hostMacOSGuests - poolRunning))
+        let running = poolRunning > cap ? poolRunning - 1 : min(cap, room, poolRunning + 1)
         try report(applied: plan?.generation ?? 0, running: running)
     }
 

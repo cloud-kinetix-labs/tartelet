@@ -39,7 +39,8 @@ final class SlotCommandScenarioTests: XCTestCase {
             let takesDryRun = flags.contains("--dry-run")
             XCTAssertEqual(takesDryRun, command["writes"] as? Bool, "every write, and only a write, takes --dry-run: \(name)")
         }
-        let vm = try XCTUnwrap((slots.first { $0["words"] as? [String] == ["slots", "set"] }?["flags"] as? [[String: Any]])?.first { $0["name"] as? String == "--vm" })
+        let setFlags = slots.first { $0["words"] as? [String] == ["slots", "set"] }?["flags"] as? [[String: Any]]
+        let vm = try XCTUnwrap(setFlags?.first { $0["name"] as? String == "--vm" })
         XCTAssertEqual(vm["kind"] as? String, "string")
         XCTAssertEqual(vm["repeatable"] as? Bool, true)
         XCTAssertTrue((schema.result["exits"] as? [[String: Any]] ?? []).contains { $0["code"] as? Int == 3 })

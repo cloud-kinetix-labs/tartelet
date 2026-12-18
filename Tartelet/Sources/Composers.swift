@@ -110,7 +110,7 @@ enum Composers {
 
     /// How the Mac's two macOS seats are split between an external runner pool and role VMs. The app keeps the plan in
     /// Slots/, carries it out on role VMs only, and the external pool reads the plan and reports back in the same folder.
-    @MainActor static let slotController = SlotController(
+    @MainActor static let slotController: SlotController = SlotController(
         store: FileSlotStore(directory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Slots")),
         manualMachines: manualMachines,
         macOSGuests: {

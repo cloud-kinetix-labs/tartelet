@@ -139,10 +139,12 @@ final class World {
     var macOSGuests: @MainActor () -> Int? = { 0 }
     var ownPoolSeats = 0
     var clock = Date(timeIntervalSince1970: 1_800_000_000)
+    /// Read once, when `slots` is first used.
+    var slotRetryAfter: TimeInterval = 60
     private(set) lazy var slots = SlotController(
         store: FileSlotStore(directory: slotsFolder), manualMachines: manualMachines,
         macOSGuests: { [weak self] in self?.macOSGuests() }, ownPoolSeats: { [weak self] in self?.ownPoolSeats ?? 0 },
-        now: { [weak self] in self?.clock ?? .distantPast }
+        now: { [weak self] in self?.clock ?? .distantPast }, retryAfter: slotRetryAfter
     )
     private(set) lazy var service = ControlService(
         app: app, settingsStore: settings, pools: pools, manualMachines: manualMachines, jobHistory: history,
