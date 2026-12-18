@@ -84,12 +84,22 @@ module LocalPR
 
       puts "PR ##{pr['number']} has no #{CI::LIST_PATH}: using this checkout's list and runner"
     end
-    switch_to_local(pr, head) if signoff
+    runner = own_list ? File.join(ROOT, 'scripts/ci/run') : File.join(worktree, 'scripts/ci/run')
+    base_args = own_list ? ['--list-file', File.join(ROOT, CI::LIST_PATH)] : []
+    if signoff
+      # Refuse before the PR is touched: a mismatched compiler must not cost the PR its remote checks either.
+      checked_path = File.join(Dir.mktmpdir('ci-local-toolchain-'), 'toolchain.json')
+      system(runner, *base_args, '--toolchain', '--results', checked_path, chdir: worktree)
+      refusal = CI::Signoff.refusal(File.file?(checked_path) ? JSON.parse(File.read(checked_path)) : {})
+      if refusal
+        warn "error: PR ##{pr['number']}: #{refusal}\nNothing was posted, labelled or cancelled."
+        return 3
+      end
+      switch_to_local(pr, head)
+    end
 
     results_path = File.join(Dir.mktmpdir('ci-local-results-'), 'results.json')
-    runner = own_list ? File.join(ROOT, 'scripts/ci/run') : File.join(worktree, 'scripts/ci/run')
-    args = ['--results', results_path]
-    args += ['--list-file', File.join(ROOT, CI::LIST_PATH)] if own_list
+    args = [*base_args, '--results', results_path]
     args += ['--only', options[:only].join(',')] if options[:only]
     started = Time.now.utc
     system(runner, *args, chdir: worktree)
@@ -97,7 +107,11 @@ module LocalPR
     raise CI::Error, "the runner stopped without results (exit #{$?.exitstatus || $?.termsig}); see above" unless File.file?(results_path)
 
     results = JSON.parse(File.read(results_path))
-    return 3 unless results['mismatches'].empty?
+    refusal = CI::Signoff.refusal(results)
+    if refusal
+      warn "error: PR ##{pr['number']}: #{refusal}"
+      return 3
+    end
 
     if signoff
       list = CI::List.load(File.join(worktree, CI::LIST_PATH))
@@ -140,8 +154,7 @@ module LocalPR
 
   def post_signoff(pr, head, base, results, list, started)
     macos = sh('sw_vers', '-productVersion', allow_fail: true)
-    body = CI::Signoff.comment(pr: pr, head: head, base: base, results: results, list: list, started: started,
-                               host: host, macos: macos)
+    body = CI::Signoff.comment(pr: pr, head: head, base: base, results: results, list: list, started: started, macos: macos)
     existing = sh('gh', 'api', '--paginate', "repos/{owner}/{repo}/issues/#{pr['number']}/comments",
                   '--jq', ".[] | select(.body | startswith(\"#{CI::Signoff::MARKER}\")) | .id").lines.map(&:strip).reject(&:empty?)
     payload = JSON.generate('body' => body)
@@ -152,7 +165,7 @@ module LocalPR
               end
     puts "\n#{existing.empty? ? 'Posted' : 'Updated'} signoff comment: #{comment['html_url']}"
     results['steps'].each do |step|
-      status = CI::Signoff.status(step, host: host, base: base)
+      status = CI::Signoff.status(step, base: base)
       sh('gh', 'api', '-X', 'POST', "repos/{owner}/{repo}/statuses/#{head}", '-f', "state=#{status['state']}",
          '-f', "context=#{status['context']}", '-f', "description=#{status['description']}",
          '-f', "target_url=#{comment['html_url']}")
@@ -160,9 +173,6 @@ module LocalPR
     end
   end
 
-  def host
-    @host ||= sh('scutil', '--get', 'LocalHostName', allow_fail: true).then { |h| h.empty? ? sh('hostname', '-s') : h }
-  end
 end
 
 begin

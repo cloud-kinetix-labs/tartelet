@@ -15,7 +15,7 @@ jobs:
       github.event_name != 'pull_request' ||
       (!contains(github.event.pull_request.labels.*.name, 'ci:local') &&
       ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'ci:local'))
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,7 +28,7 @@ jobs:
       github.event_name != 'pull_request' ||
       (!contains(github.event.pull_request.labels.*.name, 'ci:local') &&
       ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'ci:local'))
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - name: Checkout
         uses: actions/checkout@v4

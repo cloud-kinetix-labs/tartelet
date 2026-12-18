@@ -18,10 +18,10 @@ module CI
   class Error < StandardError; end
 
   Step = Struct.new(:name, :run, :timeout_minutes, :tools)
-  Tool = Struct.new(:name, :pinned, :version_command, :install, :unpinned)
+  Tool = Struct.new(:name, :pinned, :version_command, :install, :unpinned, :developer_dir)
 
   class List
-    attr_reader :path, :steps, :tools, :not_mirrored, :pr_gate
+    attr_reader :path, :steps, :tools, :not_mirrored, :pr_gate, :runs_on
 
     def self.load(path)
       raise Error, "no step list at #{path}" unless File.file?(path)
@@ -32,8 +32,10 @@ module CI
     def initialize(data, path)
       @path = path
       @tools = Array(data['toolchain']).map do |t|
-        Tool.new(t.fetch('name'), t['pinned']&.to_s, t.fetch('version_command'), t['install'], t['unpinned'])
+        Tool.new(t.fetch('name'), t['pinned']&.to_s, t.fetch('version_command'), t['install'], t['unpinned'],
+                 t['developer_dir'])
       end
+      @runs_on = data['runs_on']
       @steps = Array(data['steps']).map do |s|
         Step.new(s.fetch('name'), s.fetch('run'), Float(s.fetch('timeout_minutes')), Array(s['tools']))
       end
@@ -89,6 +91,10 @@ module CI
         (workflow['jobs'] || {}).each do |job_id, job|
           if list.pr_gate && squash(job['if']) != squash(list.pr_gate)
             problems << "#{base} › #{job_id}: its `if:` is not the ci:local switch (pr_gate in #{LIST_PATH})"
+          end
+          if list.runs_on && job['runs-on'] != list.runs_on
+            problems << "#{base} › #{job_id}: runs-on is #{job['runs-on'].inspect}, " \
+                        "the image carrying the pinned toolchain is #{list.runs_on.inspect} (runs_on in #{LIST_PATH})"
           end
           Array(job['steps']).each_with_index do |step, index|
             next unless step['run']
@@ -177,15 +183,22 @@ module CI
     end
 
     # Returns the process exit status: 0 all passed, 1 a step failed, 3 the toolchain check failed.
-    def run
+    # toolchain_only stops after that check, so a signoff can refuse before it changes anything on the PR.
+    def run(toolchain_only: false)
       work = ENV['RUNNER_TEMP'] ? Dir.mktmpdir('ci-work-', ENV['RUNNER_TEMP']) : Dir.mktmpdir('tartelet-ci-')
       env = { 'CI_WORK' => work, 'PATH' => provision.map { |dir| "#{dir}:" }.join + ENV.fetch('PATH') }
+      developer_dir = needed_tools.map(&:developer_dir).compact.find { |dir| File.directory?(dir) }
+      env['DEVELOPER_DIR'] = developer_dir if developer_dir
       toolchain, mismatches = check_toolchain(env)
-      print_toolchain(toolchain)
+      print_toolchain(toolchain, developer_dir)
       unless mismatches.empty?
         mismatches.each { |m| @out.puts(@github ? "::error::toolchain mismatch: #{m}" : "toolchain mismatch: #{m}") }
         write_results(toolchain: toolchain, mismatches: mismatches, steps: [])
         return 3
+      end
+      if toolchain_only
+        write_results(toolchain: toolchain, mismatches: [], steps: [])
+        return 0
       end
 
       started = CI.monotonic
@@ -253,12 +266,13 @@ module CI
       [report, mismatches]
     end
 
-    def print_toolchain(report)
+    def print_toolchain(report, developer_dir)
       @out.puts 'Toolchain:'
       report.each do |t|
         pin = t['pinned'] ? "pinned #{t['pinned']}" : 'not pinned'
         @out.puts "  #{t['name'].ljust(10)} #{(t['version'] || 'not found').ljust(44)} #{pin}"
       end
+      @out.puts "  DEVELOPER_DIR #{developer_dir}" if developer_dir
     end
 
     def run_step(step, index, env, work)
@@ -352,14 +366,24 @@ module CI
     ICON = { 'pass' => '✅', 'fail' => '❌', 'timeout' => '⏱️' }.freeze
     VERB = { 'pass' => 'passed', 'fail' => 'FAILED', 'timeout' => 'TIMED OUT' }.freeze
 
-    def self.status(step, host:, base:)
-      description = "#{VERB.fetch(step['status'])} in #{CI.format_duration(step['seconds'])} on #{host}, " \
+    # Why this run must not be signed off, or nil. The runner stops before any step when a tool differs from its
+    # pin; a signoff re-reads that verdict so a green status can never rest on another compiler.
+    def self.refusal(results)
+      return nil if results.key?('toolchain') && Array(results['mismatches']).empty?
+
+      reasons = Array(results['mismatches'])
+      reasons = ['the run reported no toolchain'] if reasons.empty?
+      "refusing to sign off: the toolchain here is not the pinned one:\n#{reasons.map { |r| "  #{r}" }.join("\n")}"
+    end
+
+    def self.status(step, base:)
+      description = "#{VERB.fetch(step['status'])} in #{CI.format_duration(step['seconds'])} locally, " \
                     "merged onto base #{base[0, 7]}"
       { 'state' => step['status'] == 'pass' ? 'success' : 'failure', 'context' => "signoff/#{step['name']}",
         'description' => description[0, 140] }
     end
 
-    def self.comment(pr:, head:, base:, results:, list:, started:, host:, macos:)
+    def self.comment(pr:, head:, base:, results:, list:, started:, macos:)
       steps = results['steps']
       failed = steps.reject { |s| s['status'] == 'pass' }
       headline = failed.empty? ? '✅ all steps passed' : "❌ failed: #{failed.map { |s| s['name'] }.join(', ')}"
@@ -367,7 +391,7 @@ module CI
         MARKER,
         "## Local CI signoff: #{headline}",
         '',
-        "Ran on **#{host}** (macOS #{macos}), started #{started.strftime('%Y-%m-%d %H:%M UTC')}, " \
+        "Ran on a local Mac (macOS #{macos}), started #{started.strftime('%Y-%m-%d %H:%M UTC')}, " \
         "#{CI.format_duration(results['total_seconds'])} in all, by `scripts/ci/pr`.",
         "Tested head `#{head[0, 7]}` merged onto base `#{pr['baseRefName']}` @ `#{base[0, 7]}`, " \
         "the same merge GitHub's `pull_request` checkout tests. Statuses: `signoff/<step>` on `#{head[0, 7]}`.",
