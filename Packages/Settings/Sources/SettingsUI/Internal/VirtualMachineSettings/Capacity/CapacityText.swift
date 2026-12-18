@@ -134,7 +134,7 @@ enum CapacityText {
         case let .fits(linux, limit):
             let best = L10n.Settings.Capacity.bestFit(counts(macOS: macOSCount, linux: linux))
             let needed = estimate.usage(macOSCount: macOSCount, linuxCount: linux)
-            return best + " " + next(limit, neededAtFit: { resource in needed.first { $0.resource == resource }?.needed ?? 0 })
+            return best + " " + next(limit) { resource in needed.first { $0.resource == resource }?.needed ?? 0 }
         case let .macOSDoesNotFit(shortfalls):
             return L10n.Settings.Capacity.macosDoesNotFit(shortfalls.map(shortfall).joined(separator: " "))
         case let .templateMissing(pool):
