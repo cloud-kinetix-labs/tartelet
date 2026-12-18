@@ -61,7 +61,10 @@ final class ControlSocketTests: XCTestCase {
     }
 
     func testTheAppsExitCodeIsTheCommandsExitCode() async throws {
-        XCTAssertEqual(server(handle: { _ in ControlJSON.failure(.refused, code: "unavailable", message: "Host capacity could not be read") }).start(), .listening)
+        let refuse: ControlServer.Handler = { _ in
+            ControlJSON.failure(.refused, code: "unavailable", message: "Host capacity could not be read")
+        }
+        XCTAssertEqual(server(handle: refuse).start(), .listening)
         let result = await run("capacity")
         XCTAssertEqual(result.exit, 1)
         XCTAssertEqual(result.stderr, "Host capacity could not be read\n")
@@ -129,7 +132,8 @@ final class ControlSocketTests: XCTestCase {
     }
 
     func testAnotherUsersConnectionIsRefused() async throws {
-        XCTAssertEqual(server(peerUID: { _ in getuid() + 1 }).start(), .listening)
+        let anotherUser: @Sendable (Int32) -> uid_t? = { _ in getuid() + 1 }
+        XCTAssertEqual(server(peerUID: anotherUser).start(), .listening)
         let result = await run("status")
         XCTAssertEqual(result.exit, 77)
         XCTAssertEqual((try json(result.stdout)["error"] as? [String: Any])?["code"] as? String, "forbidden")
@@ -168,10 +172,11 @@ final class ControlSocketTests: XCTestCase {
     }
 
     func testASlowAnswerTimesOutNamingTheKeychain() async throws {
-        XCTAssertEqual(server(handle: { _ in
+        let answerSlowly: ControlServer.Handler = { _ in
             try? await Task.sleep(for: .seconds(3))
             return ControlJSON.line(ControlReply(app: nil, result: Empty()))
-        }).start(), .listening)
+        }
+        XCTAssertEqual(server(handle: answerSlowly).start(), .listening)
         let result = await run("status", timeout: .milliseconds(300))
         XCTAssertEqual(result.exit, 75)
         XCTAssertTrue(result.stderr.contains("Keychain"))
@@ -192,6 +197,9 @@ final class ControlSocketTests: XCTestCase {
         XCTAssertEqual(bundled.socketPath, ControlSocket.path(bundleIdentifier: "dk.shape.Tartelet.copy"))
         XCTAssertEqual(bundled.version, .init(version: "0.13.0", build: "5"))
         XCTAssertEqual(ControlClient(environment: [ControlSocket.environmentKey: path], executableURL: link).socketPath, path)
-        XCTAssertEqual(ControlClient(environment: [:], executableURL: URL(fileURLWithPath: "/usr/local/bin/tartelet")).socketPath, ControlSocket.path(bundleIdentifier: "dk.shape.Tartelet"))
+        XCTAssertEqual(
+            ControlClient(environment: [:], executableURL: URL(fileURLWithPath: "/usr/local/bin/tartelet")).socketPath,
+            ControlSocket.path(bundleIdentifier: "dk.shape.Tartelet")
+        )
     }
 }

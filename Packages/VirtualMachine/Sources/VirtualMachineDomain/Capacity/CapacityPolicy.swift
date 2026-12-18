@@ -169,10 +169,6 @@ public struct CapacityPolicy: Equatable, Sendable {
         self.swapGrowthAllowanceBytes = swapGrowthAllowanceBytes
     }
 
-    public func estimate(_ snapshot: HostSnapshot, committed: [ManagedGuest], proposed: [GuestSpec]) -> CapacityDecision {
-        evaluate(snapshot, committed: committed, proposed: proposed)
-    }
-
     /// Holds that do not depend on how many guests are proposed.
     public func conditions(_ snapshot: HostSnapshot) -> [CapacityHoldReason] {
         var reasons: [CapacityHoldReason] = []

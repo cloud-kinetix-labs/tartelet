@@ -103,7 +103,6 @@ private extension VirtualMachineFleet {
     private static let maximumRetryDelay: Duration = .seconds(300)
 
     private final class Slot {
-        let id = UUID()
         var task: Task<(), Never>?
         var hasGuest = false
         var isAdmitting = false

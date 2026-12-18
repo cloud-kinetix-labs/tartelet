@@ -57,6 +57,13 @@ public struct GitHubActionsRunnerSSHConnectionHandler: VirtualMachineSSHConnecti
             logger.error("Not starting a runner: \(error.localizedDescription)")
             throw error
         }
+        let startScript = try await makeStartScript(for: guest, on: virtualMachine)
+        try await launch(startScript, on: guest, named: virtualMachine.name, through: connection)
+        logger.info("Started the runner on the \(guest) guest \(virtualMachine.name)")
+        didLaunchRunner(virtualMachine.name)
+    }
+
+    private func makeStartScript(for guest: GitHubActionsRunnerGuest, on virtualMachine: VirtualMachine) async throws -> GitHubActionsRunnerStartScript {
         let runnerURL = try await getRunnerURL()
         let appAccessToken = try await client.getAppAccessToken(runnerScope: configuration.runnerScope)
         let runnerDownloadURL = try await client.getRunnerDownloadURL(
@@ -68,7 +75,7 @@ public struct GitHubActionsRunnerSSHConnectionHandler: VirtualMachineSSHConnecti
             with: appAccessToken,
             runnerScope: configuration.runnerScope
         )
-        let startScript = GitHubActionsRunnerStartScript(
+        return GitHubActionsRunnerStartScript(
             guest: guest,
             downloadURL: runnerDownloadURL,
             runnerURL: runnerURL,
@@ -79,6 +86,14 @@ public struct GitHubActionsRunnerSSHConnectionHandler: VirtualMachineSSHConnecti
             disableUpdates: configuration.runnerDisableUpdates,
             disableDefaultLabels: configuration.runnerDisableDefaultLabels
         )
+    }
+
+    private func launch(
+        _ startScript: GitHubActionsRunnerStartScript,
+        on guest: GitHubActionsRunnerGuest,
+        named name: String,
+        through connection: SSHConnection
+    ) async throws {
         let output: String
         do {
             output = try await connection.executeCommandReturningOutput(
@@ -89,20 +104,14 @@ public struct GitHubActionsRunnerSSHConnectionHandler: VirtualMachineSSHConnecti
             throw CancellationError()
         } catch {
             // The SSH client throws when the launch command exits non-zero.
-            logger.error("The \(guest) guest \(virtualMachine.name) could not start the runner: \(error.localizedDescription)")
-            throw GitHubActionsRunnerSSHConnectionHandlerError.launchNotAcknowledged(
-                virtualMachineName: virtualMachine.name
-            )
+            logger.error("The \(guest) guest \(name) could not start the runner: \(error.localizedDescription)")
+            throw GitHubActionsRunnerSSHConnectionHandlerError.launchNotAcknowledged(virtualMachineName: name)
         }
         let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         guard lines.last == GitHubActionsRunnerStartScript.launchAcknowledgement else {
-            logger.error("The \(guest) guest \(virtualMachine.name) did not confirm that the runner started")
-            throw GitHubActionsRunnerSSHConnectionHandlerError.launchNotAcknowledged(
-                virtualMachineName: virtualMachine.name
-            )
+            logger.error("The \(guest) guest \(name) did not confirm that the runner started")
+            throw GitHubActionsRunnerSSHConnectionHandlerError.launchNotAcknowledged(virtualMachineName: name)
         }
-        logger.info("Started the runner on the \(guest) guest \(virtualMachine.name)")
-        didLaunchRunner(virtualMachine.name)
     }
 
     private func runnerName(for virtualMachine: VirtualMachine) -> String {

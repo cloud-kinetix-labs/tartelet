@@ -13,7 +13,7 @@ import XCTest
 @MainActor
 final class CapacityReviewSheetTests: XCTestCase {
     private var suiteName = ""
-    private var defaults: UserDefaults!
+    private var defaults: UserDefaults?
     private var windows: [NSWindow] = []
 
     override func setUp() {
@@ -25,7 +25,7 @@ final class CapacityReviewSheetTests: XCTestCase {
     override func tearDown() {
         windows.forEach { $0.close() }
         windows = []
-        defaults.removePersistentDomain(forName: suiteName)
+        defaults?.removePersistentDomain(forName: suiteName)
         super.tearDown()
     }
 
@@ -47,7 +47,7 @@ final class CapacityReviewSheetTests: XCTestCase {
     }
 
     func testVirtualMachinesTabRendersAtTheSettingsWindowSize() throws {
-        let store = AppStorageSettingsStore(userDefaults: defaults)
+        let store = AppStorageSettingsStore(userDefaults: try XCTUnwrap(defaults))
         store[pool: .macOS, \.virtualMachine] = .virtualMachine("example-mac")
         store[pool: .linux, \.virtualMachine] = .virtualMachine("example-linux")
         store[pool: .macOS, \.numberOfVirtualMachines] = 2
@@ -73,7 +73,7 @@ final class CapacityReviewSheetTests: XCTestCase {
 
     /// Drives the sheet the app builds with in-process key events: no accessibility, no real cursor.
     func testReturnInTheAllocationReviewSavesBothCountsAndNothingElse() async throws {
-        let store = AppStorageSettingsStore(userDefaults: defaults)
+        let store = AppStorageSettingsStore(userDefaults: try XCTUnwrap(defaults))
         store[pool: .macOS, \.virtualMachine] = .virtualMachine("example-mac")
         store[pool: .linux, \.virtualMachine] = .virtualMachine("example-linux")
         store[pool: .macOS, \.numberOfVirtualMachines] = 1
@@ -236,7 +236,11 @@ enum SyntheticHistory {
         let start = now.addingTimeInterval(-Double(days) * 86_400)
         var ledger = JobHistoryLedger(host: "example-host", recordingSince: start.addingTimeInterval(-86_400))
         for pool in RunnerPool.allCases {
-            ledger.record(LifecycleRecord(date: start.addingTimeInterval(-3_600), pool: pool, event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")))
+            ledger.record(LifecycleRecord(
+                date: start.addingTimeInterval(-3_600),
+                pool: pool,
+                event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")
+            ))
         }
         var jobs: [JobRecord] = []
         func add(_ pool: RunnerPool, created: Date, wait: TimeInterval, duration: TimeInterval) {
@@ -260,7 +264,14 @@ enum SyntheticHistory {
         }
         ledger.upsert(jobs)
         ledger.apply(JobImport(date: now, jobs: [], covered: ["example-org/app": DateInterval(start: start, end: now)], outcome: .complete))
-        return JobHistory(host: "example-host", store: FixedStore(ledger: ledger), client: OfflineClient(), runnerScope: { .organization }, routing: { [] }, now: { now })
+        return JobHistory(
+            host: "example-host",
+            store: FixedStore(ledger: ledger),
+            client: OfflineClient(),
+            runnerScope: { .organization },
+            routing: { [] },
+            now: { now }
+        )
     }
 
     static func make() -> JobHistory {
@@ -282,11 +293,23 @@ enum SyntheticHistory {
                 runnerName: "\(pool.rawValue)-runner 1"
             ))
             let slot = "\(pool.rawValue)-\(index % 2 + 1)"
-            for (kind, offset) in [(VirtualMachineLifecycleEvent.Kind.admitted, -60.0), (.started, 0), (.runnerLaunched, 35), (.exited, wait + 900), (.deleted, wait + 915)] {
-                ledger.record(LifecycleRecord(date: created.addingTimeInterval(offset), pool: pool, event: VirtualMachineLifecycleEvent(kind: kind, slot: slot, template: "template")))
+            let events: [(VirtualMachineLifecycleEvent.Kind, TimeInterval)] = [
+                (.admitted, -60), (.started, 0), (.runnerLaunched, 35), (.exited, wait + 900), (.deleted, wait + 915)
+            ]
+            for (kind, offset) in events {
+                ledger.record(LifecycleRecord(
+                    date: created.addingTimeInterval(offset),
+                    pool: pool,
+                    event: VirtualMachineLifecycleEvent(kind: kind, slot: slot, template: "template")
+                ))
             }
             ledger.recordResources(
-                ResourceSample(pressure: .normal, swapUsedBytes: UInt64(index % 4) << 29, cloneGrowthBytes: [pool: UInt64(4 + index % 8) << 30], unmeasuredClones: 0),
+                ResourceSample(
+                    pressure: .normal,
+                    swapUsedBytes: UInt64(index % 4) << 29,
+                    cloneGrowthBytes: [pool: UInt64(4 + index % 8) << 30],
+                    unmeasuredClones: 0
+                ),
                 at: created
             )
         }

@@ -1,18 +1,17 @@
-# Every check a pull request gets, in order. The single source for both places they run:
-# GitHub's workflows call `scripts/ci/run --only <step>`, and `scripts/ci/pr` runs the whole list on a Mac
-# against a PR's head merged onto its base. The `parity` step fails when the workflows and this file drift.
+# Every check a pull request gets, in order. GitHub's workflows run them with `scripts/ci/run --only <step>`, and the
+# `parity` step fails when the workflows and this file drift.
 
 # The GitHub image PR jobs run on (`pool` below names the ones a `ci:local` label moves). It carries the pinned Xcode
 # beside its own default, so a job needs no setup step: the runner selects that Xcode itself. A pool Mac needs that
 # Xcode at the same path or selected; the toolchain check fails a job by name otherwise.
 runs_on: xcode-27
 
-# Tools the steps need. `pinned` is asserted before any step runs, by name, and a signoff refuses when one differs;
-# `install` makes the runner fetch that exact build (checksum-verified) in CI and locally alike; `unpinned` says why a
-# version is only reported. `developer_dir` is exported as DEVELOPER_DIR when it exists (the image keeps each Xcode
+# Tools the steps need. `pinned` is asserted before any step runs, and a mismatch fails the job by name;
+# `install` makes the runner fetch that exact build (checksum-verified) in CI and locally alike; a tool without `pinned`
+# is only reported. `developer_dir` is exported as DEVELOPER_DIR when it exists (the image keeps each Xcode
 # there); a Mac without it uses its selected Xcode, and the version check decides whether that is the pinned one.
 #
-# Xcode 27.2 (27B52) is what the signing Mac runs and what the xcode-27 image carries (its default is 27.1).
+# The xcode-27 image carries Xcode 27.2 (27B52) beside its default, 27.1.
 toolchain:
   - name: swiftlint
     pinned: 0.65.1
@@ -28,8 +27,8 @@ toolchain:
     pinned: Apple Swift version 6.4.2
     version_command: swift --version 2>&1 | grep -o 'Apple Swift version [0-9.]*'
   - name: xcodegen
+    # Not pinned: CI installs the current Homebrew xcodegen.
     version_command: xcodegen --version
-    unpinned: CI installs the current Homebrew xcodegen
 
 steps:
   - name: parity
@@ -55,7 +54,7 @@ steps:
 # and on a declaration whose workflow step no longer exists.
 not_mirrored:
   - step: tests.yml › SignedAppBuild › Install XcodeGen
-    reason: provisioning only; a local Mac must already have xcodegen, and the toolchain check names it when missing
+    reason: provisioning only; outside CI xcodegen must already be installed, and the toolchain check names it when missing
 
 # PR jobs that run on the self-hosted pool when their PR carries the `ci:local` label. Each must carry exactly the
 # `runs-on` that scripts/ci/lib.rb builds from these labels and `runs_on` (CI.routed_runs_on): the pool only for a

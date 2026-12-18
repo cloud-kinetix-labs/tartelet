@@ -30,15 +30,6 @@ public struct JobHistoryImporter {
         self.client = client
     }
 
-    public func importJobs(
-        into ledger: inout JobHistoryLedger,
-        runnerScope: GitHubRunnerScope,
-        routing: [PoolRouting],
-        now: Date
-    ) async {
-        ledger.apply(await fetch(after: ledger, runnerScope: runnerScope, routing: routing, now: now))
-    }
-
     public func fetch(
         after ledger: JobHistoryLedger,
         runnerScope: GitHubRunnerScope,

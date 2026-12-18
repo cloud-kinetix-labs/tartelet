@@ -1,0 +1,161 @@
+import GitHubDomain
+import VirtualMachineDomain
+import XCTest
+
+final class GitHubActionsRunnerStartScriptTests: XCTestCase {
+    func testConfiguresEphemeralRunnerWithAllSettingsInBothScopes() async throws {
+        for (scope, url) in [
+            (GitHubRunnerScope.organization, "https://github.com/example-org"),
+            (.repo, "https://github.com/example-owner/example-repository")
+        ] {
+            let fixture = try GuestFixture(system: .linux)
+            try fixture.installRunner(.preinstalled)
+            var configuration = FakeRunnerConfiguration()
+            configuration.runnerScope = scope
+            _ = try await connect(fixture, configuration: configuration)
+
+            XCTAssertEqual(fixture.record("config-args")?.lines, [
+                "--url", url,
+                "--unattended",
+                "--ephemeral",
+                "--replace",
+                "--labels", "tartelet-trial,label with space",
+                "--name", "Trial Runner 1",
+                "--runnergroup", "Trial Group",
+                "--work", "_work",
+                "--token", FakeGitHubClient.registrationToken,
+                "--disableupdate",
+                "--no-default-labels"
+            ])
+            XCTAssertEqual(
+                fixture.record("run-directory")?.trimmed,
+                fixture.homeURL.appending(component: "actions-runner").path(percentEncoded: false)
+            )
+        }
+    }
+
+    func testOptionalFlagsAreOmittedWhenDisabled() async throws {
+        let fixture = try GuestFixture(system: .macOS)
+        try fixture.installRunner(.preinstalled)
+        var configuration = FakeRunnerConfiguration()
+        configuration.runnerDisableUpdates = false
+        configuration.runnerDisableDefaultLabels = false
+        configuration.runnerName = ""
+        _ = try await connect(fixture, configuration: configuration)
+
+        let arguments = try XCTUnwrap(fixture.record("config-args")?.lines)
+        XCTAssertFalse(arguments.contains("--disableupdate"))
+        XCTAssertFalse(arguments.contains("--no-default-labels"))
+        XCTAssertEqual(arguments.last, FakeGitHubClient.registrationToken)
+        XCTAssertTrue(arguments.contains("trial-template-1"))
+    }
+
+    func testBothHooksAreAppendedOnSeparateLinesAfterExistingEnvironment() async throws {
+        for system in [GuestFixture.System.macOS, .linux] {
+            let fixture = try GuestFixture(system: system)
+            try fixture.installRunner(.preinstalled)
+            try fixture.writeHook(named: "pre-run.sh")
+            try fixture.writeHook(named: "post-run.sh")
+            try "EXISTING=value".write(
+                to: fixture.homeURL.appending(path: "actions-runner/.env"),
+                atomically: true,
+                encoding: .utf8
+            )
+            _ = try await connect(fixture)
+
+            let hooks = fixture.homeURL.appending(component: ".tartelet").path(percentEncoded: false)
+            XCTAssertEqual(fixture.record("run-env")?.lines, [
+                "EXISTING=value",
+                "ACTIONS_RUNNER_HOOK_JOB_STARTED=\(hooks)/pre-run.sh",
+                "ACTIONS_RUNNER_HOOK_JOB_COMPLETED=\(hooks)/post-run.sh"
+            ], "\(system)")
+        }
+    }
+
+    func testDownloadsAndExtractsRunnerIntoCleanHome() async throws {
+        let fixture = try GuestFixture(system: .linux)
+        try fixture.installRunner(.download)
+        _ = try await connect(fixture)
+
+        XCTAssertEqual(fixture.record("curl")?.trimmed, "download")
+        XCTAssertNotNil(fixture.record("config-args"))
+        XCTAssertNotNil(fixture.record("run-directory"))
+    }
+
+    func testExtractsExistingArchiveWithoutDownloading() async throws {
+        let fixture = try GuestFixture(system: .macOS)
+        try fixture.installRunner(.archiveOnly)
+        _ = try await connect(fixture)
+
+        XCTAssertNil(fixture.record("curl"))
+        XCTAssertNotNil(fixture.record("config-args"))
+    }
+
+    func testPartialInstallStopsBeforeRegistrationAndShutsDown() async throws {
+        let fixture = try GuestFixture(system: .linux)
+        try fixture.installRunner(.partial)
+        _ = try await connect(fixture)
+
+        XCTAssertNil(fixture.record("config-args"))
+        XCTAssertNil(fixture.record("curl"))
+        XCTAssertNotEqual(fixture.record("script-status")?.trimmed, "0")
+        XCTAssertTrue(fixture.record("script-output")?.contains("incomplete") == true)
+        XCTAssertEqual(fixture.record("sudo")?.trimmed, "-n shutdown -h now")
+    }
+
+    func testFailedDownloadStopsBeforeRegistrationAndShutsDown() async throws {
+        let fixture = try GuestFixture(system: .linux)
+        _ = try await connect(fixture)
+
+        XCTAssertEqual(fixture.record("curl")?.trimmed, "download")
+        XCTAssertNil(fixture.record("config-args"))
+        XCTAssertEqual(fixture.record("sudo")?.trimmed, "-n shutdown -h now")
+    }
+
+    func testFailedRegistrationAndFailedRunBothShutDown() async throws {
+        for (key, expectRun) in [("FIXTURE_CONFIG_STATUS", false), ("FIXTURE_RUN_STATUS", true)] {
+            let fixture = try GuestFixture(system: .linux)
+            try fixture.installRunner(.preinstalled)
+            fixture.environment[key] = "3"
+            _ = try await connect(fixture)
+
+            XCTAssertEqual(fixture.record("run-directory") != nil, expectRun, key)
+            XCTAssertEqual(fixture.record("script-status")?.trimmed, "3", key)
+            XCTAssertEqual(fixture.record("sudo")?.trimmed, "-n shutdown -h now", key)
+        }
+    }
+
+    func testUnreachableGitHubIsRetriedABoundedNumberOfTimes() async throws {
+        let fixture = try GuestFixture(system: .linux)
+        try fixture.installRunner(.preinstalled)
+        fixture.environment["FIXTURE_CURL_HEAD_STATUS"] = "6"
+        _ = try await connect(fixture)
+
+        let sleeps = try XCTUnwrap(fixture.record("sleep")?.lines)
+        XCTAssertGreaterThan(sleeps.count, 1)
+        XCTAssertLessThanOrEqual(sleeps.count, 60)
+        XCTAssertNil(fixture.record("config-args"))
+        XCTAssertTrue(fixture.record("script-output")?.contains("GitHub") == true)
+        XCTAssertEqual(fixture.record("sudo")?.trimmed, "-n shutdown -h now")
+    }
+
+    func testStartScriptIsPrivateAndRemovedOnceRunning() async throws {
+        let fixture = try GuestFixture(system: .linux)
+        try fixture.installRunner(.preinstalled)
+        _ = try await connect(fixture)
+
+        XCTAssertEqual(fixture.record("script-mode")?.trimmed, "-rwx------")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: startScriptPath(in: fixture)))
+    }
+
+    func testDiagnosticsNeverContainTheTokenOrScript() async throws {
+        let fixture = try GuestFixture(system: .linux)
+        try fixture.installRunner(.preinstalled)
+        let connected = try await connect(fixture)
+
+        let diagnostics = connected.logger.messages.joined(separator: "\n") + connected.connection.stderr
+        XCTAssertFalse(diagnostics.contains(FakeGitHubClient.registrationToken))
+        XCTAssertFalse(diagnostics.contains("config.sh"))
+        XCTAssertFalse(fixture.record("script-output")?.contains(FakeGitHubClient.registrationToken) ?? true)
+    }
+}

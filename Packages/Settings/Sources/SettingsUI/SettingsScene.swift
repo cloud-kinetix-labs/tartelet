@@ -59,11 +59,10 @@ public struct SettingsScene<SettingsStoreType: SettingsStore & Observable>: Scen
                 maximumLinuxCount: maximumLinuxCount,
                 readCapacity: readCapacity,
                 isSettingsEnabled: isSettingsEnabled,
-                manualMachines: manualMachines,
-                isPoolSettingsEnabled: { pool in
-                    !pools.fleet(pool).isStarted && !(pool == .macOS && editor.isStarted)
-                }
-            )
+                manualMachines: manualMachines
+            ) { pool in
+                !pools.fleet(pool).isStarted && !(pool == .macOS && editor.isStarted)
+            }
             .environment(jobHistory)
         }
     }
