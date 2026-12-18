@@ -10,6 +10,7 @@ private enum StartVirtualMachineValue {
 private enum StartVirtualMachineError: LocalizedError, CustomDebugStringConvertible {
     case failedStartingVirtualMachine(Error)
     case failedEstablishingSSHConnection(Error)
+    case failedSettingUpVirtualMachine(Error)
     case cancelled
 
     var errorDescription: String? {
@@ -22,6 +23,8 @@ private enum StartVirtualMachineError: LocalizedError, CustomDebugStringConverti
             "Failed starting virtual machine"
         case .failedEstablishingSSHConnection:
             "Failed establishing SSH connection"
+        case let .failedSettingUpVirtualMachine(error):
+            "Failed setting up the virtual machine after connecting over SSH: \(error.localizedDescription)"
         case .cancelled:
             "Task was cancelled"
         }
@@ -74,7 +77,7 @@ public final class SSHConnectingVirtualMachine<SSHClientType: SSHClient>: Virtua
                     }
                 case let .failure(error):
                     switch error {
-                    case .failedStartingVirtualMachine, .failedEstablishingSSHConnection:
+                    case .failedStartingVirtualMachine, .failedEstablishingSSHConnection, .failedSettingUpVirtualMachine:
                         // If we fail to start the virtual machine or establish the SSH connection,
                         // then we'll cancel the other operations. This ensures the virtual machine is
                         // shut down and enables the VirtualMachineFleet to start a new virtual machine.
@@ -129,6 +132,12 @@ private extension SSHConnectingVirtualMachine {
         } catch {
             if error is CancellationError {
                 return .failure(.cancelled)
+            } else if let error = error as? VirtualMachineSetupError {
+                logger.error(
+                    "The virtual machine named \(virtualMachine.name) could not be set up after connecting over SSH,"
+                    + " so it will be shut down: \(error.underlyingError.localizedDescription)"
+                )
+                return .failure(.failedSettingUpVirtualMachine(error.underlyingError))
             } else {
                 logger.error(error.localizedDescription)
                 logger.error(

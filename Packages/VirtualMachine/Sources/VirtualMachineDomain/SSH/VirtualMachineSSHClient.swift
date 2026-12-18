@@ -51,9 +51,22 @@ public struct VirtualMachineSSHClient<SSHClientType: SSHClient> {
             on: ipAddress,
             maximumAttempts: 3
         )
-        try await connectionHandler.didConnect(to: virtualMachine, through: connection)
+        do {
+            try await connectionHandler.didConnect(to: virtualMachine, through: connection)
+        } catch {
+            try? await connection.close()
+            if error is CancellationError {
+                throw error
+            }
+            throw VirtualMachineSetupError(underlyingError: error)
+        }
         return connection
     }
+}
+
+/// The SSH connection was established, but setting up the guest through it failed.
+struct VirtualMachineSetupError: Error {
+    let underlyingError: Error
 }
 
 private extension VirtualMachineSSHClient {

@@ -6,6 +6,8 @@ import SSHDomain
 private enum GitHubActionsRunnerSSHConnectionHandlerError: LocalizedError {
     case organizationNameUnavailable
     case invalidRunnerURL
+    case launchNotAcknowledged(virtualMachineName: String)
+    case guestOutsidePool(virtualMachineName: String, guest: String, pool: String)
 
     var errorDescription: String? {
         switch self {
@@ -13,6 +15,11 @@ private enum GitHubActionsRunnerSSHConnectionHandlerError: LocalizedError {
             return "The organization name is unavailable"
         case .invalidRunnerURL:
             return "The runner URL is invalid. Ensure the organization name is correct"
+        case let .launchNotAcknowledged(virtualMachineName):
+            return "The virtual machine named \(virtualMachineName) did not confirm that the runner started"
+        case let .guestOutsidePool(virtualMachineName, guest, pool):
+            return "The virtual machine named \(virtualMachineName) runs \(guest), so it cannot join the \(pool) pool."
+            + " Select a \(pool) template for this pool"
         }
     }
 }
@@ -22,100 +29,82 @@ public struct GitHubActionsRunnerSSHConnectionHandler: VirtualMachineSSHConnecti
     private let client: GitHubClient
     private let credentialsStore: GitHubCredentialsStore
     private let configuration: GitHubActionsRunnerConfiguration
+    private let didLaunchRunner: @Sendable (String) -> Void
 
+    /// `didLaunchRunner` receives the virtual machine's name once the guest acknowledges the launch.
     public init(
         logger: Logger,
         client: GitHubClient,
         credentialsStore: GitHubCredentialsStore,
-        configuration: GitHubActionsRunnerConfiguration
+        configuration: GitHubActionsRunnerConfiguration,
+        didLaunchRunner: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.logger = logger
         self.client = client
         self.credentialsStore = credentialsStore
         self.configuration = configuration
+        self.didLaunchRunner = didLaunchRunner
     }
 
-    // swiftlint:disable:next function_body_length
     public func didConnect(to virtualMachine: VirtualMachine, through connection: SSHConnection) async throws {
+        let guest = try await detectGuest(of: virtualMachine, through: connection)
+        guard guest.platform == configuration.pool.platform else {
+            let error = GitHubActionsRunnerSSHConnectionHandlerError.guestOutsidePool(
+                virtualMachineName: virtualMachine.name,
+                guest: "\(guest)",
+                pool: configuration.pool.title
+            )
+            logger.error("Not starting a runner: \(error.localizedDescription)")
+            throw error
+        }
         let runnerURL = try await getRunnerURL()
         let appAccessToken = try await client.getAppAccessToken(runnerScope: configuration.runnerScope)
+        let runnerDownloadURL = try await client.getRunnerDownloadURL(
+            with: appAccessToken,
+            runnerScope: configuration.runnerScope,
+            platform: guest.platform
+        )
         let runnerToken = try await client.getRunnerRegistrationToken(
             with: appAccessToken,
             runnerScope: configuration.runnerScope
         )
-        let runnerDownloadURL = try await client.getRunnerDownloadURL(
-            with: appAccessToken,
-            runnerScope: configuration.runnerScope
+        let startScript = GitHubActionsRunnerStartScript(
+            guest: guest,
+            downloadURL: runnerDownloadURL,
+            runnerURL: runnerURL,
+            runnerName: runnerName(for: virtualMachine),
+            labels: configuration.runnerLabels,
+            group: configuration.runnerGroup,
+            registrationToken: runnerToken.rawValue,
+            disableUpdates: configuration.runnerDisableUpdates,
+            disableDefaultLabels: configuration.runnerDisableDefaultLabels
         )
-        let startRunnerScriptFilePath = "~/start-runner.sh"
-        try await connection.executeCommand("touch \(startRunnerScriptFilePath)")
-        try await connection.executeCommand("""
-cat > \(startRunnerScriptFilePath) << EOF
-#!/bin/zsh
-ACTIONS_RUNNER_ARCHIVE=./actions-runner.tar.gz
-ACTIONS_RUNNER_DIRECTORY=~/actions-runner
-
-# Ensure the virtual machine is restarted when a job is done.
-set -e pipefail
-function onexit {
-  sudo shutdown -h now
-}
-trap onexit EXIT
-
-# Wait until we can connect to GitHub.
-until curl -Is https://github.com &>/dev/null; do :; done
-
-# Download the runner if the runner directory and
-# archive does not already exist.
-if [ ! -d \\$ACTIONS_RUNNER_DIRECTORY ]; then
-  if [ ! -f \\$ACTIONS_RUNNER_ARCHIVE ]; then
-    curl -o \\$ACTIONS_RUNNER_ARCHIVE -L "\(runnerDownloadURL)"
-    # Unarchive the runner.
-    mkdir -p \\$ACTIONS_RUNNER_DIRECTORY
-    tar xzf \\$ACTIONS_RUNNER_ARCHIVE --directory \\$ACTIONS_RUNNER_DIRECTORY
-  fi
-fi
-
-# Holds environment passed to runner.
-RUNNER_ENV=""
-
-# Configure pre-run script.
-PRE_RUN_SCRIPT_PATH="\\$HOME/.tartelet/pre-run.sh"
-if [ -f "\\$PRE_RUN_SCRIPT_PATH" ]; then
-  RUNNER_ENV="\\${RUNNER_ENV}ACTIONS_RUNNER_HOOK_JOB_STARTED=\\${PRE_RUN_SCRIPT_PATH}\n"
-fi
-
-# Configure post-run script.
-POST_RUN_SCRIPT_PATH="\\$HOME/.tartelet/post-run.sh"
-if [ -f "\\$POST_RUN_SCRIPT_PATH" ]; then
-  RUNNER_ENV="\\${RUNNER_ENV}ACTIONS_RUNNER_HOOK_JOB_COMPLETED=\\${POST_RUN_SCRIPT_PATH}\n"
-fi
-
-# Create .env file in runner's diectory.
-if [ "\\$RUNNER_ENV" != "" ]; then
-  echo \\$RUNNER_ENV >> \\$ACTIONS_RUNNER_DIRECTORY/.env
-fi
-
-# Configure and run the runner.
-cd \\$ACTIONS_RUNNER_DIRECTORY
-./config.sh\\\\
-  --url "\(runnerURL)"\\\\
-  --unattended\\\\
-  --ephemeral\\\\
-  --replace\\\\
-  --labels "\(configuration.runnerLabels)"\\\\
-  --name "\(runnerName(for: virtualMachine))"\\\\
-  --runnergroup "\(configuration.runnerGroup)"\\\\
-  --work "_work"\\\\
-  --token "\(runnerToken.rawValue)"\\\\
-  \(configuration.runnerDisableUpdates ? "--disableupdate" : "")\\\\
-  \(configuration.runnerDisableDefaultLabels ? "--no-default-labels" : "")
-./run.sh
-EOF
-""")
-        try await connection.executeCommand("chmod +x \(startRunnerScriptFilePath)")
-        try await connection.executeCommand("open -a Terminal \(startRunnerScriptFilePath)")
+        let output: String
+        do {
+            output = try await connection.executeCommandReturningOutput(
+                startScript.installAndLaunchCommand,
+                maximumOutputSize: GitHubActionsRunnerStartScript.maximumLaunchOutputSize
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // The SSH client throws when the launch command exits non-zero.
+            logger.error("The \(guest) guest \(virtualMachine.name) could not start the runner: \(error.localizedDescription)")
+            throw GitHubActionsRunnerSSHConnectionHandlerError.launchNotAcknowledged(
+                virtualMachineName: virtualMachine.name
+            )
+        }
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard lines.last == GitHubActionsRunnerStartScript.launchAcknowledgement else {
+            logger.error("The \(guest) guest \(virtualMachine.name) did not confirm that the runner started")
+            throw GitHubActionsRunnerSSHConnectionHandlerError.launchNotAcknowledged(
+                virtualMachineName: virtualMachine.name
+            )
+        }
+        logger.info("Started the runner on the \(guest) guest \(virtualMachine.name)")
+        didLaunchRunner(virtualMachine.name)
     }
+
     private func runnerName(for virtualMachine: VirtualMachine) -> String {
         let configuredRunnerName = configuration.runnerName
 
@@ -138,6 +127,22 @@ EOF
 }
 
 private extension GitHubActionsRunnerSSHConnectionHandler {
+    private func detectGuest(
+        of virtualMachine: VirtualMachine,
+        through connection: SSHConnection
+    ) async throws -> GitHubActionsRunnerGuest {
+        let output = try await connection.executeCommandReturningOutput(
+            GitHubActionsRunnerGuest.detectionCommand,
+            maximumOutputSize: GitHubActionsRunnerGuest.maximumDetectionOutputSize
+        )
+        do {
+            return try GitHubActionsRunnerGuest(unameOutput: output)
+        } catch {
+            logger.error("Not starting a runner on \(virtualMachine.name): \(error.localizedDescription)")
+            throw error
+        }
+    }
+
     private func getRunnerURL() async throws -> URL {
         switch configuration.runnerScope {
         case .organization:

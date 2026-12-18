@@ -9,6 +9,8 @@ public final class AppStorageSettingsStore: SettingsStore {
         static let tartHomeFolderURL = "tartHomeFolderURL"
         static let virtualMachine = "virtualMachine"
         static let numberOfVirtualMachines = "numberOfVirtualMachines"
+        // The previous release only offers one or two Macs, so a disabled Mac pool is kept apart from the count it reads.
+        static let macOSPoolDisabled = "macOS.disabled"
         static let startVirtualMachinesOnLaunch = "startVirtualMachinesOnLaunch"
         static let gitHubPrivateKeyName = "gitHubPrivateKeyName"
         static let gitHubRunnerDisableUpdates = "gitHubRunnerDisableUpdates"
@@ -17,6 +19,14 @@ public final class AppStorageSettingsStore: SettingsStore {
         static let gitHubRunnerName = "gitHubRunnerName"
         static let gitHubRunnerDisableDefaultLabels = "gitHubRunnerDisableDefaultLabels"
         static let githubRunnerScope = "githubRunnerScope"
+        // The macOS pool keeps the keys above. Linux keys are new, so an upgrade finds none and starts at zero.
+        static let linuxVirtualMachine = "linux.virtualMachine"
+        static let numberOfLinuxVirtualMachines = "linux.numberOfVirtualMachines"
+        static let linuxGitHubRunnerDisableUpdates = "linux.gitHubRunnerDisableUpdates"
+        static let linuxGitHubRunnerLabels = "linux.gitHubRunnerLabels"
+        static let linuxGitHubRunnerGroup = "linux.gitHubRunnerGroup"
+        static let linuxGitHubRunnerName = "linux.gitHubRunnerName"
+        static let linuxGitHubRunnerDisableDefaultLabels = "linux.gitHubRunnerDisableDefaultLabels"
     }
 
     public var applicationUIMode: ApplicationUIMode {
@@ -61,6 +71,9 @@ public final class AppStorageSettingsStore: SettingsStore {
     public var numberOfVirtualMachines: Int {
         get {
             access(keyPath: \.numberOfVirtualMachines)
+            guard !userDefaults.bool(forKey: AppStorageKey.macOSPoolDisabled) else {
+                return 0
+            }
             guard let value = userDefaults.object(forKey: AppStorageKey.numberOfVirtualMachines) as? Int else {
                 return 1
             }
@@ -68,7 +81,12 @@ public final class AppStorageSettingsStore: SettingsStore {
         }
         set {
             withMutation(keyPath: \.numberOfVirtualMachines) {
-                userDefaults.setValue(newValue, forKey: AppStorageKey.numberOfVirtualMachines)
+                if newValue > 0 {
+                    userDefaults.setValue(newValue, forKey: AppStorageKey.numberOfVirtualMachines)
+                    userDefaults.removeObject(forKey: AppStorageKey.macOSPoolDisabled)
+                } else {
+                    userDefaults.set(true, forKey: AppStorageKey.macOSPoolDisabled)
+                }
             }
         }
     }
@@ -160,6 +178,86 @@ public final class AppStorageSettingsStore: SettingsStore {
         set {
             withMutation(keyPath: \.githubRunnerScope) {
                 userDefaults.setRawRepresentable(newValue, forKey: AppStorageKey.githubRunnerScope)
+            }
+        }
+    }
+    public var linuxVirtualMachine: VirtualMachine {
+        get {
+            access(keyPath: \.linuxVirtualMachine)
+            return userDefaults.getRawRepresentable(
+                VirtualMachine.self,
+                forKey: AppStorageKey.linuxVirtualMachine
+            ) ?? .unknown
+        }
+        set {
+            withMutation(keyPath: \.linuxVirtualMachine) {
+                userDefaults.setRawRepresentable(newValue, forKey: AppStorageKey.linuxVirtualMachine)
+            }
+        }
+    }
+    public var numberOfLinuxVirtualMachines: Int {
+        get {
+            access(keyPath: \.numberOfLinuxVirtualMachines)
+            return userDefaults.integer(forKey: AppStorageKey.numberOfLinuxVirtualMachines)
+        }
+        set {
+            withMutation(keyPath: \.numberOfLinuxVirtualMachines) {
+                userDefaults.setValue(max(newValue, 0), forKey: AppStorageKey.numberOfLinuxVirtualMachines)
+            }
+        }
+    }
+    public var linuxGitHubRunnerDisableUpdates: Bool {
+        get {
+            access(keyPath: \.linuxGitHubRunnerDisableUpdates)
+            return userDefaults.bool(forKey: AppStorageKey.linuxGitHubRunnerDisableUpdates)
+        }
+        set {
+            withMutation(keyPath: \.linuxGitHubRunnerDisableUpdates) {
+                userDefaults.setValue(newValue, forKey: AppStorageKey.linuxGitHubRunnerDisableUpdates)
+            }
+        }
+    }
+    public var linuxGitHubRunnerLabels: String {
+        get {
+            access(keyPath: \.linuxGitHubRunnerLabels)
+            return userDefaults.string(forKey: AppStorageKey.linuxGitHubRunnerLabels) ?? "tartelet-linux"
+        }
+        set {
+            withMutation(keyPath: \.linuxGitHubRunnerLabels) {
+                userDefaults.setValue(newValue, forKey: AppStorageKey.linuxGitHubRunnerLabels)
+            }
+        }
+    }
+    public var linuxGitHubRunnerGroup: String {
+        get {
+            access(keyPath: \.linuxGitHubRunnerGroup)
+            return userDefaults.string(forKey: AppStorageKey.linuxGitHubRunnerGroup) ?? ""
+        }
+        set {
+            withMutation(keyPath: \.linuxGitHubRunnerGroup) {
+                userDefaults.setValue(newValue, forKey: AppStorageKey.linuxGitHubRunnerGroup)
+            }
+        }
+    }
+    public var linuxGitHubRunnerName: String {
+        get {
+            access(keyPath: \.linuxGitHubRunnerName)
+            return userDefaults.string(forKey: AppStorageKey.linuxGitHubRunnerName) ?? ""
+        }
+        set {
+            withMutation(keyPath: \.linuxGitHubRunnerName) {
+                userDefaults.setValue(newValue, forKey: AppStorageKey.linuxGitHubRunnerName)
+            }
+        }
+    }
+    public var linuxGitHubRunnerDisableDefaultLabels: Bool {
+        get {
+            access(keyPath: \.linuxGitHubRunnerDisableDefaultLabels)
+            return userDefaults.bool(forKey: AppStorageKey.linuxGitHubRunnerDisableDefaultLabels)
+        }
+        set {
+            withMutation(keyPath: \.linuxGitHubRunnerDisableDefaultLabels) {
+                userDefaults.setValue(newValue, forKey: AppStorageKey.linuxGitHubRunnerDisableDefaultLabels)
             }
         }
     }

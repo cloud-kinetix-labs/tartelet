@@ -1,0 +1,116 @@
+public enum GuestOS: String, Sendable {
+    case macOS = "darwin"
+    case linux
+    /// A guest outside Tart, such as a QEMU virtual machine, whose system is not known. It never counts as macOS.
+    case other
+}
+
+public struct GuestSpec: Equatable, Sendable {
+    public var os: GuestOS
+    public var cpuCount: Int
+    public var memoryBytes: UInt64
+
+    public init(os: GuestOS, cpuCount: Int, memoryBytes: UInt64) {
+        self.os = os
+        self.cpuCount = cpuCount
+        self.memoryBytes = memoryBytes
+    }
+}
+
+public struct RunningGuest: Equatable, Sendable {
+    public var vmDirectory: String
+    public var spec: GuestSpec
+    /// Bytes the guest's clone has written since it was cloned, which free space already reflects. Nil when not measured.
+    public var writtenBytes: UInt64?
+    /// A name safe to show for a guest outside Tart, taken from QEMU's `-name` option; nil when it has none.
+    public var displayName: String?
+
+    public init(vmDirectory: String, spec: GuestSpec, writtenBytes: UInt64? = nil, displayName: String? = nil) {
+        self.vmDirectory = vmDirectory
+        self.spec = spec
+        self.writtenBytes = writtenBytes
+        self.displayName = displayName
+    }
+}
+
+public enum GuestInventory: Equatable, Sendable {
+    case known([RunningGuest])
+    case unknown(String)
+}
+
+public enum MemoryPressure: String, Codable, Sendable {
+    case normal
+    case warning
+    case critical
+}
+
+public enum StorageRole: String, CaseIterable, Sendable {
+    case virtualMachines = "VM library"
+    case cache = "Tart cache"
+    case startup = "startup drive"
+}
+
+public struct StorageLocation: Equatable, Sendable {
+    public var volume: String
+    public var container: String
+    /// Free space shared by every volume in the APFS container.
+    public var containerFreeBytes: UInt64
+    /// Space this volume may still use; lower than the container's free space when a quota applies.
+    public var volumeAvailableBytes: UInt64
+
+    public init(volume: String, container: String, containerFreeBytes: UInt64, volumeAvailableBytes: UInt64) {
+        self.volume = volume
+        self.container = container
+        self.containerFreeBytes = containerFreeBytes
+        self.volumeAvailableBytes = volumeAvailableBytes
+    }
+}
+
+public struct HostSnapshot: Equatable, Sendable {
+    public var physicalCPUCount: Int
+    public var physicalMemoryBytes: UInt64
+    public var memoryPressure: MemoryPressure
+    public var guests: GuestInventory
+    /// A role without a location means its volume could not be resolved.
+    public var storage: [StorageRole: StorageLocation]
+    public var managedVirtualMachinesDirectory: String
+    /// Swap macOS has already allocated; nil when it could not be read. Its bytes already reduced the startup volume's free space.
+    public var swapUsedBytes: UInt64?
+
+    public init(
+        physicalCPUCount: Int,
+        physicalMemoryBytes: UInt64,
+        memoryPressure: MemoryPressure,
+        guests: GuestInventory,
+        storage: [StorageRole: StorageLocation],
+        managedVirtualMachinesDirectory: String,
+        swapUsedBytes: UInt64? = nil
+    ) {
+        self.physicalCPUCount = physicalCPUCount
+        self.physicalMemoryBytes = physicalMemoryBytes
+        self.memoryPressure = memoryPressure
+        self.guests = guests
+        self.storage = storage
+        self.managedVirtualMachinesDirectory = managedVirtualMachinesDirectory
+        self.swapUsedBytes = swapUsedBytes
+    }
+}
+
+/// One start's read: the host as it is now and the guest that is about to be cloned.
+public struct StartSnapshot: Equatable, Sendable {
+    public var host: HostSnapshot
+    public var template: GuestSpec
+
+    public init(host: HostSnapshot, template: GuestSpec) {
+        self.host = host
+        self.template = template
+    }
+}
+
+public protocol HostSnapshotProvider: Sendable {
+    /// Reads the host fresh, with `template` describing the guest that is about to be cloned.
+    func snapshot(template: String) async throws -> StartSnapshot
+    /// Reads the host alone: no guest is about to be cloned, so no template is read.
+    func hostSnapshot() async throws -> HostSnapshot
+    func guestSpec(template: String) async throws -> GuestSpec
+}

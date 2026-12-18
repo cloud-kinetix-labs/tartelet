@@ -7,30 +7,24 @@ import VirtualMachineDomain
 public struct MenuBarItem<SettingsStoreType: SettingsStore & Observable>: Scene {
     @State private var isInserted: Bool
     private let settingsStore: SettingsStoreType
-    private let fleet: VirtualMachineFleet
+    private let pools: VirtualMachinePools
     private let editor: VirtualMachineEditor
-    private let configurationState: ConfigurationState
-    private let virtualMachineState: VirtualMachineState
+    private let configurationStates: [RunnerPool: ConfigurationState]
     private var virtualMachinesMenuTitle: String {
-        if settingsStore.numberOfVirtualMachines == 1 {
-            L10n.Menu.VirtualMachines.singularis
-        } else {
-            L10n.Menu.VirtualMachines.pluralis
-        }
+        let total = RunnerPool.allCases.reduce(0) { $0 + settingsStore[pool: $1, \.numberOfVirtualMachines] }
+        return total == 1 ? L10n.Menu.VirtualMachines.singularis : L10n.Menu.VirtualMachines.pluralis
     }
 
     public init(
         settingsStore: SettingsStoreType,
-        fleet: VirtualMachineFleet,
+        pools: VirtualMachinePools,
         editor: VirtualMachineEditor,
-        configurationState: ConfigurationState,
-        virtualMachineState: VirtualMachineState
+        configurationStates: [RunnerPool: ConfigurationState]
     ) {
         self.settingsStore = settingsStore
-        self.fleet = fleet
+        self.pools = pools
         self.editor = editor
-        self.configurationState = configurationState
-        self.virtualMachineState = virtualMachineState
+        self.configurationStates = configurationStates
         self.isInserted = settingsStore.applicationUIMode.showInMenuBar
     }
 
@@ -87,14 +81,24 @@ private extension MenuBarItem {
     @ViewBuilder
     private func makeVirtualMachinesMenuContent() -> some View {
         VirtualMachinesMenuContent(
-            configurationState: configurationState,
-            virtualMachineState: virtualMachineState
+            pools: RunnerPool.allCases.map { pool in
+                let fleet = pools.fleet(pool)
+                return VirtualMachinesMenuContent.Pool(
+                    pool: pool,
+                    configurationState: configurationStates[pool] ?? .missingVirtualMachine,
+                    virtualMachineState: VirtualMachineState(fleet: fleet, editor: editor),
+                    notes: Set(fleet.heldStarts.values.joined().map(\.description)).sorted()
+                        + [pools.startRefusals[pool]].compactMap { $0 }
+                )
+            },
+            editorConfigurationState: configurationStates[.macOS] ?? .missingVirtualMachine,
+            editorVirtualMachineState: VirtualMachineState(fleet: pools.fleet(.macOS), editor: editor)
         ) { action in
             switch action {
-            case .startFleet:
-                fleet.start(numberOfMachines: settingsStore.numberOfVirtualMachines)
-            case .stopFleet:
-                fleet.stop()
+            case let .startPool(pool):
+                pools.start(pool, numberOfMachines: settingsStore[pool: pool, \.numberOfVirtualMachines])
+            case let .stopPool(pool):
+                pools.stop(pool)
             case .startEditor:
                 editor.start()
             }

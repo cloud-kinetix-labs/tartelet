@@ -26,6 +26,8 @@ targets:
         products: [FileSystemData, FileSystemDomain]
       - package: GitHub
         products: [GitHubData, GitHubDomain]
+      - package: History
+        products: [HistoryData, HistoryDomain, HistoryUI]
       - package: Keychain
         products: Keychain
       - package: Logging
@@ -45,6 +47,7 @@ targets:
 localPackages:
   - Packages/FileSystem
   - Packages/GitHub
+  - Packages/History
   - Packages/Keychain
   - Packages/Logging
   - Packages/MenuBar

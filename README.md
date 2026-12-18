@@ -19,6 +19,8 @@ Please refer to the following articles in [the wiki](https://github.com/shapehq/
 - [Configuring Tartelet](https://github.com/shapehq/tartelet/wiki/Configuring-Tartelet)
 - [Starting the Virtual Machines](https://github.com/shapehq/tartelet/wiki/Starting-the-Virtual-Machines)
 
+To run jobs on Ubuntu ARM64 guests, see [Running Jobs on a Linux Virtual Machine](docs/linux-virtual-machines.md).
+
 ## 👨‍🔧 How does it work?
 
 ![Screenshot of Tartelet running two virtual machines](screenshot.jpg)

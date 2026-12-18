@@ -1,6 +1,7 @@
 import Foundation
 
 enum VirtualMachineCount: Int, CaseIterable, Identifiable {
+    case zero = 0
     case one = 1
     case two = 2
 
@@ -10,6 +11,8 @@ enum VirtualMachineCount: Int, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .zero:
+            return L10n.Settings.VirtualMachine.Count.zero
         case .one:
             return L10n.Settings.VirtualMachine.Count.one
         case .two:

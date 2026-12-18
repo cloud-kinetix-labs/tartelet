@@ -6,22 +6,23 @@ struct SettingsGitHubActionsRunnerConfiguration<
     SettingsStoreType: SettingsStore
 >: GitHubActionsRunnerConfiguration {
     let settingsStore: SettingsStoreType
+    let pool: RunnerPool
     var runnerDisableDefaultLabels: Bool {
-        settingsStore.gitHubRunnerDisableDefaultLabels
+        settingsStore[pool: pool, \.runnerDisableDefaultLabels]
     }
     var runnerDisableUpdates: Bool {
-        settingsStore.gitHubRunnerDisableUpdates
+        settingsStore[pool: pool, \.runnerDisableUpdates]
     }
     var runnerScope: GitHubRunnerScope {
         settingsStore.githubRunnerScope
     }
     var runnerLabels: String {
-        settingsStore.gitHubRunnerLabels
+        settingsStore[pool: pool, \.runnerLabels]
     }
     var runnerGroup: String {
-        settingsStore.gitHubRunnerGroup
+        settingsStore[pool: pool, \.runnerGroup]
     }
     var runnerName: String {
-        settingsStore.gitHubRunnerName
+        settingsStore[pool: pool, \.runnerName]
     }
 }

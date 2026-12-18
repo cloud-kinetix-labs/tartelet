@@ -11,12 +11,13 @@ public enum ConfigurationState {
     case missingGitHubOwnerName
     case missingGitHubRepositoryName
 
-    public init(
-        settingsStore: some SettingsStore,
+    public init<Store: SettingsStore>(
+        pool: RunnerPool,
+        settingsStore: Store,
         virtualMachineSSHCredentialsStore: VirtualMachineSSHCredentialsStore,
         githubCredentialsStore: GitHubCredentialsStore
     ) {
-        if case .unknown = settingsStore.virtualMachine {
+        if case .unknown = settingsStore[pool: pool, \.virtualMachine] {
             self = .missingVirtualMachine
         } else if (virtualMachineSSHCredentialsStore.username ?? "").isEmpty {
             self = .missingSSHCredentials

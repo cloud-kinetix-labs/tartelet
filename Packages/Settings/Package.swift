@@ -19,13 +19,15 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../GitHub"),
+        .package(path: "../History"),
         .package(path: "../Logging"),
         .package(path: "../VirtualMachine")
     ],
     targets: [
         .target(name: "SettingsData", dependencies: [
             "SettingsDomain",
-            .product(name: "GitHubDomain", package: "GitHub")
+            .product(name: "GitHubDomain", package: "GitHub"),
+            .product(name: "VirtualMachineDomain", package: "VirtualMachine")
         ]),
         .target(name: "SettingsDomain", dependencies: [
             .product(name: "GitHubDomain", package: "GitHub"),
@@ -36,10 +38,25 @@ let package = Package(
         .target(name: "SettingsUI", dependencies: [
             "SettingsDomain",
             .product(name: "GitHubDomain", package: "GitHub"),
+            .product(name: "HistoryDomain", package: "History"),
+            .product(name: "HistoryUI", package: "History"),
             .product(name: "LoggingDomain", package: "Logging"),
             .product(name: "VirtualMachineDomain", package: "VirtualMachine")
         ], resources: [
             .process("Internal/Localizable.strings")
+        ]),
+        .testTarget(name: "SettingsUITests", dependencies: [
+            "SettingsData",
+            "SettingsUI",
+            .product(name: "GitHubDomain", package: "GitHub"),
+            .product(name: "HistoryDomain", package: "History"),
+            .product(name: "LoggingDomain", package: "Logging"),
+            .product(name: "VirtualMachineDomain", package: "VirtualMachine")
+        ]),
+        .testTarget(name: "SettingsDataTests", dependencies: [
+            "SettingsData",
+            "SettingsDomain",
+            .product(name: "VirtualMachineDomain", package: "VirtualMachine")
         ])
     ]
 )

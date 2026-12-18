@@ -1,0 +1,205 @@
+import Darwin
+import ShellData
+@testable import VirtualMachineData
+import VirtualMachineDomain
+import XCTest
+
+final class HostProbeParsingTests: XCTestCase {
+    func testMapsKernelMemoryPressureLevels() throws {
+        XCTAssertEqual(try HostProbeParsing.memoryPressure(level: 1), .normal)
+        XCTAssertEqual(try HostProbeParsing.memoryPressure(level: 2), .warning)
+        XCTAssertEqual(try HostProbeParsing.memoryPressure(level: 4), .critical)
+        XCTAssertThrowsError(try HostProbeParsing.memoryPressure(level: 0))
+    }
+
+    func testReadsGuestSizeFromTartGet() {
+        let json = #"{"CPU":4,"Memory":8192,"OS":"darwin","Disk":160,"State":"running"}"#
+        XCTAssertEqual(
+            HostProbeParsing.guestSpec(fromTartGet: Data(json.utf8)),
+            GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30)
+        )
+        XCTAssertEqual(HostProbeParsing.guestSpec(fromTartGet: Data(#"{"CPU":2,"Memory":4096,"OS":"linux"}"#.utf8))?.os, .linux)
+        XCTAssertNil(HostProbeParsing.guestSpec(fromTartGet: Data(#"{"CPU":2,"Memory":4096,"OS":"windows"}"#.utf8)))
+    }
+
+    func testFindsTartGuestsAndVirtualizationProcesses() {
+        let processes = """
+         9052     1 /opt/homebrew/Cellar/tart/2.41.1/libexec/tart.app/Contents/MacOS/tart run qa-1
+         9397     1 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+        71325     1 /opt/homebrew/bin/tart run --dir=cache:/tmp qa-2
+          412   400 /usr/bin/grep tart run
+          500   400 /opt/homebrew/bin/tart list
+        """
+        let result = HostProbeParsing.virtualMachineProcesses(processes)
+        XCTAssertEqual(result.tartRunProcessIDs, [9_052, 71_325])
+        XCTAssertEqual(result.virtualizationProcessCount, 1)
+        XCTAssertEqual(result.otherGuests, [])
+        XCTAssertEqual(result.unreadableProcessIDs, [])
+    }
+
+    // QEMU guests are found by QEMU's own options, whatever the executable is called.
+    func testCountsQEMUGuestsByTheirArgumentsAndNotByExecutableName() {
+        let processes = """
+          700   650 /Applications/Example VM.app/Contents/MacOS/Example -name guest -machine virt,gic-version=3 -accel hvf -cpu host \
+        -smp 6,sockets=1,cores=6,threads=1 -m 8192M -nodefaults -drive if=none,file=/tmp/a.qcow2
+          710     1 /opt/homebrew/bin/qemu-system-aarch64 -M virt,accel=hvf -m 4G -smp cpus=2 -nographic
+          720     1 /opt/homebrew/bin/qemu-system-aarch64 -machine virt -m size=2048 -nographic
+          730     1 /usr/bin/ssh -accel-like-flag host
+        """
+        let result = HostProbeParsing.virtualMachineProcesses(processes)
+        XCTAssertEqual(result.otherGuests, [
+            RunningGuest(vmDirectory: "process 700", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 << 30), displayName: "guest"),
+            RunningGuest(vmDirectory: "process 710", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30)),
+            RunningGuest(vmDirectory: "process 720", spec: GuestSpec(os: .other, cpuCount: 1, memoryBytes: 2 << 30))
+        ])
+        XCTAssertEqual(result.unreadableProcessIDs, [])
+    }
+
+    func testReadsEveryQEMUCPUAndMemoryForm() {
+        let cpus: [(String, Int?)] = [
+            ("6", 6), ("cpus=4", 4), ("6,sockets=1,cores=6,threads=1", 6), ("sockets=2,cores=4,threads=2", 16),
+            ("2,maxcpus=8", 8), ("4,sockets=1,dies=1,clusters=1,cores=4,threads=1", 4),
+            ("", nil), ("0", nil), ("six", nil), ("4,turbo=on", nil), ("cores=-2", nil)
+        ]
+        for (value, expected) in cpus {
+            XCTAssertEqual(HostProbeParsing.qemuCPUCount(value[...]), expected, "-smp \(value)")
+        }
+        let memory: [(String, UInt64?)] = [
+            ("8192", 8 << 30), ("8192M", 8 << 30), ("8G", 8 << 30), ("8g", 8 << 30), ("size=8G", 8 << 30),
+            ("4G,slots=2,maxmem=16G", 16 << 30), ("1.5G", 1_536 << 20), ("1T", 1 << 40), ("524288K", 512 << 20),
+            ("", nil), ("0", nil), ("lots", nil), ("8Q", nil), ("8G,shared=on", nil), ("99999999999999999999G", nil)
+        ]
+        for (value, expected) in memory {
+            XCTAssertEqual(HostProbeParsing.qemuMemoryBytes(value[...]), expected, "-m \(value)")
+        }
+    }
+
+    func testDubiousQEMUOptionsMakeTheGuestUnreadable() {
+        let processes = """
+          800     1 /opt/homebrew/bin/qemu-system-aarch64 -accel hvf -smp 2
+          801     1 /opt/homebrew/bin/qemu-system-aarch64 -accel hvf -m 2G -m 4G
+          802     1 /opt/homebrew/bin/qemu-system-aarch64 -accel hvf -m 2G -readconfig /tmp/vm.cfg
+          803     1 /opt/homebrew/bin/qemu-system-aarch64 -accel hvf -m 2G -smp lots
+          804     1 /opt/homebrew/bin/qemu-system-aarch64 -accel hvf -m
+        """
+        let result = HostProbeParsing.virtualMachineProcesses(processes)
+        XCTAssertEqual(result.otherGuests, [])
+        XCTAssertEqual(result.unreadableProcessIDs, [800, 801, 802, 803, 804])
+    }
+
+    func testCountsAWrappedQEMUGuestOnce() {
+        // A launcher still running as the parent of the QEMU process repeats its arguments.
+        let processes = """
+          900     1 /usr/bin/sudo /opt/homebrew/bin/qemu-system-aarch64 -accel hvf -smp 2 -m 2G
+          901   900 /opt/homebrew/bin/qemu-system-aarch64 -accel hvf -smp 2 -m 2G
+        """
+        let result = HostProbeParsing.virtualMachineProcesses(processes)
+        XCTAssertEqual(result.otherGuests.map(\.vmDirectory), ["process 901"])
+    }
+
+    func testUnreadableQEMUGuestMakesInventoryUnknownWithoutQuotingArguments() {
+        let inventory = HostProbeParsing.inventory(
+            tartGuests: [],
+            virtualizationProcessCount: 0,
+            otherGuests: [],
+            unreadableProcessIDs: [804]
+        )
+        XCTAssertEqual(inventory, .unknown("the CPU and memory of the QEMU virtual machine in process 804 could not be read"))
+    }
+
+    func testQEMUGuestsDoNotHideAnUnmatchedVirtualizationProcess() {
+        let tart = RunningGuest(vmDirectory: "/a/vms/qa-1", spec: GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30))
+        let qemu = RunningGuest(vmDirectory: "process 700", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 << 30))
+        XCTAssertEqual(
+            HostProbeParsing.inventory(tartGuests: [tart], virtualizationProcessCount: 1, otherGuests: [qemu], unreadableProcessIDs: []),
+            .known([tart, qemu])
+        )
+        XCTAssertEqual(
+            HostProbeParsing.inventory(tartGuests: [tart], virtualizationProcessCount: 2, otherGuests: [qemu], unreadableProcessIDs: []),
+            .unknown("1 virtual machine(s) are running outside Tart")
+        )
+    }
+
+    func testResolvesGuestDirectoryFromOpenConfigFile() {
+        let lsof = "p9052\nf8\nn/Volumes/QA/tart-home/vms/qa-1/config.json\nf9\nn/dev/null\n"
+        XCTAssertEqual(HostProbeParsing.virtualMachineDirectory(fromLsof: lsof), "/Volumes/QA/tart-home/vms/qa-1")
+        XCTAssertNil(HostProbeParsing.virtualMachineDirectory(fromLsof: "p1\nn/dev/null\n"))
+    }
+
+    func testVirtualMachinesOutsideTartMakeInventoryUnknown() {
+        let guest = RunningGuest(vmDirectory: "/a/vms/qa-1", spec: GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30))
+        XCTAssertEqual(
+            HostProbeParsing.inventory(tartGuests: [guest], virtualizationProcessCount: 1, otherGuests: [], unreadableProcessIDs: []),
+            .known([guest])
+        )
+        XCTAssertEqual(
+            HostProbeParsing.inventory(tartGuests: [guest], virtualizationProcessCount: 2, otherGuests: [], unreadableProcessIDs: []),
+            .unknown("1 virtual machine(s) are running outside Tart")
+        )
+    }
+
+    // Tart clones share the template's blocks, so only bytes the clone has written since cloning count.
+    func testMeasuresOnlyBytesAClonedGuestHasWritten() throws {
+        let root = FileManager.default.temporaryDirectory.appending(component: "written-\(UUID().uuidString)")
+        let template = root.appending(component: "template")
+        let clone = root.appending(component: "clone")
+        try FileManager.default.createDirectory(at: template, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data(repeating: 7, count: 16 << 20).write(to: template.appending(component: "disk.img"))
+        try Data(repeating: 1, count: 1 << 20).write(to: template.appending(component: "nvram.bin"))
+        XCTAssertEqual(clonefile(template.path(percentEncoded: false), clone.path(percentEncoded: false), 0), 0)
+        XCTAssertEqual(HostProbeParsing.writtenBytes(inVirtualMachineDirectory: clone.path(percentEncoded: false)), 0)
+
+        let disk = try FileHandle(forWritingTo: clone.appending(component: "disk.img"))
+        try disk.seek(toOffset: 4 << 20)
+        try disk.write(contentsOf: Data(repeating: 9, count: 2 << 20))
+        try disk.close()
+        let written = try XCTUnwrap(HostProbeParsing.writtenBytes(inVirtualMachineDirectory: clone.path(percentEncoded: false)))
+        XCTAssertGreaterThanOrEqual(written, 2 << 20)
+        XCTAssertLessThan(written, 4 << 20)
+        XCTAssertNil(HostProbeParsing.writtenBytes(inVirtualMachineDirectory: root.appending(component: "missing").path()))
+    }
+
+    func testResolvesSharedContainerAndQuota() throws {
+        let plist: [String: Any] = [
+            "DeviceIdentifier": "disk3s6",
+            "APFSContainerReference": "disk3",
+            "APFSContainerFree": 64_968_355_840
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        XCTAssertEqual(
+            HostProbeParsing.storageLocation(diskutilInfo: data, volumeAvailableBytes: 64_968_355_840),
+            StorageLocation(volume: "disk3s6", container: "disk3", containerFreeBytes: 64_968_355_840, volumeAvailableBytes: 64_968_355_840)
+        )
+        XCTAssertEqual(
+            HostProbeParsing.storageLocation(diskutilInfo: data, volumeAvailableBytes: 10 << 30)?.volumeAvailableBytes,
+            10 << 30
+        )
+    }
+
+    func testNonAPFSVolumeIsItsOwnContainer() throws {
+        let data = try PropertyListSerialization.data(fromPropertyList: ["DeviceIdentifier": "disk7s1"], format: .xml, options: 0)
+        XCTAssertEqual(
+            HostProbeParsing.storageLocation(diskutilInfo: data, volumeAvailableBytes: 5 << 30),
+            StorageLocation(volume: "disk7s1", container: "disk7s1", containerFreeBytes: 5 << 30, volumeAvailableBytes: 5 << 30)
+        )
+    }
+
+    /// Read-only probe of the real host. Set TARTELET_LIVE_PROBE_HOME and TARTELET_LIVE_PROBE_TEMPLATE to run.
+    func testLiveHostSnapshotIsReadOnlyAndExplainsDecision() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let home = environment["TARTELET_LIVE_PROBE_HOME"], let template = environment["TARTELET_LIVE_PROBE_TEMPLATE"] else {
+            throw XCTSkip("Live probe not requested")
+        }
+        let provider = TartHostSnapshotProvider(homeProvider: FixedHome(url: URL(filePath: home)), shell: ProcessShell())
+        let snapshot = try await provider.snapshot(template: template)
+        print("LIVE snapshot:", snapshot)
+        print("LIVE decision:", CapacityPolicy().evaluate(snapshot.host, committed: [], proposed: [snapshot.template]))
+        print("LIVE host without a template:", try await provider.hostSnapshot())
+    }
+}
+
+private struct FixedHome: TartHomeProvider {
+    let url: URL
+    var homeFolderURL: URL? { url }
+}

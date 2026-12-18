@@ -4,7 +4,7 @@ import VirtualMachineDomain
 
 struct SettingsVirtualMachine<SettingsStoreType: SettingsStore>: VirtualMachineDomain.VirtualMachine {
     var name: String {
-        switch settingsStore.virtualMachine {
+        switch settingsStore[pool: pool, \.virtualMachine] {
         case let .virtualMachine(name):
             return name
         case .unknown:
@@ -12,7 +12,7 @@ struct SettingsVirtualMachine<SettingsStoreType: SettingsStore>: VirtualMachineD
         }
     }
     var canStart: Bool {
-        switch settingsStore.virtualMachine {
+        switch settingsStore[pool: pool, \.virtualMachine] {
         case .virtualMachine:
             return true
         case .unknown:
@@ -22,6 +22,7 @@ struct SettingsVirtualMachine<SettingsStoreType: SettingsStore>: VirtualMachineD
 
     let tart: Tart
     let settingsStore: SettingsStoreType
+    var pool: RunnerPool = .macOS
 
     private var virtualMachine: VirtualMachineDomain.VirtualMachine {
         TartVirtualMachine(tart: tart, vmName: name)

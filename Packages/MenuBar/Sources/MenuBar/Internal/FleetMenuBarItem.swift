@@ -5,6 +5,7 @@ import VirtualMachineDomain
 struct FleetMenuBarItem: View {
     let configurationState: ConfigurationState
     let virtualMachineState: VirtualMachineState
+    let heldStartReasons: [String]
     let startFleet: () -> Void
     let stopFleet: () -> Void
 
@@ -22,6 +23,14 @@ struct FleetMenuBarItem: View {
                 Text(L10n.MenuBarItem.VirtualMachines.stoppingInfo)
             }
             .disabled(true)
+        }
+        if virtualMachineState != .stoppingFleet {
+            ForEach(heldStartReasons, id: \.self) { reason in
+                Button {} label: {
+                    Text(reason)
+                }
+                .disabled(true)
+            }
         }
     }
 }

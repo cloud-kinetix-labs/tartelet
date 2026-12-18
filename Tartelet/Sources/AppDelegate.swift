@@ -13,8 +13,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         beginObservingAppIconVisibility()
+        Task { @MainActor in
+            await Composers.jobHistory.load()
+        }
         if Composers.settingsStore.startVirtualMachinesOnLaunch {
-            Composers.fleet.start(numberOfMachines: Composers.settingsStore.numberOfVirtualMachines)
+            for pool in RunnerPool.allCases {
+                Composers.pools.start(pool, numberOfMachines: Composers.settingsStore[pool: pool, \.numberOfVirtualMachines])
+            }
         }
 
         // If Tartelet is launched as a login item, we can keep the window hidden
@@ -32,7 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         Composers.editor.stop()
-        Composers.fleet.stop()
+        for pool in RunnerPool.allCases {
+            Composers.pools.stop(pool)
+        }
     }
 }
 
