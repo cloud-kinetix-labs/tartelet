@@ -82,7 +82,8 @@ private extension NetworkingGitHubClient {
         return request
     }
 
-    /// 403 and 422 mean the token may not read Actions there; 404 that the repository is gone or hidden.
+    /// 403 and 422 mean the token may not read Actions there, unless GitHub says it is rate limiting with a
+    /// 403 or 429; 404 means the repository is gone or hidden.
     func loadHistory<T: Decodable>(
         _ type: T.Type,
         from request: URLRequest,
@@ -90,7 +91,12 @@ private extension NetworkingGitHubClient {
     ) async throws -> NetworkResponse<T> {
         let response = await networkingService.load(type, from: request)
         if case let .failure(parameters) = response {
-            switch parameters.httpURLResponse?.statusCode {
+            let http = parameters.httpURLResponse
+            let isRateLimited = http?.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0"
+                || http?.value(forHTTPHeaderField: "retry-after") != nil
+            switch http?.statusCode {
+            case 403 where isRateLimited, 429:
+                throw GitHubJobHistoryError.rateLimited
             case 403, 422:
                 throw GitHubJobHistoryError.permissionNotGranted
             case 404:

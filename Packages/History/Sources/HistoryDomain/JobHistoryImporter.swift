@@ -96,7 +96,7 @@ private struct Collected<Item> {
 
 private extension JobHistoryImporter {
     /// Reads pages until GitHub returns an empty one or everything it counted. Each page is retried
-    /// once, except for a permission or missing-repository answer, which a retry cannot change.
+    /// once, except for a permission, missing-repository or rate-limit answer, which an immediate retry cannot change.
     func allPages<Item>(_ load: (Int) async throws -> GitHubPage<Item>) async throws -> Collected<Item> {
         var collected = Collected<Item>()
         for page in 1 ... Self.maximumPages {

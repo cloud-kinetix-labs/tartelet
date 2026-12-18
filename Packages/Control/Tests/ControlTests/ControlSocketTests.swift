@@ -101,6 +101,36 @@ final class ControlSocketTests: XCTestCase {
         XCTAssertNil(versions["appProblem"])
     }
 
+    func testVersionReportsTheAppsErrorAsItsProblem() async throws {
+        XCTAssertEqual(server(handle: { _ in ControlJSON.failure(.refused, code: "unavailable", message: "The app is shutting down") }).start(), .listening)
+        let version = await run("version")
+        XCTAssertEqual(version.exit, 0)
+        let versions = try XCTUnwrap(try json(version.stdout)["result"] as? [String: Any])
+        XCTAssertNil(versions["app"])
+        XCTAssertEqual(versions["appProblem"] as? String, "The app is shutting down")
+    }
+
+    func testASocketThatCannotBeProbedIsNotRemoved() async throws {
+        XCTAssertEqual(server().start(), .listening)
+        var before = stat()
+        XCTAssertEqual(lstat(path, &before), 0)
+        XCTAssertEqual(chmod(path, 0), 0)
+        defer { chmod(path, 0o600) }
+        let probe = UnixSocket.make()
+        XCTAssertEqual(UnixSocket.connect(probe, to: path), EACCES, "the probe fails for a reason other than nothing listening")
+        close(probe)
+
+        guard case .failed = server().start() else {
+            return XCTFail("a socket that might still be live is neither replaced nor taken")
+        }
+        var after = stat()
+        XCTAssertEqual(lstat(path, &after), 0)
+        XCTAssertEqual(after.st_ino, before.st_ino)
+        XCTAssertEqual(chmod(path, 0o600), 0)
+        let result = await run("status")
+        XCTAssertEqual(result.exit, 0, "the first copy still answers")
+    }
+
     func testAnotherUsersConnectionIsRefused() async throws {
         let anotherUser: @Sendable (Int32) -> uid_t? = { _ in getuid() + 1 }
         XCTAssertEqual(server(peerUID: anotherUser).start(), .listening)
@@ -150,6 +180,7 @@ final class ControlSocketTests: XCTestCase {
         let result = await run("status", timeout: .milliseconds(300))
         XCTAssertEqual(result.exit, 75)
         XCTAssertTrue(result.stderr.contains("Keychain"))
+        XCTAssertTrue(result.stderr.contains("may still complete"), "the app keeps working on a request the command stopped waiting for")
     }
 
     func testTheCommandFindsTheSocketOfTheAppItShipsIn() async throws {

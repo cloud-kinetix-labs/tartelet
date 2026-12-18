@@ -58,6 +58,7 @@ module CI
 
     def select(only)
       return steps if only.nil?
+      raise Error, "--only gives no step name (known: #{steps.map(&:name).join(', ')})" if only.empty?
 
       unknown = only - steps.map(&:name)
       raise Error, "unknown step(s): #{unknown.join(', ')} (known: #{steps.map(&:name).join(', ')})" unless unknown.empty?
@@ -127,6 +128,7 @@ module CI
                             "toolchain is #{list.runs_on.inspect} (runs_on in #{LIST_PATH})"
                         end
           end
+          calls_runner = false
           Array(job['steps']).each_with_index do |step, index|
             next unless step['run']
 
@@ -136,11 +138,15 @@ module CI
               run_steps << key
               next
             end
+            calls_runner = true
             names = match[1] ? match[1].split(',') : list.steps.map(&:name)
             unknown = names - list.steps.map(&:name)
             problems << "#{key}: runs unknown list step(s) #{unknown.join(', ')}" unless unknown.empty?
+            problems << "#{key}: #{SOFT_FAIL}" if soft_fail?(step)
+            problems << "#{key}: its own `if:` can skip the runner call" if step.key?('if')
             covered.merge(names)
           end
+          problems << "#{base} › #{job_id}: #{SOFT_FAIL}" if calls_runner && soft_fail?(job)
         end
       end
 
@@ -160,12 +166,22 @@ module CI
       problems
     end
 
+    SOFT_FAIL = '`continue-on-error` lets a failing runner call pass'
+
+    # An expression may evaluate to true, so anything but a literal false counts.
+    def self.soft_fail?(node)
+      node.key?('continue-on-error') && node['continue-on-error'] != false
+    end
+
+    # pull_request_target runs with the base repository's secrets, so it needs the same gates.
+    PR_TRIGGERS = %w[pull_request pull_request_target].freeze
+
     # YAML 1.1 reads the bare key `on` as true.
     def self.pull_request_trigger?(workflow)
       triggers = workflow.key?('on') ? workflow['on'] : workflow[true]
       case triggers
-      when Hash then triggers.key?('pull_request')
-      else Array(triggers).include?('pull_request')
+      when Hash then PR_TRIGGERS.any? { |t| triggers.key?(t) }
+      else (Array(triggers) & PR_TRIGGERS).any?
       end
     end
 
