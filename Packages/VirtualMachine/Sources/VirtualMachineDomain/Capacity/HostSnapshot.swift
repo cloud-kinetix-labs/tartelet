@@ -1,3 +1,5 @@
+import Foundation
+
 public enum GuestOS: String, Sendable {
     case macOS = "darwin"
     case linux
@@ -104,6 +106,28 @@ public struct StartSnapshot: Equatable, Sendable {
     public init(host: HostSnapshot, template: GuestSpec) {
         self.host = host
         self.template = template
+    }
+}
+
+/// A host read that did not finish in time. It names the step, so a blocked read is reported instead of waited on forever.
+public struct HostReadTimedOut: LocalizedError, Equatable, Sendable {
+    public var step: String
+    public var timeout: Duration
+    /// True for steps that touch a volume, where macOS can stop a read behind a permission prompt.
+    public var mayAwaitPermission: Bool
+
+    public init(step: String, timeout: Duration, mayAwaitPermission: Bool) {
+        self.step = step
+        self.timeout = timeout
+        self.mayAwaitPermission = mayAwaitPermission
+    }
+
+    public var errorDescription: String? {
+        let limit = timeout.formatted(.units(allowed: [.seconds, .milliseconds], width: .abbreviated))
+        let prompt = mayAwaitPermission
+            ? ". macOS may be waiting for an answer to a permission prompt, such as access to files on a removable volume"
+            : ""
+        return "\(step) did not finish within \(limit)\(prompt)"
     }
 }
 

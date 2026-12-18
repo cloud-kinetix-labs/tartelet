@@ -32,7 +32,7 @@ final class HostProbeParsingTests: XCTestCase {
         """
         let result = HostProbeParsing.virtualMachineProcesses(processes)
         XCTAssertEqual(result.tartRunProcessIDs, [9_052, 71_325])
-        XCTAssertEqual(result.virtualizationProcessCount, 1)
+        XCTAssertEqual(result.virtualizationProcessIDs, [9_397])
         XCTAssertEqual(result.otherGuests, [])
         XCTAssertEqual(result.unreadableProcessIDs, [])
     }
@@ -100,7 +100,7 @@ final class HostProbeParsingTests: XCTestCase {
     func testUnreadableQEMUGuestMakesInventoryUnknownWithoutQuotingArguments() {
         let inventory = HostProbeParsing.inventory(
             tartGuests: [],
-            virtualizationProcessCount: 0,
+            virtualizationProcesses: [],
             otherGuests: [],
             unreadableProcessIDs: [804]
         )
@@ -111,12 +111,17 @@ final class HostProbeParsingTests: XCTestCase {
         let tart = RunningGuest(vmDirectory: "/a/vms/qa-1", spec: GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30))
         let qemu = RunningGuest(vmDirectory: "process 700", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 << 30))
         XCTAssertEqual(
-            HostProbeParsing.inventory(tartGuests: [tart], virtualizationProcessCount: 1, otherGuests: [qemu], unreadableProcessIDs: []),
+            HostProbeParsing.inventory(tartGuests: [tart], virtualizationProcesses: [.unidentified(1)], otherGuests: [qemu], unreadableProcessIDs: []),
             .known([tart, qemu])
         )
         XCTAssertEqual(
-            HostProbeParsing.inventory(tartGuests: [tart], virtualizationProcessCount: 2, otherGuests: [qemu], unreadableProcessIDs: []),
-            .unknown("1 virtual machine(s) are running outside Tart")
+            HostProbeParsing.inventory(
+                tartGuests: [tart],
+                virtualizationProcesses: [.unidentified(1), .unidentified(2)],
+                otherGuests: [qemu],
+                unreadableProcessIDs: []
+            ),
+            .unknown("the virtual machine in Virtualization process 2 could not be identified")
         )
     }
 
@@ -129,13 +134,59 @@ final class HostProbeParsingTests: XCTestCase {
     func testVirtualMachinesOutsideTartMakeInventoryUnknown() {
         let guest = RunningGuest(vmDirectory: "/a/vms/qa-1", spec: GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30))
         XCTAssertEqual(
-            HostProbeParsing.inventory(tartGuests: [guest], virtualizationProcessCount: 1, otherGuests: [], unreadableProcessIDs: []),
+            HostProbeParsing.inventory(tartGuests: [guest], virtualizationProcesses: [.unidentified(1)], otherGuests: [], unreadableProcessIDs: []),
             .known([guest])
         )
         XCTAssertEqual(
-            HostProbeParsing.inventory(tartGuests: [guest], virtualizationProcessCount: 2, otherGuests: [], unreadableProcessIDs: []),
-            .unknown("1 virtual machine(s) are running outside Tart")
+            HostProbeParsing.inventory(
+                tartGuests: [guest],
+                virtualizationProcesses: [.unidentified(1), .unidentified(2)],
+                otherGuests: [],
+                unreadableProcessIDs: []
+            ),
+            .unknown("the virtual machine in Virtualization process 2 could not be identified")
         )
+    }
+
+    // A Lume guest (guest-1 on host-a) is counted from its own config.json instead of holding every start.
+    func testCountsAnAppleVirtualizationGuestOutsideTartFromItsConfig() {
+        let tart = RunningGuest(vmDirectory: "/x/tart-home/vms/qa-1", spec: GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30))
+        let lumeSpec = GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30)
+        let processes = [
+            HostProbeParsing.VirtualizationProcess(pid: 9_397, directory: "/x/tart-home/vms/qa-1", spec: nil),
+            HostProbeParsing.VirtualizationProcess(pid: 67_580, directory: "/x/lume-vms/guest-1", spec: lumeSpec)
+        ]
+        XCTAssertEqual(
+            HostProbeParsing.inventory(tartGuests: [tart], virtualizationProcesses: processes, otherGuests: [], unreadableProcessIDs: []),
+            .known([tart, RunningGuest(vmDirectory: "/x/lume-vms/guest-1", spec: lumeSpec, displayName: "guest-1")])
+        )
+    }
+
+    func testHoldsNamingTheGuestWhoseSizeCannotBeRead() {
+        let processes = [HostProbeParsing.VirtualizationProcess(pid: 67_580, directory: "/x/lume-vms/guest-1", spec: nil)]
+        XCTAssertEqual(
+            HostProbeParsing.inventory(tartGuests: [], virtualizationProcesses: processes, otherGuests: [], unreadableProcessIDs: []),
+            .unknown("the CPU and memory of guest-1 (/x/lume-vms/guest-1, Virtualization process 67580) could not be read")
+        )
+    }
+
+    func testReadsGuestSizeFromTartAndLumeConfigFiles() {
+        let lume = #"{"cpuCount":4,"memorySize":8589934592,"os":"macOS","diskSize":161061273600,"networkMode":"nat"}"#
+        let tart = #"{"version":1,"os":"darwin","arch":"arm64","cpuCount":6,"memorySize":17179869184}"#
+        let linux = #"{"cpuCount":2,"memorySize":2147483648,"os":"linux"}"#
+        XCTAssertEqual(HostProbeParsing.guestSpec(fromVirtualMachineConfig: Data(lume.utf8)), GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30))
+        XCTAssertEqual(HostProbeParsing.guestSpec(fromVirtualMachineConfig: Data(tart.utf8)), GuestSpec(os: .macOS, cpuCount: 6, memoryBytes: 16 << 30))
+        XCTAssertEqual(HostProbeParsing.guestSpec(fromVirtualMachineConfig: Data(linux.utf8))?.os, .linux)
+        XCTAssertNil(HostProbeParsing.guestSpec(fromVirtualMachineConfig: Data(#"{"cpuCount":2,"memorySize":2147483648,"os":"windows"}"#.utf8)))
+        XCTAssertNil(HostProbeParsing.guestSpec(fromVirtualMachineConfig: Data(#"{"cpuCount":0,"memorySize":2147483648,"os":"linux"}"#.utf8)))
+        XCTAssertNil(HostProbeParsing.guestSpec(fromVirtualMachineConfig: Data(#"{"memorySize":2147483648,"os":"linux"}"#.utf8)))
+    }
+
+    func testResolvesAVirtualizationProcessToItsGuestFolder() {
+        let lsof = "p67580\nf3\nn/private/var/folders/T/lume-config-guest-1\nf9\nn/Example/lume-vms/guest-1/nvram.bin\n"
+            + "f10\nn/Example/lume-vms/guest-1/disk.img\n"
+        XCTAssertEqual(HostProbeParsing.virtualizationDirectory(fromLsof: lsof), "/Example/lume-vms/guest-1")
+        XCTAssertNil(HostProbeParsing.virtualizationDirectory(fromLsof: "p1\nn/dev/null\n"))
     }
 
     // Tart clones share the template's blocks, so only bytes the clone has written since cloning count.
@@ -199,7 +250,13 @@ final class HostProbeParsingTests: XCTestCase {
     }
 }
 
-private struct FixedHome: TartHomeProvider {
+struct FixedHome: TartHomeProvider {
     let url: URL
     var homeFolderURL: URL? { url }
+}
+
+extension HostProbeParsing.VirtualizationProcess {
+    static func unidentified(_ pid: Int32) -> Self {
+        Self(pid: pid, directory: nil, spec: nil)
+    }
 }
