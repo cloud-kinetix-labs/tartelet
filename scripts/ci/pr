@@ -15,8 +15,7 @@ require_relative 'lib'
 
 module LocalPR
   ROOT = File.expand_path('../..', __dir__)
-  LABEL = 'ci:local'
-  MARKER = '<!-- tartelet-ci-local-signoff -->'
+  LABEL = CI::Signoff::LABEL
   ACTIVE_RUN_STATES = %w[queued in_progress waiting requested pending].freeze
 
   module_function
@@ -134,9 +133,11 @@ module LocalPR
   end
 
   def post_signoff(pr, head, base, results, list, started)
-    body = comment_body(pr, head, base, results, list, started)
+    macos = sh('sw_vers', '-productVersion', allow_fail: true)
+    body = CI::Signoff.comment(pr: pr, head: head, base: base, results: results, list: list, started: started,
+                               host: host, macos: macos)
     existing = sh('gh', 'api', '--paginate', "repos/{owner}/{repo}/issues/#{pr['number']}/comments",
-                  '--jq', ".[] | select(.body | startswith(\"#{MARKER}\")) | .id").lines.map(&:strip).reject(&:empty?)
+                  '--jq', ".[] | select(.body | startswith(\"#{CI::Signoff::MARKER}\")) | .id").lines.map(&:strip).reject(&:empty?)
     payload = JSON.generate('body' => body)
     comment = if existing.empty?
                 gh_json('api', '-X', 'POST', "repos/{owner}/{repo}/issues/#{pr['number']}/comments", '--input', '-', input: payload)
@@ -145,57 +146,16 @@ module LocalPR
               end
     puts "\n#{existing.empty? ? 'Posted' : 'Updated'} signoff comment: #{comment['html_url']}"
     results['steps'].each do |step|
-      state = step['status'] == 'pass' ? 'success' : 'failure'
-      verb = { 'pass' => 'passed', 'fail' => 'FAILED', 'timeout' => 'TIMED OUT' }.fetch(step['status'])
-      description = "#{verb} in #{CI.format_duration(step['seconds'])} on #{host}, merged onto base #{short(base)}"
-      sh('gh', 'api', '-X', 'POST', "repos/{owner}/{repo}/statuses/#{head}", '-f', "state=#{state}",
-         '-f', "context=signoff/#{step['name']}", '-f', "description=#{description[0, 140]}", '-f', "target_url=#{comment['html_url']}")
-      puts "  signoff/#{step['name']}: #{state}"
+      status = CI::Signoff.status(step, host: host, base: base)
+      sh('gh', 'api', '-X', 'POST', "repos/{owner}/{repo}/statuses/#{head}", '-f', "state=#{status['state']}",
+         '-f', "context=#{status['context']}", '-f', "description=#{status['description']}",
+         '-f', "target_url=#{comment['html_url']}")
+      puts "  #{status['context']}: #{status['state']}"
     end
   end
 
   def host
     @host ||= sh('scutil', '--get', 'LocalHostName', allow_fail: true).then { |h| h.empty? ? sh('hostname', '-s') : h }
-  end
-
-  def comment_body(pr, head, base, results, list, started)
-    steps = results['steps']
-    failed = steps.reject { |s| s['status'] == 'pass' }
-    icon = { 'pass' => '✅', 'fail' => '❌', 'timeout' => '⏱️' }
-    headline = failed.empty? ? '✅ all steps passed' : "❌ failed: #{failed.map { |s| s['name'] }.join(', ')}"
-    macos = sh('sw_vers', '-productVersion', allow_fail: true)
-    lines = [
-      MARKER,
-      "## Local CI signoff: #{headline}",
-      '',
-      "Ran on **#{host}** (macOS #{macos}), started #{started.strftime('%Y-%m-%d %H:%M UTC')}, " \
-      "#{CI.format_duration(results['total_seconds'])} in all, by `scripts/ci/pr`.",
-      "Tested head `#{short(head)}` merged onto base `#{pr['baseRefName']}` @ `#{short(base)}`, " \
-      "the same merge GitHub's `pull_request` checkout tests. Statuses: `signoff/<step>` on `#{short(head)}`.",
-      '',
-      '| Step | Result | Time | Limit |',
-      '|---|---|---|---|'
-    ]
-    steps.each do |s|
-      lines << "| `#{s['name']}` | #{icon.fetch(s['status'])} #{s['status']} | #{CI.format_duration(s['seconds'])} | " \
-               "#{CI.format_duration(s['timeout_minutes'] * 60)} |"
-    end
-    failed.each do |s|
-      lines += ['', "<details><summary>#{icon.fetch(s['status'])} #{s['name']}: last #{CI::TAIL_LINES} lines</summary>", '',
-                '````text', s['tail'].to_s, '````', '</details>']
-    end
-    lines += ['', '**Not run locally**']
-    lines += list.not_mirrored.map { |d| "- `#{d['step']}`: #{d['reason']}" }
-    lines += ['', '**Toolchain** (pinned versions were checked before any step ran)', '', '| Tool | Here | Workflows |', '|---|---|---|']
-    results['toolchain'].each do |t|
-      remote = t['pinned'] ? "pinned #{t['pinned']}" : "not pinned: #{t['unpinned']}"
-      lines << "| #{t['name']} | #{t['version'] || 'not found'} | #{remote} |"
-    end
-    lines + ['', '---',
-             '<sub>Honour-based: these results come from the poster’s own Mac, and GitHub Free enforces no required check, ' \
-             'so this signoff neither blocks nor permits a merge by itself. Rerunning `scripts/ci/pr` updates this comment; ' \
-             "removing the `#{LABEL}` label brings the remote PR jobs back.</sub>"]
-          .then { |all| all.join("\n") }
   end
 end
 
