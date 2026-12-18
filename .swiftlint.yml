@@ -80,3 +80,5 @@ identifier_name:
     warning: 1
 line_length:
   warning: 160
+cyclomatic_complexity:
+  ignores_case_statements: true
