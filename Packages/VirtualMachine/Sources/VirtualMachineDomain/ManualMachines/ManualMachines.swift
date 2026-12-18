@@ -18,6 +18,9 @@ public protocol ManualMachineHost: AnyObject, Sendable {
     /// What the file system says the library is, so two spellings of one folder (a symlink, a firmlink) share a value.
     /// Nil when it cannot be read in time. The read can block on a volume, so it never runs on the main actor.
     func libraryIdentity(of library: String) async -> String?
+    /// True only when the file system says the library folder itself no longer exists. A folder that may be offline, behind
+    /// a permission prompt or slow to answer is never reported deleted.
+    func libraryWasDeleted(_ library: String) async -> Bool
 }
 
 /// The `tart run` process Tartelet launched for a manual machine.
@@ -161,12 +164,21 @@ public final class ManualMachines {
         let dismissed = Set(list.dismissed)
         let discovered = running.tart.filter { id in
             !mayBeSelectedLibrary(id.library) && !known.contains(id) && !dismissed.contains(id) && !reserved.contains(id.name)
+                && !Self.isTemporary(id.library)
         }
         if !discovered.isEmpty {
             list.references += discovered.map { ManualMachineReference(id: $0, ownership: .external) }
             persist()
         }
         await readStates()
+    }
+
+    /// A guest in a temporary folder, such as a test's stand-in or a scratch library, is gone with the folder, so it never
+    /// earns a saved row. Adding one by hand still works.
+    static func isTemporary(_ library: String) -> Bool {
+        let temporary = ManualMachineID.standardized(FileManager.default.temporaryDirectory.path(percentEncoded: false))
+        let roots = [temporary, "/tmp"].flatMap { [$0, "/private" + $0] }
+        return roots.contains { library.hasPrefix($0 + "/") }
     }
 
     /// Names and states in a library, for choosing a machine to reference.
@@ -334,6 +346,9 @@ public final class ManualMachines {
 extension ManualMachines {
     func readStates() async {
         await readLibraryIdentities(librariesInUse(), onlyMissing: true)
+        // A reference added while the libraries are read has no state in this snapshot, so it is never judged gone by it.
+        let knownBefore = Set(list.references.map(\.id))
+        var gone: Set<ManualMachineID> = []
         var states: [String: Result<[String: TartMachineState], Error>] = [:]
         for library in Set(list.references.map(\.id.library) + launched.map(\.library) + pending.keys.map(\.library)) {
             do {
@@ -350,13 +365,22 @@ extension ManualMachines {
         for reference in list.references {
             let id = reference.id
             var state: ManualMachineState
+            var isGone = false
             switch states[id.library] {
             case let .success(names):
                 state = names[id.name].map(ManualMachineState.init) ?? .missing
-            case .failure(ManualMachineError.libraryUnavailable), nil:
+                isGone = state == .missing
+            case .failure(ManualMachineError.libraryUnavailable):
+                state = .libraryUnavailable
+                isGone = await host.libraryWasDeleted(id.library)
+            case nil:
                 state = .libraryUnavailable
             case let .failure(error):
                 state = .unknown(error.localizedDescription)
+            }
+            if isGone, knownBefore.contains(id), transitions[id] == nil, pending[id] == nil, !launched.contains(id) {
+                gone.insert(id)
+                continue
             }
             if let transition = transitions[id] ?? (pending[id] != nil ? .starting : nil) {
                 state = transition
@@ -367,6 +391,10 @@ extension ManualMachines {
                 id: id, ownership: reference.ownership, state: state, spec: spec,
                 isInSelectedLibrary: isSameLibrary(id.library, selectedLibrary())
             ))
+        }
+        if !gone.isEmpty {
+            list.references.removeAll { gone.contains($0.id) }
+            persist()
         }
         let launcherStates = await readLauncherStates()
         await settleLauncherClaims(launcherStates)

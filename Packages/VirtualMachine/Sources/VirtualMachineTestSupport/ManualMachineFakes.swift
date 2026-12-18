@@ -35,8 +35,14 @@ public final class FakeManualHost: ManualMachineHost {
     /// Libraries whose folder cannot be read in time, such as one on a stuck volume.
     public var unreadableLibraries: Set<String> = []
     public private(set) var identityReads = 0
+    /// Libraries whose folder no longer exists, as opposed to one that is merely offline or unreadable.
+    public var deletedLibraries: Set<String> = []
 
     public init() {}
+
+    public func libraryWasDeleted(_ library: String) async -> Bool {
+        deletedLibraries.contains(library)
+    }
 
     public func machines(inLibrary library: String) async throws -> [String: TartMachineState] {
         libraryReads += 1

@@ -44,6 +44,10 @@ internal enum L10n {
         /// Ready
         internal static let shortInstruction = L10n.tr("Localizable", "settings.configuration_state.ready.short_instruction", fallback: "Ready")
       }
+      internal enum ServedElsewhere {
+        /// Served outside Tartelet
+        internal static let shortInstruction = L10n.tr("Localizable", "settings.configuration_state.served_elsewhere.short_instruction", fallback: "Served outside Tartelet")
+      }
     }
   }
 }

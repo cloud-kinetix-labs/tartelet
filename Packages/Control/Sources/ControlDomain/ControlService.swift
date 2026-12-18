@@ -251,6 +251,8 @@ extension ConfigurationState {
         switch self {
         case .ready:
             "ready"
+        case .servedElsewhere:
+            "servedElsewhere"
         case .missingVirtualMachine:
             "missingVirtualMachine"
         case .missingSSHCredentials:

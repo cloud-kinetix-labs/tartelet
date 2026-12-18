@@ -427,6 +427,12 @@ internal enum L10n {
       internal static let labels = L10n.tr("Localizable", "settings.github_runner.labels", fallback: "Labels")
       /// Name
       internal static let name = L10n.tr("Localizable", "settings.github_runner.name", fallback: "Name")
+      /// Runner jobs are served by another tool
+      internal static let servedElsewhere = L10n.tr("Localizable", "settings.github_runner.servedElsewhere", fallback: "Runner jobs are served by another tool")
+      internal enum ServedElsewhere {
+        /// Tartelet stops asking for a GitHub App and keeps its own runner pools stopped on this Mac.
+        internal static let subtitle = L10n.tr("Localizable", "settings.github_runner.servedElsewhere.subtitle", fallback: "Tartelet stops asking for a GitHub App and keeps its own runner pools stopped on this Mac.")
+      }
       internal enum DisableUpdates {
         /// This is meant to be used when a fixed version is pre-installed, otherwise Tartelet will install the latest version when the VM starts.
         internal static let subtitle = L10n.tr("Localizable", "settings.github_runner.disableUpdates.subtitle", fallback: "This is meant to be used when a fixed version is pre-installed, otherwise Tartelet will install the latest version when the VM starts.")

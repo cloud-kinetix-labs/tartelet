@@ -69,6 +69,17 @@ final class ManualMachineProcessTests: XCTestCase {
         let running = await host.runningGuests().tart
         XCTAssertEqual(running.filter { $0 == desk }.count, 1, "ps and lsof match the launched guest to its library")
 
+        // The app the operator runs scans the same processes, so a stand-in guest here must never become a saved row there.
+        let operatorsLibrary = directory.appending(path: "operator-library")
+        try FileManager.default.createDirectory(at: operatorsLibrary, withIntermediateDirectories: true)
+        let operatorsApp = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "operator.json")), admission: CountingAdmission(),
+            selectedLibrary: { operatorsLibrary.path(percentEncoded: false) }, reservedNames: { [] }
+        )
+        await operatorsApp.refresh()
+        XCTAssertEqual(operatorsApp.machines.map(\.id), [], "a guest in a temporary library is not adopted by another app")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: "operator.json").path(percentEncoded: false)))
+
         try await machines.open(desk)
         try await machines.open(desk)
         XCTAssertEqual(activations.values.count, 2)

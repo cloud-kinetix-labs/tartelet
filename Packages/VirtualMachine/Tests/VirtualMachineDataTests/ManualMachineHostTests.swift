@@ -11,6 +11,27 @@ final class ManualMachineHostTests: XCTestCase {
         XCTAssertNil(ManualMachineParsing.machines(fromTartList: Data(#"[{"Name":"x","State":"paused"}]"#.utf8)))
     }
 
+    func testOnlyAFolderTheFileSystemSaysIsAbsentIsDeleted() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "tartelet-gone-\(UUID().uuidString)")
+        let host = TartManualMachineHost(shell: RecordingShell(), tartPath: fixtureTartPath)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let existing = folder.path(percentEncoded: false)
+        let missing = folder.appending(path: "home").path(percentEncoded: false)
+        let present = await host.libraryWasDeleted(existing)
+        XCTAssertFalse(present)
+        let absent = await host.libraryWasDeleted(missing)
+        XCTAssertTrue(absent)
+        let offline = await host.libraryWasDeleted("/Volumes/tartelet-not-mounted-\(UUID().uuidString)/tart-home")
+        XCTAssertFalse(offline, "a path on a volume that is not mounted is offline, not deleted")
+        let link = folder.appending(path: "link").path(percentEncoded: false)
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "/Volumes/tartelet-not-mounted-\(UUID().uuidString)")
+        let danglingLink = await host.libraryWasDeleted(link)
+        XCTAssertFalse(danglingLink, "a symlink to an unmounted volume is still there")
+        try FileManager.default.removeItem(at: folder)
+        let after = await host.libraryWasDeleted(existing)
+        XCTAssertTrue(after)
+    }
+
     func testQEMUDisplayNameIsShownOnlyWhenPlain() {
         func name(_ line: String) -> String? {
             HostProbeParsing.qemuDisplayName(line.split(separator: " "))
