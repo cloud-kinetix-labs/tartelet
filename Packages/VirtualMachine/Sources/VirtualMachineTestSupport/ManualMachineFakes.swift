@@ -115,7 +115,7 @@ public final class FakeManualStore: ManualMachineStore, @unchecked Sendable {
 /// Simulated launcher VMs: each one answers its three configured commands from a few settings a test changes.
 @MainActor
 public final class FakeLauncherHost: LauncherHost {
-    public final class VM {
+    public final class Machine {
         /// The first line the status command prints; `running` and `stopped` are the ones the app understands.
         public var status = "stopped"
         public var statusExit: Int32 = 0
@@ -132,14 +132,14 @@ public final class FakeLauncherHost: LauncherHost {
         public var statusReads = 0
     }
 
-    private var vms: [String: (vm: VM, role: String)] = [:]
+    private var vms: [String: (vm: Machine, role: String)] = [:]
     public private(set) var ran: [String] = []
 
     public init() {}
 
     @discardableResult
-    public func add(_ machine: LauncherMachine, status: String = "stopped") -> VM {
-        let vm = VM()
+    public func add(_ machine: LauncherMachine, status: String = "stopped") -> Machine {
+        let vm = Machine()
         vm.status = status
         vms[machine.startCommand] = (vm, "start")
         vms[machine.stopCommand] = (vm, "stop")
@@ -203,7 +203,9 @@ public final class FakeLauncherStore: LauncherMachineStore, @unchecked Sendable 
 
 public extension LauncherMachine {
     /// A launcher VM as a test writes it: three commands of an example launcher and a size of 2 CPUs and 8 GiB.
-    static func example(_ name: String = "example-vm", cpuCount: Int = 2, memoryBytes: UInt64 = 8 << 30) -> LauncherMachine {
+    static func example(
+        _ name: String = "example-vm", cpuCount: Int = 2, memoryBytes: UInt64 = 8 << 30
+    ) -> LauncherMachine {
         LauncherMachine(
             name: name,
             startCommand: "vm-launcher --vm \(name) up",

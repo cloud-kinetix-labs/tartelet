@@ -12,7 +12,14 @@ public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
     public var cpuCount: Int
     public var memoryBytes: UInt64
 
-    public init(name: String, startCommand: String, stopCommand: String, statusCommand: String, cpuCount: Int, memoryBytes: UInt64) {
+    public init(
+        name: String,
+        startCommand: String,
+        stopCommand: String,
+        statusCommand: String,
+        cpuCount: Int,
+        memoryBytes: UInt64
+    ) {
         self.name = name
         self.startCommand = startCommand
         self.stopCommand = stopCommand
@@ -39,7 +46,8 @@ public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
         if let problem = ManualMachineName.problem(name, existing: existing, reserved: reserved) {
             return problem
         }
-        guard [startCommand, stopCommand, statusCommand].allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+        let commands = [startCommand, stopCommand, statusCommand]
+        guard commands.allSatisfy({ !$0.allSatisfy(\.isWhitespace) }) else {
             return "Enter a start, a stop and a status command"
         }
         guard cpuCount > 0, memoryBytes > 0 else {
@@ -63,6 +71,11 @@ public struct LauncherResult: Equatable, Sendable {
     public var lastLine: String? {
         output.split(whereSeparator: \.isNewline).last
             .map { String($0.trimmingCharacters(in: .whitespaces).prefix(200)) }
+    }
+
+    /// `: <last line>` to append to a sentence, or nothing when the command printed nothing.
+    var detail: String {
+        lastLine.map { ": \($0)" } ?? ""
     }
 }
 
@@ -98,7 +111,7 @@ public enum LauncherStatus {
             return .unknown("its status command exited with status \(exitStatus)")
         }
         let line = output.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-        let words = line.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+        let words = line.lowercased().split { !$0.isLetter }.map(String.init)
         switch words.first {
         case "running":
             return .running

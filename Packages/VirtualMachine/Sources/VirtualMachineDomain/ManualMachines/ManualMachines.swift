@@ -136,7 +136,8 @@ public final class ManualMachines {
         do {
             launchers = try launcherStore?.load() ?? []
         } catch {
-            storeProblem = "The saved launcher VMs could not be read (\(error.localizedDescription)). They are left as they are and nothing is saved until they are fixed."
+            storeProblem = "The saved launcher VMs could not be read (\(error.localizedDescription)). "
+                + "They are left as they are and nothing is saved until they are fixed."
         }
     }
 
@@ -367,9 +368,9 @@ private extension ManualMachines {
         let launcherStates = await readLauncherStates()
         await settleLauncherClaims(launcherStates)
         for launcher in launchers {
+            let state = transitions[launcher.id] ?? launcherStates[launcher.id] ?? .unknown("not read yet")
             result.append(ManualMachine(
-                id: launcher.id, ownership: .launcher, state: transitions[launcher.id] ?? launcherStates[launcher.id] ?? .unknown("not read yet"),
-                spec: launcher.spec, isInSelectedLibrary: true
+                id: launcher.id, ownership: .launcher, state: state, spec: launcher.spec, isInSelectedLibrary: true
             ))
         }
         machines = result.sorted { $0.id < $1.id }
@@ -386,7 +387,9 @@ private extension ManualMachines {
         return await Self.readState(of: launcher, host: launcherHost, timeout: statusTimeout)
     }
 
-    nonisolated static func readState(of launcher: LauncherMachine, host: LauncherHost, timeout: Duration) async -> ManualMachineState {
+    nonisolated static func readState(
+        of launcher: LauncherMachine, host: LauncherHost, timeout: Duration
+    ) async -> ManualMachineState {
         do {
             let result = try await host.run(launcher.statusCommand, timeout: timeout)
             return LauncherStatus.state(exitStatus: result.exitStatus, output: result.output)
@@ -404,7 +407,9 @@ private extension ManualMachines {
         let timeout = statusTimeout
         return await withTaskGroup(of: (ManualMachineID, ManualMachineState).self) { group in
             for launcher in launchers {
-                group.addTask { (launcher.id, await Self.readState(of: launcher, host: launcherHost, timeout: timeout)) }
+                group.addTask {
+                    (launcher.id, await Self.readState(of: launcher, host: launcherHost, timeout: timeout))
+                }
             }
             var states: [ManualMachineID: ManualMachineState] = [:]
             for await (id, state) in group {
@@ -421,7 +426,11 @@ private extension ManualMachines {
             return
         }
         let visible = await host.runningGuests().other.count
-        for (id, entry) in launcherClaims where (states[id] == .running && visible > entry.guestsBefore) || ContinuousClock.now >= entry.releaseAfter {
+        for (id, entry) in launcherClaims {
+            let isCounted = states[id] == .running && visible > entry.guestsBefore
+            guard isCounted || ContinuousClock.now >= entry.releaseAfter else {
+                continue
+            }
             launcherClaims[id] = nil
             await admission.release(entry.claim)
         }
@@ -444,10 +453,12 @@ private extension ManualMachines {
         let guestsBefore = await host.runningGuests().other.count
         let deadline = ContinuousClock.now + startTimeout
         do {
-            let result = try await runLauncherCommand(launcher.startCommand, as: "start", for: launcher, timeout: startTimeout)
+            let result = try await runLauncherCommand(
+                launcher.startCommand, as: "start", for: launcher, timeout: startTimeout
+            )
             guard result.exitStatus == 0 else {
                 throw ManualMachineError.startFailed(
-                    "The start command of \(launcher.name) exited with status \(result.exitStatus)\(result.lastLine.map { ": \($0)" } ?? ""). "
+                    "The start command of \(launcher.name) exited with status \(result.exitStatus)\(result.detail). "
                         + "Nothing was started by Tartelet; Start checks capacity again."
                 )
             }
@@ -457,7 +468,9 @@ private extension ManualMachines {
             await readStates()
             throw error
         }
-        launcherClaims[id] = LauncherClaim(claim: claim, guestsBefore: guestsBefore, releaseAfter: deadline + launcherSettle)
+        launcherClaims[id] = LauncherClaim(
+            claim: claim, guestsBefore: guestsBefore, releaseAfter: deadline + launcherSettle
+        )
         while true {
             if await launcherState(launcher) == .running {
                 transitions[id] = nil
@@ -468,8 +481,8 @@ private extension ManualMachines {
                 transitions[id] = nil
                 await readStates()
                 throw ManualMachineError.commandTimedOut(
-                    "The start command of \(launcher.name) finished, but its status command has not said running within \(startTimeout.components.seconds) s. "
-                        + "Its capacity stays reserved briefly."
+                    "The start command of \(launcher.name) finished, but its status command has not said "
+                        + "running within \(startTimeout.components.seconds) s. Its capacity stays reserved briefly."
                 )
             }
             try? await Task.sleep(for: pollInterval)
@@ -484,10 +497,13 @@ private extension ManualMachines {
         update(id) { $0.state = .stopping }
         let deadline = ContinuousClock.now + shutdownTimeout
         do {
-            let result = try await runLauncherCommand(launcher.stopCommand, as: "stop", for: launcher, timeout: shutdownTimeout)
+            let result = try await runLauncherCommand(
+                launcher.stopCommand, as: "stop", for: launcher, timeout: shutdownTimeout
+            )
             guard result.exitStatus == 0 else {
                 throw ManualMachineError.stopFailed(
-                    "The stop command of \(launcher.name) exited with status \(result.exitStatus)\(result.lastLine.map { ": \($0)" } ?? ""). Nothing was forced."
+                    "The stop command of \(launcher.name) exited with status \(result.exitStatus)\(result.detail). "
+                        + "Nothing was forced."
                 )
             }
         } catch {
@@ -505,7 +521,9 @@ private extension ManualMachines {
         return stopped ? .stopped : .stillRunning
     }
 
-    func runLauncherCommand(_ command: String, as role: String, for launcher: LauncherMachine, timeout: Duration) async throws -> LauncherResult {
+    func runLauncherCommand(
+        _ command: String, as role: String, for launcher: LauncherMachine, timeout: Duration
+    ) async throws -> LauncherResult {
         guard let launcherHost else {
             throw ManualMachineError.unavailable("This build cannot run launcher commands")
         }
@@ -513,11 +531,13 @@ private extension ManualMachines {
             return try await launcherHost.run(command, timeout: timeout)
         } catch LauncherCommandError.timedOut {
             throw ManualMachineError.commandTimedOut(
-                "The \(role) command of \(launcher.name) did not finish within \(timeout.components.seconds) s and was ended. "
-                    + "The VM itself was not touched; check its status."
+                "The \(role) command of \(launcher.name) did not finish within \(timeout.components.seconds) s and "
+                    + "was ended. The VM itself was not touched; check its status."
             )
         } catch {
-            throw ManualMachineError.unavailable("The \(role) command of \(launcher.name) could not be run: \(error.localizedDescription)")
+            throw ManualMachineError.unavailable(
+                "The \(role) command of \(launcher.name) could not be run: \(error.localizedDescription)"
+            )
         }
     }
 

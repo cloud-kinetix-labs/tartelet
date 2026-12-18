@@ -13,14 +13,16 @@ public final class ProcessLauncherHost: LauncherHost, @unchecked Sendable {
     public init(environment: [String: String] = ProcessInfo.processInfo.environment, home: String = NSHomeDirectory()) {
         let extra = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
         var environment = environment
-        environment["PATH"] = (extra + (environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init))
-            .joined(separator: ":")
+        let existing = (environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
+        environment["PATH"] = (extra + existing).joined(separator: ":")
         self.environment = environment
     }
 
     public func run(_ command: String, timeout: Duration) async throws -> LauncherResult {
         let log = FileManager.default.temporaryDirectory.appending(path: "tartelet-launcher-\(UUID().uuidString).log")
-        guard FileManager.default.createFile(atPath: log.path(percentEncoded: false), contents: nil, attributes: [.posixPermissions: 0o600]) else {
+        let logPath = log.path(percentEncoded: false)
+        let private0600: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
+        guard FileManager.default.createFile(atPath: logPath, contents: nil, attributes: private0600) else {
             throw LauncherCommandError.couldNotRun("its output file could not be created")
         }
         defer { try? FileManager.default.removeItem(at: log) }
@@ -50,7 +52,7 @@ public final class ProcessLauncherHost: LauncherHost, @unchecked Sendable {
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
         try? handle.seek(toOffset: size > UInt64(maximumOutputBytes) ? size - UInt64(maximumOutputBytes) : 0)
-        return String(decoding: (try? handle.readToEnd()) ?? Data(), as: UTF8.self)
+        return (try? handle.readToEnd()).flatMap { String(bytes: $0, encoding: .utf8) } ?? ""
     }
 }
 
@@ -117,7 +119,8 @@ public struct FileLauncherMachineStore: LauncherMachineStore {
     }
 
     public func save(_ machines: [LauncherMachine]) throws {
-        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let folder = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(machines).write(to: fileURL, options: .atomic)

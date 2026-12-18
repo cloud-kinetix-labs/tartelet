@@ -42,7 +42,7 @@ public enum ManualMachineOwnership: String, Codable, Sendable {
     case external
     /// A stopped copy Tartelet created. Tartelet starts it and asks it to shut down, and never deletes it.
     case persistentCopy
-    /// Run by another tool. Tartelet starts it and asks it to stop only through the commands the user configured for it.
+    /// Run by another tool. Tartelet starts it and asks it to stop only through the commands saved for it.
     case launcher
 }
 
@@ -171,8 +171,8 @@ public enum ManualMachineError: LocalizedError, Equatable {
         switch self {
         case .libraryUnavailable:
             "The Tart library is not available"
-        case let .invalidName(reason), let .unqualifiedSource(reason), let .unavailable(reason), let .refused(reason), let .startFailed(reason),
-             let .stopFailed(reason), let .commandTimedOut(reason):
+        case let .invalidName(reason), let .unqualifiedSource(reason), let .unavailable(reason), let .refused(reason),
+             let .startFailed(reason), let .stopFailed(reason), let .commandTimedOut(reason):
             reason
         case .clipboardCannotBeDisabled:
             "Not started: this Tart cannot be told to keep the clipboard private (no --no-clipboard). Update Tart to 2.x or later."

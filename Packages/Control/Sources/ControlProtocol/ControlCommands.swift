@@ -83,16 +83,18 @@ public enum ControlCommands {
             ["vm", "start"],
             arguments: ["NAME"],
             summary: "Start a manual VM after one capacity check.",
-            details: "Runs the same check as the Settings window's Start. A VM another tool runs is started through the start command saved for it. "
-                + "Refused when the host cannot take it, naming the reasons; a refused start changes nothing. Waits until the VM reports running.",
+            details: "Runs the same check as the Settings window's Start. A VM another tool runs is started "
+                + "through the start command saved for it. Refused when the host cannot take it, naming the "
+                + "reasons; a refused start changes nothing. Waits until the VM reports running.",
             writes: true
         ),
         ControlCommand(
             ["vm", "stop"],
             arguments: ["NAME"],
             summary: "Ask a manual VM to shut down and wait until it has stopped.",
-            details: "Runs the same request as the Settings window's Shut Down: the guest's own shutdown, or the stop command saved for a VM another tool runs. "
-                + "Never kills the VM. Ends with an error naming the VM when it is still running after the wait.",
+            details: "Runs the same request as the Settings window's Shut Down: the guest's own shutdown, or "
+                + "the stop command saved for a VM another tool runs. Never kills the VM. Ends with an error "
+                + "naming the VM when it is still running after the wait.",
             writes: true
         ),
         ControlCommand(
@@ -125,7 +127,8 @@ public enum ControlCommands {
             remaining = remaining.dropFirst()
         }
         guard values.count == command.arguments.count else {
-            throw ControlUsageError(message: "\(command.name) needs \(command.arguments[values.count]). Usage: tartelet \(command.usage)")
+            let missing = command.arguments[values.count]
+            throw ControlUsageError(message: "\(command.name) needs \(missing). Usage: tartelet \(command.usage)")
         }
         while let argument = remaining.popFirst() {
             guard let flag = command.flags.first(where: { $0.name == argument }) else {
@@ -148,7 +151,8 @@ public enum ControlCommands {
         let lines = all.map { "  " + $0.name.padding(toLength: width, withPad: " ", startingAt: 0) + "  " + $0.summary }
         let exits = ControlExit.allCases.map { "  \($0.rawValue)  \($0.meaning)" }
         return ([
-            "tartelet asks the running Tartelet app, over a private socket, and never launches it. Only commands marked in `schema` as writes change anything.",
+            "tartelet asks the running Tartelet app, over a private socket, and never launches it.",
+            "Only commands marked as writes in `schema` change anything.",
             "",
             "Usage: tartelet <command> [flags]",
             "",
@@ -160,9 +164,10 @@ public enum ControlCommands {
             "Exit codes:"
         ] + exits + [
             "",
+            "vm start and vm stop wait for the VM, up to a minute or two.",
+            "",
             "A read can wait on macOS: status reads the Keychain, and capacity and vm list run tart against each Tart library,",
-            "which can raise a Files & Folders prompt. While such a prompt waits on a locked screen, the command ends with 75.",
-            "vm start and vm stop wait for the VM, up to a minute or two."
+            "which can raise a Files & Folders prompt. While such a prompt waits on a locked screen, the command ends with 75."
         ]).joined(separator: "\n") + "\n"
     }
 

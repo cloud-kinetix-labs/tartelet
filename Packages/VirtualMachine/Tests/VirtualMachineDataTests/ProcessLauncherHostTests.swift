@@ -24,7 +24,8 @@ final class ProcessLauncherHostTests: XCTestCase {
     }
 
     func testOnlyTheTailOfALongOutputIsKept() async throws {
-        let result = try await ProcessLauncherHost().run("i=0; while [ $i -lt 5000 ]; do echo line-$i; i=$((i+1)); done", timeout: .seconds(20))
+        let script = "i=0; while [ $i -lt 5000 ]; do echo line-$i; i=$((i+1)); done"
+        let result = try await ProcessLauncherHost().run(script, timeout: .seconds(20))
         XCTAssertLessThanOrEqual(result.output.utf8.count, 8 << 10)
         XCTAssertEqual(result.lastLine, "line-4999")
     }
@@ -46,7 +47,8 @@ final class ProcessLauncherHostTests: XCTestCase {
     }
 
     func testLauncherVMsRoundTripThroughTheirOwnFile() throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "tartelet-launchers-\(UUID().uuidString)")
+        let name = "tartelet-launchers-\(UUID().uuidString)"
+        let directory = FileManager.default.temporaryDirectory.appending(path: name)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileLauncherMachineStore(fileURL: directory.appending(path: "ManualMachines/launchers.json"))
         XCTAssertEqual(try store.load(), [])
