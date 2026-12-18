@@ -18,6 +18,7 @@ one with `scripts/ci/run --only <step>`; `scripts/ci/pr` runs the whole list on 
 - It tests the PR head merged onto the fetched base, in a detached worktree under `<repo>/.worktrees/ci-local-pr-*`
   that is removed on exit, never your working tree. A non-clean merge stops it. The PR's own `steps.yml` is used; a PR
   without one can only run `--only`/`--no-signoff` with this checkout's list.
+- A fresh push can take seconds to reach `refs/pull/N/head`; it retries the fetch for ~30s before refusing a stale head.
 - Every step runs even after one fails; a step past its `timeout_minutes` is stopped with everything it started.
 - Toolchain: `pinned` tools are asserted by name before any step runs. SwiftLint is installed from the pinned,
   checksum-verified release into `~/Library/Caches/tartelet-ci` (CI: `$RUNNER_TEMP`). Xcode, Swift and xcodegen are

@@ -59,13 +59,19 @@ module LocalPR
     common = sh('git', 'rev-parse', '--path-format=absolute', '--git-common-dir')
     worktree = File.join(File.dirname(common), '.worktrees', "ci-local-#{tag}")
     puts "Fetching PR ##{pr['number']} (#{pr['headRefName']} → #{pr['baseRefName']})"
-    sh('git', 'fetch', '--no-tags', '--quiet', 'origin',
-       "+refs/pull/#{pr['number']}/head:#{refs[:head]}", "+refs/heads/#{pr['baseRefName']}:#{refs[:base]}")
-    head = sh('git', 'rev-parse', refs[:head])
-    base = sh('git', 'rev-parse', refs[:base])
+    # refs/pull/N/head trails a fresh push by a few seconds.
+    head = nil
+    6.times do |attempt|
+      sleep 5 if attempt.positive?
+      sh('git', 'fetch', '--no-tags', '--quiet', 'origin',
+         "+refs/pull/#{pr['number']}/head:#{refs[:head]}", "+refs/heads/#{pr['baseRefName']}:#{refs[:base]}")
+      head = sh('git', 'rev-parse', refs[:head])
+      break if head == pr['headRefOid']
+    end
     unless head == pr['headRefOid']
       raise CI::Error, "GitHub says the head is #{short(pr['headRefOid'])} but #{short(head)} was fetched; retry"
     end
+    base = sh('git', 'rev-parse', refs[:base])
 
     sh('git', 'worktree', 'add', '--quiet', '--detach', worktree, base)
     merge(worktree, head, base, pr)
