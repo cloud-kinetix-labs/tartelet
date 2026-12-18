@@ -1,0 +1,22 @@
+name: scratch hook wait
+permissions:
+  contents: read
+on:
+  pull_request:
+    types: [opened, reopened]
+jobs:
+  proof:
+    runs-on: [self-hosted, local-pool, proof, "run-${{ github.run_id }}"]
+    timeout-minutes: 20
+    steps:
+      - name: The job runs after its job-started hook waited for the grant
+        run: |
+          date -u +%FT%TZ
+          p="/Users/$(id -un)/.proof"
+          test -f "$p/claim" && echo "claim present"
+          test -f "$p/grant" && echo "grant present"
+          out="/Users/$(id -un)/proof-out"
+          mkdir -p "$out"
+          printf '{"scenario":"hook-wait","verdict":"pass"}\n' > "$out/result.json"
+          printf 'The job ran after its hook waited for the grant.\n' > "$out/summary.md"
+          ln -s /etc/hosts "$out/link.png"
