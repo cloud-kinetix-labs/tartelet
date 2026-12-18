@@ -263,6 +263,25 @@ final class ManualMachinesTests: XCTestCase {
         XCTAssertEqual(store.saved.dismissed, [], "a machine that comes back is still discovered")
     }
 
+    func testOneFlakyTartListDoesNotDropARowAndTheNextReadHealsIt() async throws {
+        let host = FakeManualHost()
+        host.libraries[selected] = ["dev-box": .stopped]
+        let store = FakeManualStore()
+        let machines = makeMachines(host: host, store: store)
+        try await machines.addCopyForTesting("dev-box")
+        let id = ManualMachineID(library: selected, name: "dev-box")
+
+        host.omittedFromList = [id]
+        await machines.refresh()
+        XCTAssertEqual(machines.machine(id)?.state, .missing, "the list left it out but its folder is still on disk")
+        XCTAssertEqual(store.saved.references.map(\.id), [id], "one flaky list never drops a saved row")
+
+        host.omittedFromList = []
+        await machines.refresh()
+        XCTAssertEqual(machines.machine(id)?.state, .stopped)
+        XCTAssertEqual(store.saved.references.map(\.id), [id])
+    }
+
     func testALibraryTheFileSystemSaysIsDeletedIsDroppedButAnOfflineOneIsKept() async throws {
         let deleted = "/Users/runner/scratch-home"
         let host = FakeManualHost()

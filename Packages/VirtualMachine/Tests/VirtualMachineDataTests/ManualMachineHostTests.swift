@@ -37,6 +37,23 @@ final class ManualMachineHostTests: XCTestCase {
         XCTAssertTrue(after)
     }
 
+    func testAMachineIsDeletedOnlyWhenItsFolderIsGoneFromAReadableVmsFolder() async throws {
+        let library = FileManager.default.temporaryDirectory.appending(path: "tartelet-machine-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: library) }
+        let host = TartManualMachineHost(shell: RecordingShell(), tartPath: fixtureTartPath)
+        let id = ManualMachineID(library: library.path(percentEncoded: false), name: "desk")
+        let noVms = await host.machineWasDeleted(id)
+        XCTAssertFalse(noVms, "without a readable vms folder nothing is known")
+        try FileManager.default.createDirectory(at: library.appending(path: "vms/desk"), withIntermediateDirectories: true)
+        let present = await host.machineWasDeleted(id)
+        XCTAssertFalse(present)
+        try FileManager.default.removeItem(at: library.appending(path: "vms/desk"))
+        let gone = await host.machineWasDeleted(id)
+        XCTAssertTrue(gone)
+        let offline = await host.machineWasDeleted(ManualMachineID(library: "/Volumes/tartelet-not-mounted-\(UUID().uuidString)/home", name: "desk"))
+        XCTAssertFalse(offline)
+    }
+
     func testQEMUDisplayNameIsShownOnlyWhenPlain() {
         func name(_ line: String) -> String? {
             HostProbeParsing.qemuDisplayName(line.split(separator: " "))
