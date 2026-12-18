@@ -52,6 +52,7 @@ let package = Package(
             .product(name: "LoggingDomain", package: "Logging"),
             .product(name: "SettingsData", package: "Settings"),
             .product(name: "SettingsDomain", package: "Settings"),
+            .product(name: "VirtualMachineData", package: "VirtualMachine"),
             .product(name: "VirtualMachineDomain", package: "VirtualMachine"),
             .product(name: "VirtualMachineTestSupport", package: "VirtualMachine")
         ])

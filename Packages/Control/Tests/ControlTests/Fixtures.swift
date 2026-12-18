@@ -6,6 +6,7 @@ import HistoryDomain
 import LoggingDomain
 import SettingsData
 import SettingsDomain
+import VirtualMachineData
 import VirtualMachineDomain
 import VirtualMachineTestSupport
 import XCTest
@@ -132,10 +133,21 @@ final class World {
     let gitHub = MemoryGitHubCredentials()
     let app = ControlAppInfo(version: "9.9.9", build: "42", pid: 42)
     let selectedLibrary = "/Users/runner/.tart"
+    /// The Slots folder, a temporary one per world.
+    let slotsFolder = FileManager.default.temporaryDirectory.appending(path: "ControlTests-slots-\(UUID().uuidString)")
+    /// What the host says about its macOS guests, and the seats Tartelet's own macOS pool takes.
+    var macOSGuests: @MainActor () -> Int? = { 0 }
+    var ownPoolSeats = 0
+    var clock = Date(timeIntervalSince1970: 1_800_000_000)
+    private(set) lazy var slots = SlotController(
+        store: FileSlotStore(directory: slotsFolder), manualMachines: manualMachines,
+        macOSGuests: { [weak self] in self?.macOSGuests() ?? nil }, ownPoolSeats: { [weak self] in self?.ownPoolSeats ?? 0 },
+        now: { [weak self] in self?.clock ?? .distantPast }
+    )
     private(set) lazy var service = ControlService(
         app: app, settingsStore: settings, pools: pools, manualMachines: manualMachines, jobHistory: history,
         readCapacity: { [admission] in try await admission.read(templates: $0) },
-        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub
+        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, slots: slots
     )
 
     init() {
@@ -161,6 +173,7 @@ final class World {
 
     deinit {
         UserDefaults().removePersistentDomain(forName: suiteName)
+        try? FileManager.default.removeItem(at: slotsFolder)
     }
 
     func result(_ argv: String...) async throws -> [String: Any] {

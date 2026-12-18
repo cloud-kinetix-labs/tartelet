@@ -191,8 +191,11 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertEqual((unlisted["error"] as? [String: Any])?["code"] as? String, "notFound")
     }
 
-    func testOnlyVMStartAndStopAreMarkedAsWrites() {
-        XCTAssertEqual(ControlCommands.all.filter(\.writes).map(\.name), ["vm start", "vm stop"])
+    func testOnlyVMStartAndStopAndTheSlotsChangesAreMarkedAsWrites() {
+        XCTAssertEqual(ControlCommands.all.filter(\.writes).map(\.name), [
+            "vm start", "vm stop", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain", "slots use",
+            "slots cancel", "slots preset save", "slots preset remove"
+        ])
     }
 
     func testLauncherVMIsListedWithoutALibraryAndOffersStartAndShutDownByState() async throws {

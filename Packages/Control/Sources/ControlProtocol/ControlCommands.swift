@@ -1,15 +1,49 @@
 import Foundation
 
 public struct ControlFlag: Codable, Equatable, Sendable {
-    /// Every flag takes a whole number of guests, zero or more.
+    public enum Kind: String, Codable, Sendable {
+        /// A whole number, zero or more.
+        case count
+        /// On when given; takes no value.
+        case bool
+        case string
+    }
+
     public var name: String
+    /// What follows the flag, such as `N` or `NAME`; empty for a bool flag.
     public var value: String
     public var summary: String
+    public var kind: Kind
+    /// May be given more than once; every value is kept, in order. Otherwise the last one counts.
+    public var repeatable: Bool
 
-    public init(_ name: String, value: String, summary: String) {
+    public init(_ name: String, value: String, summary: String, kind: Kind = .count, repeatable: Bool = false) {
         self.name = name
         self.value = value
         self.summary = summary
+        self.kind = kind
+        self.repeatable = repeatable
+    }
+
+    public static func bool(_ name: String, summary: String) -> Self {
+        Self(name, value: "", summary: summary, kind: .bool)
+    }
+
+    var usage: String {
+        kind == .bool ? "[\(name)]" : "[\(name) \(value)]" + (repeatable ? "..." : "")
+    }
+}
+
+/// An error code a command can end with, listed under the command in `schema`.
+public struct ControlErrorCode: Codable, Equatable, Sendable {
+    public var code: String
+    public var exit: Int32
+    public var when: String
+
+    public init(_ code: String, _ exit: ControlExit, _ when: String) {
+        self.code = code
+        self.exit = exit.rawValue
+        self.when = when
     }
 }
 
@@ -23,18 +57,23 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     public var writes: Bool
     /// Answered by the command itself, so it works while the app is closed.
     public var answeredLocally: Bool
+    /// The shape of `result` on success, for commands that document one.
+    public var result: String?
+    /// The error codes this command can end with, beyond a usage error and the transport's own exits.
+    public var errors: [ControlErrorCode]
 
     public var name: String {
         words.joined(separator: " ")
     }
 
     public var usage: String {
-        ([name] + arguments.map { "<\($0)>" } + flags.map { "[\($0.name) \($0.value)]" }).joined(separator: " ")
+        ([name] + arguments.map { "<\($0)>" } + flags.map(\.usage)).joined(separator: " ")
     }
 
     init(
         _ words: [String], arguments: [String] = [], flags: [ControlFlag] = [], summary: String,
-        details: String? = nil, writes: Bool = false, answeredLocally: Bool = false
+        details: String? = nil, writes: Bool = false, answeredLocally: Bool = false, result: String? = nil,
+        errors: [ControlErrorCode] = []
     ) {
         self.words = words
         self.arguments = arguments
@@ -43,6 +82,8 @@ public struct ControlCommand: Codable, Equatable, Sendable {
         self.details = details
         self.writes = writes
         self.answeredLocally = answeredLocally
+        self.result = result
+        self.errors = errors
     }
 }
 
@@ -50,11 +91,16 @@ public struct ControlUsageError: Error, Equatable {
     public var message: String
 }
 
-/// A command as the app reads it: the table's entry, the numbers given to its flags and the values after its words.
+/// A command as the app reads it: the table's entry, its flags by kind and the values after its words.
 public struct ControlInvocation: Equatable, Sendable {
     public var command: ControlCommand
+    /// The numbers given to count flags.
     public var counts: [String: Int]
     public var arguments: [String]
+    /// The values given to string flags, in order; one value unless the flag is repeatable.
+    public var strings: [String: [String]] = [:]
+    /// The bool flags given.
+    public var switches: Set<String> = []
 }
 
 /// The one table behind help, schema and parsing, compiled into both the command and the app.
@@ -105,7 +151,7 @@ public enum ControlCommands {
         ControlCommand(["version"], summary: "This command's version and, when it runs, the app's.", answeredLocally: true),
         ControlCommand(["schema"], summary: "Every command, its flags and the exit codes, as JSON.", answeredLocally: true),
         ControlCommand(["help"], summary: "This text; `help <command>` for one command.", answeredLocally: true)
-    ]
+    ] + slots
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -119,7 +165,6 @@ public enum ControlCommands {
             let problem = argv.isEmpty ? "No command given" : "Unknown command: \(argv.joined(separator: " "))"
             throw ControlUsageError(message: "\(problem). Run `tartelet help` for the list.")
         }
-        var counts: [String: Int] = [:]
         var values: [String] = []
         var remaining = arguments[...]
         while values.count < command.arguments.count, let value = remaining.first, !value.hasPrefix("--") {
@@ -130,22 +175,33 @@ public enum ControlCommands {
             let missing = command.arguments[values.count]
             throw ControlUsageError(message: "\(command.name) needs \(missing). Usage: tartelet \(command.usage)")
         }
+        var invocation = ControlInvocation(command: command, counts: [:], arguments: values)
         while let argument = remaining.popFirst() {
             guard let flag = command.flags.first(where: { $0.name == argument }) else {
                 throw ControlUsageError(message: "\(command.name) does not take \(argument). Usage: tartelet \(command.usage)")
             }
-            guard let value = remaining.popFirst(), let number = Int(value), number >= 0 else {
-                throw ControlUsageError(message: "\(flag.name) needs a whole number, 0 or more")
+            switch flag.kind {
+            case .bool:
+                invocation.switches.insert(flag.name)
+            case .count:
+                guard let value = remaining.popFirst(), let number = Int(value), number >= 0 else {
+                    throw ControlUsageError(message: "\(flag.name) needs a whole number, 0 or more")
+                }
+                invocation.counts[flag.name] = number
+            case .string:
+                guard let value = remaining.popFirst(), !value.isEmpty, !value.hasPrefix("--") else {
+                    throw ControlUsageError(message: "\(flag.name) needs a \(flag.value)")
+                }
+                invocation.strings[flag.name] = (flag.repeatable ? invocation.strings[flag.name] ?? [] : []) + [value]
             }
-            counts[flag.name] = number
         }
-        return ControlInvocation(command: command, counts: counts, arguments: values)
+        return invocation
     }
 
     public static func helpText(for argv: [String] = []) -> String {
         if let (command, _) = match(argv), command.name != "help" {
             return (["Usage: tartelet \(command.usage)", "", command.summary] + [command.details].compactMap { $0 }
-                + command.flags.map { "  \($0.name) \($0.value)  \($0.summary)" }).joined(separator: "\n") + "\n"
+                + command.flags.map { "  \($0.name)\($0.value.isEmpty ? "" : " " + $0.value)  \($0.summary)" }).joined(separator: "\n") + "\n"
         }
         let width = all.map(\.name.count).max() ?? 0
         let lines = all.map { "  " + $0.name.padding(toLength: width, withPad: " ", startingAt: 0) + "  " + $0.summary }
@@ -165,6 +221,7 @@ public enum ControlCommands {
         ] + exits + [
             "",
             "vm start and vm stop wait for the VM, up to a minute or two.",
+            "A slots write returns once the plan is saved; --wait S re-reads `slots` until it settles or S seconds pass.",
             "",
             "A read can wait on macOS: status reads the Keychain, and capacity and vm list run tart against each Tart library,",
             "which can raise a Files & Folders prompt. While such a prompt waits on a locked screen, the command ends with 75."

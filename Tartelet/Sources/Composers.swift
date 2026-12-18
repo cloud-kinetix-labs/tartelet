@@ -21,12 +21,14 @@ import VirtualMachineDomain
 enum Composers {
     static let settingsStore = AppStorageSettingsStore()
 
+    static let hostSnapshots = TartHostSnapshotProvider(
+        homeProvider: SettingsTartHomeProvider(settingsStore: settingsStore),
+        shell: ProcessShell()
+    )
+
     /// One admission for every pool, so both pools and their pending starts share one host budget.
     static let admission: HostCapacityAdmission = HostCapacityAdmission(
-        snapshotProvider: TartHostSnapshotProvider(
-            homeProvider: SettingsTartHomeProvider(settingsStore: settingsStore),
-            shell: ProcessShell()
-        ),
+        snapshotProvider: hostSnapshots,
         limits: {
             CapacityLimits(
                 highestStartPressure: settingsStore.highestStartPressure,
@@ -106,6 +108,25 @@ enum Composers {
         )
     )
 
+    /// How the Mac's two macOS seats are split between an external runner pool and role VMs. The app keeps the plan in
+    /// Slots/, carries it out on role VMs only, and the external pool reads the plan and reports back in the same folder.
+    @MainActor static let slotController = SlotController(
+        store: FileSlotStore(directory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Slots")),
+        manualMachines: manualMachines,
+        macOSGuests: {
+            guard let snapshot = try? await hostSnapshots.hostSnapshot(), case let .known(guests) = snapshot.guests else {
+                return nil
+            }
+            return guests.filter { $0.spec.os == .macOS }.count
+        },
+        ownPoolSeats: {
+            pools.fleet(.macOS).isStarted ? settingsStore[pool: .macOS, \.numberOfVirtualMachines] : 0
+        },
+        planSaved: {
+            Task { @MainActor in await slotController.tick() }
+        }
+    )
+
     static let editor = VirtualMachineEditor(
         logger: logger(subsystem: "VirtualMachineEditor"),
         virtualMachine: SettingsVirtualMachine(
@@ -138,7 +159,8 @@ enum Composers {
         jobHistory: jobHistory,
         readCapacity: { try await admission.read(templates: $0) },
         sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
-        gitHubCredentialsStore: gitHubCredentialsStore
+        gitHubCredentialsStore: gitHubCredentialsStore,
+        slots: slotController
     )
 
     static let gitHubCredentialsStore = KeychainGitHubCredentialsStore(

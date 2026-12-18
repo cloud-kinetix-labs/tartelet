@@ -26,6 +26,11 @@ public struct ControlClient: Sendable {
     public var timeout: Duration
     /// Replaceable so a test can present a socket that another user's process serves.
     public var peerUID: @Sendable (Int32) -> uid_t? = UnixSocket.peerUID
+    /// How often `--wait` re-reads `slots`, and how it waits in between; replaceable so a test runs in milliseconds.
+    public var pollInterval: Duration = .seconds(5)
+    public var sleep: @Sendable (Duration) -> Void = { duration in
+        Thread.sleep(forTimeInterval: Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18)
+    }
 
     public init(socketPath: String, version: Version, timeout: Duration = .seconds(200)) {
         self.socketPath = socketPath
@@ -61,7 +66,7 @@ public struct ControlClient: Sendable {
         case ["version"], ["--version"]:
             return versions()
         default:
-            return forward(argv)
+            return waiting(argv) ?? forward(argv)
         }
     }
 }
@@ -106,9 +111,108 @@ private extension ControlClient {
         }
     }
 
-    func failure(_ exit: ControlExit, code: String, message: String) -> ControlClientResult {
-        let line = ControlJSON.failure(exit, code: code, message: message)
+    func failure(_ exit: ControlExit, code: String, message: String, reasons: [String]? = nil) -> ControlClientResult {
+        let line = ControlJSON.failure(exit, code: code, message: message, reasons: reasons)
         return ControlClientResult(exit: exit.rawValue, stdout: String(bytes: line, encoding: .utf8) ?? "", stderr: message + "\n")
+    }
+
+    /// The fields of a `slots` answer that `--wait` reads.
+    struct SlotsReply: Decodable {
+        struct Result: Decodable {
+            struct Plan: Decodable {
+                var generation: Int
+            }
+
+            struct Step: Decodable {
+                var action: String
+                var vm: String?
+                var detail: String?
+            }
+
+            struct Block: Decodable {
+                var code: String
+                var message: String
+            }
+
+            var plan: Plan?
+            var state: String?
+            var steps: [Step]?
+            var blocked: [Block]?
+            var dryRun: Bool?
+        }
+
+        var ok: Bool
+        var result: Result?
+
+        static func decode(_ data: Data) -> Result? {
+            (try? JSONDecoder().decode(Self.self, from: data)).flatMap { $0.ok ? $0.result : nil }
+        }
+    }
+
+    /// `--wait S` on a slots write: the write is sent without it, then `slots` is re-read until that generation settles.
+    /// Each read is its own connection, so a command that is interrupted or loses its session cancels nothing.
+    func waiting(_ argv: [String]) -> ControlClientResult? {
+        guard let index = argv.firstIndex(of: "--wait"),
+              ControlCommands.match(argv)?.command.flags.contains(where: { $0.name == "--wait" }) == true else {
+            return nil
+        }
+        guard index + 1 < argv.count, let seconds = Int(argv[index + 1]), seconds >= 0 else {
+            return failure(.usage, code: "usage", message: "--wait needs a whole number of seconds, 0 or more")
+        }
+        var request = argv
+        request.removeSubrange(index ... index + 1)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+        switch exchange(ControlRequest(argv: request)) {
+        case let .failure(exit, code, message):
+            return failure(exit, code: code, message: message)
+        case let .reply(data):
+            guard let result = SlotsReply.decode(data), result.dryRun != true, let generation = result.plan?.generation else {
+                return output(data)
+            }
+            return settle(generation, reply: data, result: result, deadline: deadline, seconds: seconds)
+        }
+    }
+
+    func settle(_ generation: Int, reply: Data, result: SlotsReply.Result, deadline: ContinuousClock.Instant, seconds: Int) -> ControlClientResult {
+        var (reply, result) = (reply, result)
+        while result.state != "settled" {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else {
+                break
+            }
+            sleep(min(pollInterval, remaining))
+            switch exchange(ControlRequest(argv: ["slots"])) {
+            case let .failure(exit, code, message):
+                return failure(exit, code: code, message: message)
+            case let .reply(data):
+                guard let next = SlotsReply.decode(data) else {
+                    return output(data)
+                }
+                guard next.plan?.generation == generation else {
+                    let newer = next.plan.map { "generation \($0.generation)" } ?? "no plan"
+                    return failure(.refused, code: "replaced", message: "Generation \(generation) was replaced by \(newer) before it settled.")
+                }
+                (reply, result) = (data, next)
+            }
+        }
+        if result.state == "settled" {
+            return output(reply)
+        }
+        let steps = (result.steps ?? []).map { step in
+            ([step.action, step.vm].compactMap { $0 }.joined(separator: " ") + (step.detail.map { ": " + $0 } ?? ""))
+        }
+        if let block = result.blocked?.first {
+            return failure(
+                .refused, code: block.code, message: "Generation \(generation) is blocked: \(block.message)",
+                reasons: (result.blocked ?? []).map(\.message) + steps
+            )
+        }
+        return failure(
+            .pending, code: "stillPending",
+            message: "Generation \(generation) is still being carried out after \(seconds) s. The app goes on with it; "
+                + "`tartelet slots` shows what is left.",
+            reasons: steps
+        )
     }
 
     func output(_ line: Data) -> ControlClientResult {
