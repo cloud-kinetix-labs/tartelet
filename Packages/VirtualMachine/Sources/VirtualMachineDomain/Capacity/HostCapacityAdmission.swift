@@ -32,6 +32,8 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
     private let recheckInterval: Duration
     private let observeSnapshot: @Sendable (HostSnapshot) -> Void
     private var reservations: [String: (claim: AdmissionClaim, guest: ManagedGuest)] = [:]
+    /// A read that overlaps a release may predate the released guest, which then counts nowhere, so that read is repeated.
+    private var releaseCount = 0
 
     var reservedSlots: [String] {
         reservations.keys.sorted()
@@ -66,8 +68,12 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
             let decision: CapacityDecision
             let spec: GuestSpec?
             do {
+                let releasesBeforeRead = releaseCount
                 let start = try await snapshotProvider.snapshot(template: template)
                 observeSnapshot(start.host)
+                guard releaseCount == releasesBeforeRead else {
+                    continue
+                }
                 // No suspension between evaluating and reserving, so concurrent starts see each other's reservations.
                 let committed = reservations.filter { $0.key != slot }.map(\.value.guest)
                 decision = policy.evaluate(start.host, committed: committed, proposed: [start.template])
@@ -105,12 +111,16 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
     /// One fresh check for a manual start: reserves at once when the guest fits, otherwise refuses with the reasons.
     /// Runner starts and this check share the reservations, so neither can spend the other's slot.
     public func admitNow(slot: String, template: String) async throws -> AdmissionClaim {
-        let start: StartSnapshot
-        do {
-            start = try await snapshotProvider.snapshot(template: template)
-        } catch {
-            throw CapacityRefusal(reasons: [.snapshotUnavailable(error.localizedDescription)])
-        }
+        var start: StartSnapshot
+        var releasesBeforeRead: Int
+        repeat {
+            releasesBeforeRead = releaseCount
+            do {
+                start = try await snapshotProvider.snapshot(template: template)
+            } catch {
+                throw CapacityRefusal(reasons: [.snapshotUnavailable(error.localizedDescription)])
+            }
+        } while releaseCount != releasesBeforeRead
         let committed = reservations.filter { $0.key != slot }.map(\.value.guest)
         if case let .hold(reasons) = policy.evaluate(start.host, committed: committed, proposed: [start.template]) {
             throw CapacityRefusal(reasons: reasons)
@@ -150,6 +160,7 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
     public func release(_ claim: AdmissionClaim) {
         if reservations[claim.slot]?.claim == claim {
             reservations[claim.slot] = nil
+            releaseCount += 1
         }
     }
 }
