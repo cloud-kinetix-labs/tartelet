@@ -4,18 +4,17 @@
 # Runs the PR checks of scripts/ci/steps.yml in the current directory, every step even after a failure.
 # GitHub's workflows call it with --only.
 #
-# Usage: scripts/ci/run [--only step,...] [--list] [--parity] [--toolchain] [--results PATH]
+# Usage: scripts/ci/run [--only step,...] [--list] [--parity] [--toolchain]
 require 'optparse'
 require_relative 'lib'
 
 options = {}
 OptionParser.new do |o|
-  o.banner = 'Usage: scripts/ci/run [--only step,...] [--list] [--parity] [--toolchain] [--results PATH]'
+  o.banner = 'Usage: scripts/ci/run [--only step,...] [--list] [--parity] [--toolchain]'
   o.on('--only STEPS', Array, 'Run only these steps, in list order') { |v| options[:only] = v }
   o.on('--list', 'Print the steps and exit') { options[:list] = true }
   o.on('--parity', 'Check the workflows against the list and exit') { options[:parity] = true }
   o.on('--toolchain', 'Check the pinned tools and exit; runs no step') { options[:toolchain] = true }
-  o.on('--results PATH', 'Write the results as JSON') { |v| options[:results] = v }
 end.parse!
 abort "unexpected argument(s): #{ARGV.join(' ')}" unless ARGV.empty?
 
@@ -38,8 +37,7 @@ begin
     problems.each { |p| puts(ENV['GITHUB_ACTIONS'] == 'true' ? "::error::parity: #{p}" : "parity: #{p}") }
     exit 1
   end
-  exit CI::Runner.new(list, root: root, only: options[:only], results: options[:results])
-                 .run(toolchain_only: options[:toolchain] || false)
+  exit CI::Runner.new(list, root: root, only: options[:only]).run(toolchain_only: options[:toolchain] || false)
 rescue CI::Error => e
   warn "error: #{e.message}"
   exit 3

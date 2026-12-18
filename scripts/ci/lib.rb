@@ -13,7 +13,6 @@ module CI
   LIST_PATH = 'scripts/ci/steps.yml'
   WORKFLOWS_GLOB = '.github/workflows/*.{yml,yaml}'
   BASH = ['/bin/bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c'].freeze
-  TAIL_LINES = 40
 
   class Error < StandardError; end
 
@@ -30,7 +29,7 @@ module CI
   end
 
   Step = Struct.new(:name, :run, :timeout_minutes, :tools)
-  Tool = Struct.new(:name, :pinned, :version_command, :install, :unpinned, :developer_dir)
+  Tool = Struct.new(:name, :pinned, :version_command, :install, :developer_dir)
 
   class List
     attr_reader :path, :steps, :tools, :not_mirrored, :pr_gate, :runs_on, :pool_labels, :pool_jobs
@@ -44,8 +43,7 @@ module CI
     def initialize(data, path)
       @path = path
       @tools = Array(data['toolchain']).map do |t|
-        Tool.new(t.fetch('name'), t['pinned']&.to_s, t.fetch('version_command'), t['install'], t['unpinned'],
-                 t['developer_dir'])
+        Tool.new(t.fetch('name'), t['pinned']&.to_s, t.fetch('version_command'), t['install'], t['developer_dir'])
       end
       @runs_on = data['runs_on']
       @steps = Array(data['steps']).map do |s|
@@ -183,20 +181,6 @@ module CI
     "#{seconds / 60}m#{format('%02d', seconds % 60)}s"
   end
 
-  ERROR_LINE = /error:|\bfailed\b|✘/.freeze
-  ERROR_LINES = 20
-
-  # A step can fail early and keep going (test-packages.sh tests every package), so the last lines alone may show
-  # only passing output: lead with the log's error lines, then its tail.
-  def self.failure_excerpt(text)
-    lines = text.gsub(/\e\[[0-9;]*[A-Za-z]/, '').lines.map { |l| l.chomp[0, 300] }
-    errors = lines.grep(ERROR_LINE).grep_v(/\A\s*warning:/).uniq.first(ERROR_LINES)
-    tail = lines.last(TAIL_LINES)
-    return tail.join("\n") if errors.empty? || (errors - tail).empty?
-
-    (["#{errors.size} error line(s):", *errors, '', "Last #{tail.size} lines:", *tail]).join("\n")
-  end
-
   def self.monotonic
     Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
@@ -209,11 +193,10 @@ module CI
   end
 
   class Runner
-    def initialize(list, root:, only: nil, results: nil, out: $stdout, github: ENV['GITHUB_ACTIONS'] == 'true')
+    def initialize(list, root:, only: nil, out: $stdout, github: ENV['GITHUB_ACTIONS'] == 'true')
       @list = list
       @root = root
       @steps = list.select(only)
-      @results_path = results
       @out = out
       @github = github
     end
@@ -229,19 +212,13 @@ module CI
       print_toolchain(toolchain, developer_dir)
       unless mismatches.empty?
         mismatches.each { |m| @out.puts(@github ? "::error::toolchain mismatch: #{m}" : "toolchain mismatch: #{m}") }
-        write_results(toolchain: toolchain, mismatches: mismatches, steps: [])
         return 3
       end
-      if toolchain_only
-        write_results(toolchain: toolchain, mismatches: [], steps: [])
-        return 0
-      end
+      return 0 if toolchain_only
 
       started = CI.monotonic
-      results = @steps.each_with_index.map { |step, i| run_step(step, i, env, work) }
-      total = CI.monotonic - started
-      print_summary(results, total)
-      write_results(toolchain: toolchain, mismatches: [], steps: results, total_seconds: total.round(1))
+      results = @steps.each_with_index.map { |step, i| run_step(step, i, env) }
+      print_summary(results, CI.monotonic - started)
       results.all? { |r| r['status'] == 'pass' } ? 0 : 1
     ensure
       FileUtils.rm_rf(work) if work
@@ -289,7 +266,7 @@ module CI
         version, ok = CI.capture(env, tool.version_command, chdir: @root)
         # Only the first line; a `| head -1` in the command would fail it under pipefail (SIGPIPE).
         version = version.lines.first.to_s.strip
-        entry = { 'name' => tool.name, 'version' => ok ? version : nil, 'pinned' => tool.pinned, 'unpinned' => tool.unpinned }
+        entry = { 'name' => tool.name, 'version' => ok ? version : nil, 'pinned' => tool.pinned }
         if needed.include?(tool.name)
           if !ok
             mismatches << "#{tool.name}: not available (`#{tool.version_command}` failed: #{version})"
@@ -311,42 +288,33 @@ module CI
       @out.puts "  DEVELOPER_DIR #{developer_dir}" if developer_dir
     end
 
-    def run_step(step, index, env, work)
-      log_path = File.join(work, "#{step.name}.log")
+    def run_step(step, index, env)
       limit = step.timeout_minutes * 60
       header = "[#{index + 1}/#{@steps.size}] #{step.name} (limit #{CI.format_duration(limit)})"
       @out.puts(@github ? "::group::#{header}" : "==> #{header}")
       @out.flush
       started = CI.monotonic
-      status, timed_out = execute(step, env, log_path, limit)
+      status, timed_out = execute(step, env, limit)
       seconds = CI.monotonic - started
       result = timed_out ? 'timeout' : (status.success? ? 'pass' : 'fail')
       @out.puts '::endgroup::' if @github
       @out.puts "<== #{step.name}: #{result.upcase} in #{CI.format_duration(seconds)}"
       @out.puts "::error::#{step.name} #{result == 'timeout' ? 'timed out' : 'failed'}" if @github && result != 'pass'
-      {
-        'name' => step.name, 'status' => result, 'seconds' => seconds.round(1),
-        'timeout_minutes' => step.timeout_minutes, 'exit' => status&.exitstatus,
-        'tail' => result == 'pass' ? nil : tail(log_path)
-      }
+      { 'name' => step.name, 'status' => result, 'seconds' => seconds }
     end
 
     # Runs the step in its own process group so a timeout or Ctrl-C can stop everything it started.
-    def execute(step, env, log_path, limit)
+    def execute(step, env, limit)
       reader, writer = IO.pipe
       pid = Process.spawn(env, *BASH, step.run, chdir: @root, out: writer, err: writer, in: File::NULL, pgroup: true)
       writer.close
       pump = Thread.new do
-        File.open(log_path, 'wb') do |log|
-          loop do
-            chunk = reader.readpartial(65_536)
-            @out.write(chunk)
-            @out.flush
-            log.write(chunk)
-          end
-        rescue EOFError, IOError
-          nil
+        loop do
+          @out.write(reader.readpartial(65_536))
+          @out.flush
         end
+      rescue EOFError, IOError
+        nil
       end
       previous = trap('INT') { signal_group(pid, 'INT') && exit(130) }
       waiter = Process.detach(pid)
@@ -371,12 +339,6 @@ module CI
       true
     end
 
-    def tail(log_path)
-      return '' unless File.file?(log_path)
-
-      CI.failure_excerpt(File.binread(log_path).force_encoding('UTF-8').scrub)
-    end
-
     def print_summary(results, total)
       @out.puts
       @out.puts "Summary (#{CI.format_duration(total)}):"
@@ -389,10 +351,5 @@ module CI
       File.open(ENV['GITHUB_STEP_SUMMARY'], 'a') { |f| f.puts(['| Step | Result | Time |', '|---|---|---|', *rows].join("\n")) }
     end
 
-    def write_results(data)
-      return unless @results_path
-
-      File.write(@results_path, JSON.pretty_generate(data))
-    end
   end
 end

@@ -171,47 +171,45 @@ class ParityTest < CITestCase
 end
 
 class RunnerTest < CITestCase
-  def run_list(l, only: nil)
-    results = File.join(@root, 'results.json')
+  def run_list(l, only: nil, toolchain_only: false)
     out = StringIO.new
-    code = CI::Runner.new(l, root: @root, only: only, results: results, out: out, github: false).run
-    [code, JSON.parse(File.read(results)), out.string]
+    code = CI::Runner.new(l, root: @root, only: only, out: out, github: false).run(toolchain_only: toolchain_only)
+    [code, out.string]
   end
 
-  def test_every_step_runs_after_a_failure_and_the_failure_keeps_its_tail
+  def test_every_step_runs_after_a_failure_and_its_output_is_shown
     l = list(steps: [step('first', 'echo one; exit 4'), step('second', 'echo two > second.txt')])
-    code, results, = run_list(l)
+    code, out = run_list(l)
     assert_equal 1, code
-    assert_equal %w[fail pass], results['steps'].map { |s| s['status'] }
-    assert_equal 4, results['steps'][0]['exit']
-    assert_equal 'one', results['steps'][0]['tail']
+    assert_includes out, "one\n<== first: FAIL"
+    assert_includes out, '<== second: PASS'
     assert File.file?(File.join(@root, 'second.txt'))
   end
 
   def test_only_runs_the_named_steps_in_list_order
     l = list(steps: [step('a'), step('b'), step('c')])
-    _, results, = run_list(l, only: %w[c a])
-    assert_equal %w[a c], results['steps'].map { |s| s['name'] }
+    _, out = run_list(l, only: %w[c a])
+    assert_equal ['a', 'c'], out.scan(/^==> \[\d\/2\] (\w+)/).flatten
     assert_raises(CI::Error) { CI::Runner.new(l, root: @root, only: ['nope']) }
   end
 
   def test_a_step_past_its_limit_is_stopped_with_its_children
     l = list(steps: [step('slow', 'sleep 30 & sleep 30', 0.02)])
     started = CI.monotonic
-    code, results, = run_list(l)
+    code, out = run_list(l)
     assert_equal 1, code
-    assert_equal 'timeout', results['steps'][0]['status']
+    assert_includes out, '<== slow: TIMEOUT'
     assert_operator CI.monotonic - started, :<, 15
   end
 
   def test_a_pinned_tool_mismatch_stops_before_any_step_and_names_the_tool
     tools = [{ 'name' => 'lint', 'pinned' => '1.2.3', 'version_command' => 'echo 1.2.4' },
-             { 'name' => 'xcode', 'version_command' => 'echo Xcode 99', 'unpinned' => 'image default' }]
+             { 'name' => 'xcode', 'version_command' => 'echo Xcode 99' }]
     l = list(steps: [step('lint', 'touch ran.txt').merge('tools' => %w[lint xcode])], toolchain: tools)
-    code, results, out = run_list(l)
+    code, out = run_list(l)
     assert_equal 3, code
-    assert_equal ['lint: found 1.2.4, the workflows pin 1.2.3'], results['mismatches']
-    assert_includes out, 'toolchain mismatch: lint'
+    assert_includes out, 'toolchain mismatch: lint: found 1.2.4, the workflows pin 1.2.3'
+    refute_includes out, 'toolchain mismatch: xcode'
     refute File.exist?(File.join(@root, 'ran.txt'))
   end
 
@@ -220,49 +218,34 @@ class RunnerTest < CITestCase
     FileUtils.mkdir_p(dir)
     tools = [{ 'name' => 'xc', 'pinned' => dir, 'version_command' => 'echo "$DEVELOPER_DIR"', 'developer_dir' => dir }]
     l = list(steps: [step('use', 'echo "$DEVELOPER_DIR" > seen.txt').merge('tools' => ['xc'])], toolchain: tools)
-    code, results, out = run_list(l)
+    code, out = run_list(l)
     assert_equal 0, code
     assert_equal dir, File.read(File.join(@root, 'seen.txt')).strip
     assert_includes out, "DEVELOPER_DIR #{dir}"
-    assert_equal dir, results['toolchain'][0]['version']
   end
 
   def test_a_developer_dir_that_is_absent_leaves_the_selected_tool_to_the_version_check
     tools = [{ 'name' => 'xc', 'pinned' => 'Xcode 27.2', 'version_command' => 'echo Xcode 26.3',
                'developer_dir' => File.join(@root, 'not-installed') }]
-    code, results, = run_list(list(steps: [step('use').merge('tools' => ['xc'])], toolchain: tools))
+    code, out = run_list(list(steps: [step('use').merge('tools' => ['xc'])], toolchain: tools))
     assert_equal 3, code
-    assert_equal ['xc: found Xcode 26.3, the workflows pin Xcode 27.2'], results['mismatches']
+    assert_includes out, 'toolchain mismatch: xc: found Xcode 26.3, the workflows pin Xcode 27.2'
   end
 
   def test_toolchain_only_checks_the_pins_and_runs_no_step
     tools = [{ 'name' => 'lint', 'pinned' => '1.2.3', 'version_command' => 'echo 1.2.3' }]
     l = list(steps: [step('lint', 'touch ran.txt').merge('tools' => ['lint'])], toolchain: tools)
-    results = File.join(@root, 'results.json')
-    code = CI::Runner.new(l, root: @root, results: results, out: StringIO.new, github: false).run(toolchain_only: true)
+    code, out = run_list(l, toolchain_only: true)
     assert_equal 0, code
+    refute_includes out, 'mismatch'
     refute File.exist?(File.join(@root, 'ran.txt'))
-    assert_equal [], JSON.parse(File.read(results))['mismatches']
   end
 
   def test_a_missing_tool_a_step_needs_is_a_mismatch
     tools = [{ 'name' => 'gen', 'version_command' => 'definitely-not-a-command --version' }]
     l = list(steps: [step('build').merge('tools' => ['gen'])], toolchain: tools)
-    code, results, = run_list(l)
+    code, out = run_list(l)
     assert_equal 3, code
-    assert_match(/\Agen: not available/, results['mismatches'].first)
-  end
-end
-
-class FailureExcerptTest < Minitest::Test
-  def test_an_early_error_is_kept_when_later_output_passes
-    log = "Testing A\nA.swift:30: error: XCTAssertEqual failed\n" + (1..100).map { |i| "Test #{i} passed\n" }.join
-    excerpt = CI.failure_excerpt(log)
-    assert excerpt.start_with?("1 error line(s):\nA.swift:30: error: XCTAssertEqual failed\n")
-    assert excerpt.end_with?('Test 100 passed')
-  end
-
-  def test_errors_already_in_the_tail_are_not_repeated
-    assert_equal "noise\nB.swift:1: error: boom", CI.failure_excerpt("noise\nB.swift:1: error: boom\n")
+    assert_match(/toolchain mismatch: gen: not available/, out)
   end
 end
