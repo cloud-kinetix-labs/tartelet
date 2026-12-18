@@ -65,6 +65,23 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
         return read ?? false
     }
 
+    public func machineWasDeleted(_ id: ManualMachineID) async -> Bool {
+        let read = try? await boundedFileRead(
+            HostReadTimedOut(step: "Reading the Tart library \(id.library)", timeout: readTimeout, mayAwaitPermission: true)
+        ) { Self.machineFolderIsGone(id) }
+        return read ?? false
+    }
+
+    /// The machine's own folder is the proof, read straight from disk: ENOENT inside a `vms` folder that reads fine.
+    static func machineFolderIsGone(_ id: ManualMachineID) -> Bool {
+        var status = stat()
+        let vms = (id.library as NSString).appendingPathComponent("vms")
+        guard lstat(vms, &status) == 0 else {
+            return false
+        }
+        return lstat((vms as NSString).appendingPathComponent(id.name), &status) != 0 && errno == ENOENT
+    }
+
     /// ENOENT is the only answer that means deleted: a denied or slow read says nothing. `lstat`, so a symlink to an
     /// unmounted volume still counts as present. A volume that is not mounted leaves its mount point absent or an empty
     /// stub, so the library's parent folder must still exist and hold something, wherever the volume is mounted.

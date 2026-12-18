@@ -37,6 +37,8 @@ public final class FakeManualHost: ManualMachineHost {
     public private(set) var identityReads = 0
     /// Libraries whose folder no longer exists, as opposed to one that is merely offline or unreadable.
     public var deletedLibraries: Set<String> = []
+    /// Machines that are on disk but that a flaky `tart list` leaves out.
+    public var omittedFromList: Set<ManualMachineID> = []
 
     public init() {}
 
@@ -44,12 +46,17 @@ public final class FakeManualHost: ManualMachineHost {
         deletedLibraries.contains(library)
     }
 
+    /// The disk is `libraries`: a machine is deleted when its readable library no longer holds it.
+    public func machineWasDeleted(_ id: ManualMachineID) async -> Bool {
+        libraries[id.library].map { $0[id.name] == nil } ?? false
+    }
+
     public func machines(inLibrary library: String) async throws -> [String: TartMachineState] {
         libraryReads += 1
         guard let machines = libraries[library] else {
             throw ManualMachineError.libraryUnavailable(library)
         }
-        return machines
+        return machines.filter { !omittedFromList.contains(ManualMachineID(library: library, name: $0.key)) }
     }
 
     public func spec(of id: ManualMachineID) async throws -> GuestSpec {

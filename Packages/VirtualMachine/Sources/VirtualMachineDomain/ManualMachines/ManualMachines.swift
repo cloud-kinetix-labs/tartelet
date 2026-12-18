@@ -21,6 +21,9 @@ public protocol ManualMachineHost: AnyObject, Sendable {
     /// True only when the file system says the library folder itself no longer exists. A folder that may be offline, behind
     /// a permission prompt or slow to answer is never reported deleted.
     func libraryWasDeleted(_ library: String) async -> Bool
+    /// True only when the library's `vms` folder reads fine and holds no folder for this machine. Tart's list leaving a
+    /// machine out is not enough: one flaky list must not drop a saved row.
+    func machineWasDeleted(_ id: ManualMachineID) async -> Bool
 }
 
 /// The `tart run` process Tartelet launched for a manual machine.
@@ -369,7 +372,7 @@ extension ManualMachines {
             switch states[id.library] {
             case let .success(names):
                 state = names[id.name].map(ManualMachineState.init) ?? .missing
-                isGone = state == .missing
+                isGone = state == .missing ? await host.machineWasDeleted(id) : false
             case .failure(ManualMachineError.libraryUnavailable):
                 state = .libraryUnavailable
                 isGone = await host.libraryWasDeleted(id.library)
