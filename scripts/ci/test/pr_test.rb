@@ -3,6 +3,7 @@
 require 'minitest/autorun'
 require 'open3'
 require 'rbconfig'
+require 'socket'
 require_relative '../lib'
 
 # Runs the real scripts/ci/pr against a scratch git origin and a stubbed `gh` that logs every call, so nothing
@@ -33,7 +34,7 @@ class PRSignoffGuardTest < Minitest::Test
       "pr view 3 --json "*) echo "$GH_PR_JSON" ;;
       "run list "*) echo '[]' ;;
       "api --paginate "*) ;;
-      "api -X POST repos/{owner}/{repo}/issues/3/comments "*|"api -X PATCH "*) cat > /dev/null; echo '{"html_url":"https://example.test/c/1"}' ;;
+      "api -X POST repos/{owner}/{repo}/issues/3/comments "*|"api -X PATCH "*) cat >> "$GH_LOG.body"; echo '{"html_url":"https://example.test/c/1"}' ;;
       "api -X POST "*) echo '{}' ;;
     esac
     exit 0
@@ -123,5 +124,14 @@ class PRSignoffGuardTest < Minitest::Test
     assert_equal %w[signoff/one signoff/two], statuses.map { |c| c[%r{context=(\S+)}, 1] }
     assert(statuses.all? { |c| c.include?('state=success') })
     assert_equal 1, calls.grep(%r{\Aapi -X POST repos/\{owner\}/\{repo\}/issues/3/comments }).size
+  end
+
+  def test_what_a_signoff_posts_names_no_host
+    pr('1.0')
+    host = Socket.gethostname.split('.').first.downcase
+    posted = (gh_calls + File.read("#{@log}.body").lines).join("\n").downcase
+    assert_includes posted, 'ran on a local mac'
+    refute_includes posted, host
+    refute_includes posted, Dir.home.downcase
   end
 end

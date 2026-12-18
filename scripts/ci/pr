@@ -154,8 +154,7 @@ module LocalPR
 
   def post_signoff(pr, head, base, results, list, started)
     macos = sh('sw_vers', '-productVersion', allow_fail: true)
-    body = CI::Signoff.comment(pr: pr, head: head, base: base, results: results, list: list, started: started,
-                               host: host, macos: macos)
+    body = CI::Signoff.comment(pr: pr, head: head, base: base, results: results, list: list, started: started, macos: macos)
     existing = sh('gh', 'api', '--paginate', "repos/{owner}/{repo}/issues/#{pr['number']}/comments",
                   '--jq', ".[] | select(.body | startswith(\"#{CI::Signoff::MARKER}\")) | .id").lines.map(&:strip).reject(&:empty?)
     payload = JSON.generate('body' => body)
@@ -166,7 +165,7 @@ module LocalPR
               end
     puts "\n#{existing.empty? ? 'Posted' : 'Updated'} signoff comment: #{comment['html_url']}"
     results['steps'].each do |step|
-      status = CI::Signoff.status(step, host: host, base: base)
+      status = CI::Signoff.status(step, base: base)
       sh('gh', 'api', '-X', 'POST', "repos/{owner}/{repo}/statuses/#{head}", '-f', "state=#{status['state']}",
          '-f', "context=#{status['context']}", '-f', "description=#{status['description']}",
          '-f', "target_url=#{comment['html_url']}")
@@ -174,9 +173,6 @@ module LocalPR
     end
   end
 
-  def host
-    @host ||= sh('scutil', '--get', 'LocalHostName', allow_fail: true).then { |h| h.empty? ? sh('hostname', '-s') : h }
-  end
 end
 
 begin

@@ -376,14 +376,14 @@ module CI
       "refusing to sign off: the toolchain here is not the pinned one:\n#{reasons.map { |r| "  #{r}" }.join("\n")}"
     end
 
-    def self.status(step, host:, base:)
-      description = "#{VERB.fetch(step['status'])} in #{CI.format_duration(step['seconds'])} on #{host}, " \
+    def self.status(step, base:)
+      description = "#{VERB.fetch(step['status'])} in #{CI.format_duration(step['seconds'])} locally, " \
                     "merged onto base #{base[0, 7]}"
       { 'state' => step['status'] == 'pass' ? 'success' : 'failure', 'context' => "signoff/#{step['name']}",
         'description' => description[0, 140] }
     end
 
-    def self.comment(pr:, head:, base:, results:, list:, started:, host:, macos:)
+    def self.comment(pr:, head:, base:, results:, list:, started:, macos:)
       steps = results['steps']
       failed = steps.reject { |s| s['status'] == 'pass' }
       headline = failed.empty? ? '✅ all steps passed' : "❌ failed: #{failed.map { |s| s['name'] }.join(', ')}"
@@ -391,7 +391,7 @@ module CI
         MARKER,
         "## Local CI signoff: #{headline}",
         '',
-        "Ran on **#{host}** (macOS #{macos}), started #{started.strftime('%Y-%m-%d %H:%M UTC')}, " \
+        "Ran on a local Mac (macOS #{macos}), started #{started.strftime('%Y-%m-%d %H:%M UTC')}, " \
         "#{CI.format_duration(results['total_seconds'])} in all, by `scripts/ci/pr`.",
         "Tested head `#{head[0, 7]}` merged onto base `#{pr['baseRefName']}` @ `#{base[0, 7]}`, " \
         "the same merge GitHub's `pull_request` checkout tests. Statuses: `signoff/<step>` on `#{head[0, 7]}`.",
