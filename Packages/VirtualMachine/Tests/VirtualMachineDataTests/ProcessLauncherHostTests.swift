@@ -30,6 +30,21 @@ final class ProcessLauncherHostTests: XCTestCase {
         XCTAssertEqual(result.lastLine, "line-4999")
     }
 
+    // A status command answers on its first line and may print a long report after it.
+    func testALongOutputStillKeepsItsFirstLineForTheStatusToBeRead() async throws {
+        let script = "echo running; i=0; while [ $i -lt 5000 ]; do echo detail-$i; i=$((i+1)); done"
+        let result = try await ProcessLauncherHost().run(script, timeout: .seconds(20))
+        XCTAssertEqual(LauncherStatus.state(exitStatus: result.exitStatus, output: result.output), .running)
+        XCTAssertEqual(result.lastLine, "detail-4999")
+        XCTAssertLessThanOrEqual(result.output.utf8.count, 8 << 10)
+    }
+
+    func testACharacterCutInTwoDoesNotEmptyTheOutput() async throws {
+        let script = "i=0; while [ $i -lt 4000 ]; do printf 'é'; i=$((i+1)); done; echo; echo done"
+        let result = try await ProcessLauncherHost().run(script, timeout: .seconds(20))
+        XCTAssertEqual(result.lastLine, "done")
+    }
+
     func testABackgroundHelperThatOutlivesTheCommandDoesNotHoldItOpen() async throws {
         let started = ContinuousClock.now
         let result = try await ProcessLauncherHost().run("sleep 4 & echo started", timeout: .seconds(20))

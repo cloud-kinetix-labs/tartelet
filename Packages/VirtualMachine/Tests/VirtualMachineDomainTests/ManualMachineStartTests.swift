@@ -83,6 +83,89 @@ final class ManualMachineStartTests: XCTestCase {
         XCTAssertEqual(host.launched, [id])
     }
 
+    // `tartelet vm start` refreshes first. A refresh that read the row before the start began writes it back as stopped.
+    func testAStartRefusedWhileAnEarlierOneRunsEvenWhenARefreshWroteTheRowBackAsStopped() async throws {
+        let host = FakeManualHost()
+        host.libraries[selected] = ["dev-box": .stopped]
+        let admission = FakeManualAdmission()
+        admission.delay = .milliseconds(200)
+        let machines = makeMachines(host: host, admission: admission)
+        try await machines.addCopyForTesting("dev-box")
+        let id = ManualMachineID(library: selected, name: "dev-box")
+
+        let reached = Gate()
+        let release = Gate()
+        host.beforeSpec = {
+            reached.open()
+            await release.wait()
+        }
+        let refresh = Task { await machines.refresh() }
+        await reached.wait()
+        host.beforeSpec = nil
+        let first = Task { try await machines.start(id) }
+        while admission.checks == 0 {
+            await Task.yield()
+        }
+        release.open()
+        await refresh.value
+        XCTAssertEqual(machines.machine(id)?.state, .stopped, "the refresh overwrote the row the start had marked")
+
+        do {
+            try await machines.start(id)
+            XCTFail("a second start of a VM that is starting must be refused")
+        } catch let error as ManualMachineError {
+            guard case let .inProgress(message) = error else {
+                return XCTFail("Expected an in-progress refusal, got \(error)")
+            }
+            XCTAssertTrue(message.contains("already starting"), message)
+        }
+        try await first.value
+        XCTAssertEqual(host.launched, [id])
+        XCTAssertEqual(admission.checks, 1)
+    }
+
+    func testAStartItsCallerAbandonedWhileTheGateWasReadingLaunchesNothingAndReleasesTheClaim() async throws {
+        let host = FakeManualHost()
+        host.libraries[selected] = ["dev-box": .stopped]
+        let admission = FakeManualAdmission()
+        let machines = makeMachines(host: host, admission: admission)
+        try await machines.addCopyForTesting("dev-box")
+        let id = ManualMachineID(library: selected, name: "dev-box")
+        do {
+            try await machines.start(id, abandoned: { admission.checks > 0 })
+            XCTFail("an abandoned start must not complete")
+        } catch is CancellationError {}
+        XCTAssertEqual(host.launched, [])
+        XCTAssertEqual(admission.held, [])
+        XCTAssertEqual(machines.machine(id)?.state, .stopped)
+
+        try await machines.start(id)
+        XCTAssertEqual(host.launched, [id], "a later start is not blocked by the abandoned one")
+    }
+
+    // Runner history and the pools' name check rely on `directories` and the protected names covering a guest that runs.
+    func testARefreshDuringAStartKeepsTheGuestItLaunchedCovered() async throws {
+        let host = FakeManualHost()
+        host.libraries[selected] = ["dev-box": .stopped]
+        host.launchBehavior = .hangs
+        let machines = ManualMachines(
+            host: host, store: FakeManualStore(), admission: FakeManualAdmission(),
+            selectedLibrary: { selected }, reservedNames: { [] },
+            shutdownTimeout: .milliseconds(20), startTimeout: .milliseconds(400), pollInterval: .milliseconds(5)
+        )
+        try await machines.addCopyForTesting("dev-box")
+        let id = ManualMachineID(library: selected, name: "dev-box")
+        let start = Task { try? await machines.start(id) }
+        while host.launched.isEmpty {
+            await Task.yield()
+        }
+        await machines.refresh()
+        machines.remove(id)
+        XCTAssertEqual(machines.directories, [selected + "/vms/dev-box"])
+        XCTAssertEqual(machines.protectedNamesInSelectedLibrary, ["dev-box"])
+        await start.value
+    }
+
     func testFailedLaunchReleasesItsReservation() async throws {
         let host = FakeManualHost()
         host.libraries[selected] = ["dev-box": .stopped]

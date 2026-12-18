@@ -46,7 +46,7 @@ final class LauncherShutDownAndStoreTests: XCTestCase {
                 return XCTFail("\(error)")
             }
             XCTAssertTrue(message.contains("stop command of example-vm"))
-            XCTAssertTrue(message.contains("The VM itself was not touched"))
+            XCTAssertTrue(message.contains("check its status"))
         }
         XCTAssertEqual(world.machines.machine(id)?.state, .running)
     }

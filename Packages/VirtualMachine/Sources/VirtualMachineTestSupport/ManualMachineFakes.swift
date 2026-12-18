@@ -27,6 +27,14 @@ public final class FakeManualHost: ManualMachineHost {
     public var launchBehavior = LaunchBehavior.runs
     public private(set) var lastLaunch: FakeLaunch?
     public private(set) var libraryReads = 0
+    /// Awaited by every spec read, so a test can hold a refresh half way through.
+    public var beforeSpec: (@MainActor () async -> Void)?
+    /// What the host says each library really is, as the file system would: two spellings of one folder share a value.
+    /// A library not listed is its own folder, named by its path.
+    public var libraryIdentities: [String: String] = [:]
+    /// Libraries whose folder cannot be read in time, such as one on a stuck volume.
+    public var unreadableLibraries: Set<String> = []
+    public private(set) var identityReads = 0
 
     public init() {}
 
@@ -39,7 +47,13 @@ public final class FakeManualHost: ManualMachineHost {
     }
 
     public func spec(of id: ManualMachineID) async throws -> GuestSpec {
-        specs[id.name] ?? spec
+        await beforeSpec?()
+        return specs[id.name] ?? spec
+    }
+
+    public func libraryIdentity(of library: String) async -> String? {
+        identityReads += 1
+        return unreadableLibraries.contains(library) ? nil : libraryIdentities[library] ?? library
     }
 
     public func runningGuests() async -> (tart: [ManualMachineID], other: [RunningGuest]) {

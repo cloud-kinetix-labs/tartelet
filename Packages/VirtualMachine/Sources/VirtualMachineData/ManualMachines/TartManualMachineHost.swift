@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import ShellDomain
 import VirtualMachineDomain
@@ -10,22 +11,36 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
     private let tartPath: String?
     private let launchProcess: @Sendable (_ executable: String, _ arguments: [String], _ environment: [String: String]) throws -> ManualLaunch
     private let activate: @Sendable (Int32) async -> WindowActivation
+    private let readTimeout: Duration
+    private let libraryHasMachines: @Sendable (String) -> Bool
+    private let diskIdentity: @Sendable (String) -> String?
 
-    /// `tartPath` replaces the located Tart, for fixtures only.
+    /// `tartPath` replaces the located Tart, for fixtures only. Every read of a library's folder is bounded by
+    /// `readTimeout`, and the two closures are the file system calls themselves, replaceable so a test can block one.
     public init(
         shell: Shell,
         tartPath: String? = nil,
+        readTimeout: Duration = .seconds(20),
+        libraryHasMachines: @escaping @Sendable (String) -> Bool = TartManualMachineHost.hasMachinesFolder,
+        libraryIdentityOnDisk: @escaping @Sendable (String) -> String? = TartManualMachineHost.identityOnDisk,
         launchProcess: @escaping @Sendable (String, [String], [String: String]) throws -> ManualLaunch = TartManualMachineHost.detach,
         activate: @escaping @Sendable (Int32) async -> WindowActivation = TartManualMachineHost.activateWindow
     ) {
         self.shell = shell
         self.tartPath = tartPath
+        self.readTimeout = readTimeout
+        self.libraryHasMachines = libraryHasMachines
+        self.diskIdentity = libraryIdentityOnDisk
         self.launchProcess = launchProcess
         self.activate = activate
     }
 
     public func machines(inLibrary library: String) async throws -> [String: TartMachineState] {
-        guard FileManager.default.fileExists(atPath: (library as NSString).appendingPathComponent("vms")) else {
+        let hasMachines = libraryHasMachines
+        let exists = try await boundedFileRead(
+            HostReadTimedOut(step: "Reading the Tart library \(library)", timeout: readTimeout, mayAwaitPermission: true)
+        ) { hasMachines(library) }
+        guard exists else {
             throw ManualMachineError.libraryUnavailable(library)
         }
         let output = try await tart(["list", "--source", "local", "--format", "json"], library: library)
@@ -33,6 +48,27 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
             throw ManualMachineError.unavailable("Tart's list could not be read")
         }
         return machines
+    }
+
+    public func libraryIdentity(of library: String) async -> String? {
+        let identity = diskIdentity
+        let read = try? await boundedFileRead(
+            HostReadTimedOut(step: "Reading the Tart library \(library)", timeout: readTimeout, mayAwaitPermission: true)
+        ) { identity(library) }
+        return read ?? nil
+    }
+
+    public static func hasMachinesFolder(_ library: String) -> Bool {
+        FileManager.default.fileExists(atPath: (library as NSString).appendingPathComponent("vms"))
+    }
+
+    /// The device and inode of the folder itself, which two spellings of it share.
+    public static func identityOnDisk(_ library: String) -> String? {
+        var status = stat()
+        guard stat(library, &status) == 0 else {
+            return nil
+        }
+        return "\(status.st_dev):\(status.st_ino)"
     }
 
     public func spec(of id: ManualMachineID) async throws -> GuestSpec {

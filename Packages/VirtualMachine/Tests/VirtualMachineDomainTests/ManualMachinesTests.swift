@@ -139,17 +139,13 @@ final class ManualMachinesTests: XCTestCase {
         XCTAssertTrue(machines.protectedNamesInSelectedLibrary.contains("desk"))
     }
 
-    func testAnotherSpellingOfTheSelectedLibraryIsTheSameLibrary() async throws {
-        let real = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).path(percentEncoded: false)
-        let alias = real + "-alias"
-        try FileManager.default.createDirectory(atPath: real, withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(atPath: alias, withDestinationPath: real)
-        defer {
-            try? FileManager.default.removeItem(atPath: alias)
-            try? FileManager.default.removeItem(atPath: real)
-        }
+    // The host answers what the file system says; the domain never calls stat itself, so nothing here exists on disk.
+    func testAnotherSpellingOfTheSelectedLibraryIsTheSameLibraryAsTheHostReportsIt() async throws {
+        let real = "/Volumes/Example/tart-home"
+        let alias = "/Users/runner/link-to-tart-home"
         let host = FakeManualHost()
-        host.libraries[ManualMachineID.standardized(real)] = ["base-1": .running, "desk": .stopped]
+        host.libraryIdentities = [real: "16777234:42", alias: "16777234:42"]
+        host.libraries[real] = ["base-1": .running, "desk": .stopped]
         host.running = [ManualMachineID(library: real, name: "base-1")]
         let machines = ManualMachines(
             host: host, store: FakeManualStore(), admission: FakeManualAdmission(),
@@ -160,6 +156,41 @@ final class ManualMachinesTests: XCTestCase {
         try await machines.adopt(ManualMachineReference(id: ManualMachineID(library: real, name: "desk"), ownership: .external))
         XCTAssertEqual(machines.protectedNamesInSelectedLibrary, ["desk"])
         XCTAssertEqual(machines.machines.first?.isInSelectedLibrary, true)
+    }
+
+    func testAnotherLibraryIsAnotherLibraryOnceItsIdentityIsKnown() async throws {
+        let host = FakeManualHost()
+        host.libraryIdentities = [selected: "1:1", qa: "1:2"]
+        host.libraries[qa] = ["qa-1": .running]
+        host.running = [ManualMachineID(library: qa, name: "qa-1")]
+        let machines = makeMachines(host: host)
+        await machines.refresh()
+        XCTAssertEqual(machines.machines.map(\.id.name), ["qa-1"])
+        XCTAssertEqual(machines.machines.first?.isInSelectedLibrary, false)
+        XCTAssertEqual(machines.protectedNamesInSelectedLibrary, [], "a different library protects nothing in this one")
+    }
+
+    // A pool deletes its clones by name, so not knowing where a manual VM lives must protect its name.
+    func testALibraryWhoseIdentityIsUnknownProtectsItsNamesFromRunnerClones() async throws {
+        let host = FakeManualHost()
+        host.libraries[qa] = ["desk": .stopped]
+        host.unreadableLibraries = [qa]
+        let machines = makeMachines(host: host)
+        try await machines.addReference(library: qa, name: "desk")
+        XCTAssertEqual(machines.protectedNamesInSelectedLibrary, ["desk"])
+        XCTAssertEqual(machines.machines.first?.isInSelectedLibrary, false, "it is not offered to start under another library's capacity checks")
+    }
+
+    func testAskingWhichNamesAreProtectedReadsNoIdentity() async throws {
+        let host = FakeManualHost()
+        host.libraryIdentities = [selected: "1:1", qa: "1:2"]
+        host.libraries[qa] = ["desk": .stopped]
+        let machines = makeMachines(host: host)
+        try await machines.addReference(library: qa, name: "desk")
+        let reads = host.identityReads
+        _ = machines.protectedNamesInSelectedLibrary
+        _ = machines.copyNamesInSelectedLibrary
+        XCTAssertEqual(host.identityReads, reads, "the synchronous properties the window and the pools call read a cache")
     }
 
     func testRemovingAReferenceKeepsTheMachineAndADiscoveredOneStaysRemoved() async throws {

@@ -15,6 +15,9 @@ public protocol ManualMachineHost: AnyObject, Sendable {
     func requestShutdown(_ id: ManualMachineID, os: GuestOS?) async throws
     /// Brings the single window of the guest's running `tart run` forward, or throws when there is not exactly one.
     func bringForward(_ id: ManualMachineID) async throws
+    /// What the file system says the library is, so two spellings of one folder (a symlink, a firmlink) share a value.
+    /// Nil when it cannot be read in time. The read can block on a volume, so it never runs on the main actor.
+    func libraryIdentity(of library: String) async -> String?
 }
 
 /// The `tart run` process Tartelet launched for a manual machine.
@@ -62,15 +65,13 @@ public final class ManualMachines {
     /// Names of every referenced machine in the selected library, whatever its owner. A runner pool must never
     /// clone to one of these names, because a pool deletes its clones by name.
     public var protectedNamesInSelectedLibrary: Set<String> {
-        let selected = selectedLibrary()
-        return Set(list.references.filter { ManualMachineID.isSameLibrary($0.id.library, selected) }.map(\.id.name))
-            .union(launched.filter { ManualMachineID.isSameLibrary($0.library, selected) }.map(\.name))
+        Set(list.references.filter { mayBeSelectedLibrary($0.id.library) }.map(\.id.name))
+            .union(launched.filter { mayBeSelectedLibrary($0.library) }.map(\.name))
     }
 
     /// Persistent copies in the selected library, which runner pools must not offer as templates.
     public var copyNamesInSelectedLibrary: Set<String> {
-        let selected = selectedLibrary()
-        return Set(list.references.filter { $0.ownership == .persistentCopy && ManualMachineID.isSameLibrary($0.id.library, selected) }.map(\.id.name))
+        Set(list.references.filter { $0.ownership == .persistentCopy && mayBeSelectedLibrary($0.id.library) }.map(\.id.name))
     }
 
     public let selectedLibrary: () -> String
@@ -93,6 +94,8 @@ public final class ManualMachines {
     var launcherClaims: [ManualMachineID: LauncherClaim] = [:]
     private var list: ManualMachineList
     var transitions: [ManualMachineID: ManualMachineState] = [:]
+    /// What the host said each library is, by standardized path; see `isSameLibrary`.
+    var libraryIdentities: [String: String] = [:]
     /// Launches that outlived the start's wait: their reservation is kept until Tart reports them running or they exit.
     private var pending: [ManualMachineID: (claim: AdmissionClaim, launch: ManualLaunch)] = [:]
     private var launched: Set<ManualMachineID> = []
@@ -144,6 +147,7 @@ public final class ManualMachines {
     /// Reads every referenced library and adds running guests found in other libraries. Read-only towards Tart.
     public func refresh() async {
         let running = await host.runningGuests()
+        await readLibraryIdentities(librariesInUse().union(running.tart.map(\.library)), onlyMissing: false)
         let declared = Set(launchers.compactMap(\.guestName))
         launcherGuests = [:]
         for guest in running.other {
@@ -152,12 +156,11 @@ public final class ManualMachines {
             }
         }
         otherGuests = running.other.filter { $0.displayName.map(declared.contains) != true }
-        let selected = selectedLibrary()
         let reserved = reservedNames()
         let known = Set(list.references.map(\.id))
         let dismissed = Set(list.dismissed)
         let discovered = running.tart.filter { id in
-            !ManualMachineID.isSameLibrary(id.library, selected) && !known.contains(id) && !dismissed.contains(id) && !reserved.contains(id.name)
+            !mayBeSelectedLibrary(id.library) && !known.contains(id) && !dismissed.contains(id) && !reserved.contains(id.name)
         }
         if !discovered.isEmpty {
             list.references += discovered.map { ManualMachineReference(id: $0, ownership: .external) }
@@ -185,7 +188,8 @@ public final class ManualMachines {
         guard names[name] != nil else {
             throw ManualMachineError.unavailable("Tart lists no machine named \(name) in that library")
         }
-        guard !ManualMachineID.isSameLibrary(id.library, selectedLibrary()) || !isRunnerClone(name) && !reservedNames().contains(name) else {
+        await readLibraryIdentities([id.library], onlyMissing: true)
+        guard !mayBeSelectedLibrary(id.library) || !isRunnerClone(name) && !reservedNames().contains(name) else {
             throw ManualMachineError.invalidName("\(name) is a runner template or runner clone name")
         }
         try await adopt(ManualMachineReference(id: id, ownership: .external))
@@ -212,10 +216,16 @@ public final class ManualMachines {
 
     /// Starts a persistent copy after one fresh capacity check and waits, bounded, until Tart reports it running.
     /// A launch that exits first, or never runs, ends as a failure with its reservation released.
-    public func start(_ id: ManualMachineID) async throws {
+    /// `abandoned` says whether whoever asked has stopped waiting, such as a command that timed out. It is read before
+    /// the capacity check and again before the guest is launched, and an abandoned start ends there with
+    /// `CancellationError` and nothing reserved; once the guest is launched the start runs to its end.
+    public func start(_ id: ManualMachineID, abandoned: () -> Bool = { false }) async throws {
         try requireAvailable(.start, id)
+        guard !abandoned() else {
+            throw CancellationError()
+        }
         if let launcher = launcher(id) {
-            return try await startLauncher(launcher)
+            return try await startLauncher(launcher, abandoned: abandoned)
         }
         // Marked before the first suspension, so a second Start cannot pass the check while this one awaits.
         transitions[id] = .starting
@@ -224,6 +234,10 @@ public final class ManualMachines {
         let launch: ManualLaunch
         do {
             claim = try await admission.admitNow(slot: id.name, template: id.name)
+            if abandoned() {
+                await admission.release(claim)
+                throw CancellationError()
+            }
             do {
                 launch = try await host.launch(id)
             } catch {
@@ -319,7 +333,7 @@ public final class ManualMachines {
 
 extension ManualMachines {
     func readStates() async {
-        let selected = selectedLibrary()
+        await readLibraryIdentities(librariesInUse(), onlyMissing: true)
         var states: [String: Result<[String: TartMachineState], Error>] = [:]
         for library in Set(list.references.map(\.id.library) + launched.map(\.library) + pending.keys.map(\.library)) {
             do {
@@ -329,7 +343,7 @@ extension ManualMachines {
             }
         }
         await settlePending(states)
-        for id in launched where (try? states[id.library]?.get())?[id.name] == .stopped && pending[id] == nil {
+        for id in launched where (try? states[id.library]?.get())?[id.name] == .stopped && pending[id] == nil && transitions[id] == nil {
             launched.remove(id)
         }
         var result: [ManualMachine] = []
@@ -351,7 +365,7 @@ extension ManualMachines {
             let spec = state == .missing || state == .libraryUnavailable ? previous : (try? await host.spec(of: id)) ?? previous
             result.append(ManualMachine(
                 id: id, ownership: reference.ownership, state: state, spec: spec,
-                isInSelectedLibrary: ManualMachineID.isSameLibrary(id.library, selected)
+                isInSelectedLibrary: isSameLibrary(id.library, selectedLibrary())
             ))
         }
         let launcherStates = await readLauncherStates()
@@ -381,6 +395,68 @@ extension ManualMachines {
         }
     }
 
+    func librariesInUse() -> Set<String> {
+        Set(list.references.map(\.id.library) + launched.map(\.library) + pending.keys.map(\.library))
+            .union([ManualMachineID.standardized(selectedLibrary())])
+    }
+
+    /// Looks every library up on the host, off the main actor and bounded, so no file system call of ours waits on a
+    /// volume. A library the host cannot resolve in time keeps no identity.
+    func readLibraryIdentities(_ libraries: Set<String>, onlyMissing: Bool) async {
+        let wanted = libraries.filter { $0 != ManualMachineID.launcherLibrary && (!onlyMissing || libraryIdentities[$0] == nil) }
+        guard !wanted.isEmpty else {
+            return
+        }
+        let host = host
+        let identities = await withTaskGroup(of: (String, String?).self) { group in
+            for library in wanted {
+                group.addTask { (library, await host.libraryIdentity(of: library)) }
+            }
+            var result: [String: String?] = [:]
+            for await (library, identity) in group {
+                result[library] = identity
+            }
+            return result
+        }
+        for (library, identity) in identities {
+            libraryIdentities[library] = identity
+        }
+    }
+
+    /// Two spellings of one folder, such as a symlink or a firmlinked path, are one library. Reads nothing from disk:
+    /// the identities were read by `refresh`.
+    func isSameLibrary(_ lhs: String, _ rhs: String) -> Bool {
+        guard lhs != ManualMachineID.launcherLibrary, rhs != ManualMachineID.launcherLibrary else {
+            return false
+        }
+        let left = ManualMachineID.standardized(lhs)
+        let right = ManualMachineID.standardized(rhs)
+        if left == right {
+            return true
+        }
+        guard let leftIdentity = libraryIdentities[left], let rightIdentity = libraryIdentities[right] else {
+            return false
+        }
+        return leftIdentity == rightIdentity
+    }
+
+    /// For the places where wrongly saying "another library" is the costly mistake, such as a runner pool cloning over
+    /// a manual VM's name: a library whose identity is not known counts as the selected one.
+    func mayBeSelectedLibrary(_ library: String) -> Bool {
+        guard library != ManualMachineID.launcherLibrary else {
+            return false
+        }
+        let selected = ManualMachineID.standardized(selectedLibrary())
+        let candidate = ManualMachineID.standardized(library)
+        guard candidate != selected else {
+            return true
+        }
+        guard let candidateIdentity = libraryIdentities[candidate], let selectedIdentity = libraryIdentities[selected] else {
+            return true
+        }
+        return candidateIdentity == selectedIdentity
+    }
+
     func sourceProblem(_ source: String) -> String? {
         if copyNamesInSelectedLibrary.contains(source) {
             return "A persistent VM is not used as a template"
@@ -391,12 +467,33 @@ extension ManualMachines {
         return nil
     }
 
+    /// What is true now comes from the transitions this object holds, not from the listed row: a refresh that began
+    /// before a start can write the row back as stopped after it.
     func requireAvailable(_ action: ManualMachineAction, _ id: ManualMachineID) throws {
         guard let machine = machine(id) else {
             throw ManualMachineError.unavailable("This machine is not in the list")
         }
+        if action != .open, let busy = inProgressReason(id) {
+            throw ManualMachineError.inProgress(busy)
+        }
         if let reason = machine.unavailableReason(action) {
             throw ManualMachineError.unavailable(reason)
+        }
+        if action == .start, launcherClaims[id] != nil {
+            throw ManualMachineError.inProgress(
+                "An earlier start has not been seen running yet and still holds its capacity. Check its status before starting it again."
+            )
+        }
+    }
+
+    private func inProgressReason(_ id: ManualMachineID) -> String? {
+        switch transitions[id] ?? (pending[id] != nil ? .starting : nil) {
+        case .starting:
+            "It is already starting. A second Start would launch it twice; wait until it runs."
+        case .stopping:
+            "A shutdown was already requested and is still in progress."
+        default:
+            nil
         }
     }
 
@@ -425,26 +522,6 @@ extension ManualMachines {
         } catch {
             storeProblem = "The list of manual VMs could not be saved (\(error.localizedDescription))."
         }
-    }
-}
-
-public extension ManualMachineID {
-    /// Two spellings of one folder, such as a symlink or a firmlinked path, are one library.
-    static func isSameLibrary(_ lhs: String, _ rhs: String) -> Bool {
-        guard lhs != launcherLibrary, rhs != launcherLibrary else {
-            return false
-        }
-        let left = standardized(lhs)
-        let right = standardized(rhs)
-        if left == right {
-            return true
-        }
-        var a = stat()
-        var b = stat()
-        guard stat(left, &a) == 0, stat(right, &b) == 0 else {
-            return false
-        }
-        return a.st_dev == b.st_dev && a.st_ino == b.st_ino
     }
 }
 

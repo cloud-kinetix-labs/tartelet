@@ -7,6 +7,7 @@ enum HostSnapshotError: LocalizedError, Equatable {
     case unreadableGuest(String)
     case unknownMemoryPressure(Int32)
     case sysctlFailed(String)
+    case unmatchedProcess(Int32)
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +17,8 @@ enum HostSnapshotError: LocalizedError, Equatable {
             return "Unknown memory pressure level \(level)"
         case let .sysctlFailed(name):
             return "Could not read \(name)"
+        case let .unmatchedProcess(pid):
+            return "Tart process \(pid) could not be matched to a virtual machine"
         }
     }
 }
@@ -95,16 +98,8 @@ private extension TartHostSnapshotProvider {
         )
     }
 
-    /// A file system call can block on a volume behind a macOS prompt. It runs on one serial queue, off the concurrency
-    /// pool, so a stuck call holds one thread however often the host is re-read; later calls wait and time out by name.
     func fileRead<Value>(_ step: String, _ body: @escaping () -> Value) async throws -> Value {
-        try await bounded(step, mayAwaitPermission: true) {
-            await withCheckedContinuation { continuation in
-                fileReadQueue.async {
-                    continuation.resume(returning: body())
-                }
-            }
-        }
+        try await boundedFileRead(HostReadTimedOut(step: step, timeout: readTimeout, mayAwaitPermission: true), body)
     }
 
     func run(_ step: String, _ executable: String, _ arguments: [String], environment: [String: String] = [:]) async throws -> String {
@@ -126,32 +121,19 @@ private extension TartHostSnapshotProvider {
             return .unknown(reason(error, otherwise: "the process list could not be read"))
         }
         let processes = HostProbeParsing.virtualMachineProcesses(processList)
-        var guests: [RunningGuest] = []
-        for pid in processes.tartRunProcessIDs {
-            do {
-                let openFiles = try await run("lsof for Tart process \(pid)", "/usr/sbin/lsof", ["-a", "-p", "\(pid)", "-Fn"])
-                guard let vmDirectory = HostProbeParsing.virtualMachineDirectory(fromLsof: openFiles) else {
-                    return .unknown("Tart process \(pid) could not be matched to a virtual machine")
-                }
-                let spec = try await guestSpec(
-                    named: (vmDirectory as NSString).lastPathComponent,
-                    tartHome: ((vmDirectory as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
-                )
-                let written = try await fileRead("Measuring \(vmDirectory)") {
-                    HostProbeParsing.writtenBytes(inVirtualMachineDirectory: vmDirectory)
-                }
-                guests.append(RunningGuest(vmDirectory: vmDirectory, spec: spec, writtenBytes: written))
-            } catch {
-                return .unknown(reason(error, otherwise: "Tart process \(pid) could not be matched to a virtual machine"))
-            }
+        let guests: [RunningGuest]
+        do {
+            guests = try await concurrently(processes.tartRunProcessIDs) { try await self.tartGuest(processID: $0) }
+        } catch {
+            return .unknown(error.localizedDescription)
         }
         let virtualizationProcesses: [HostProbeParsing.VirtualizationProcess]
         // Every process is tied to its guest's folder: a Tart guest still starting has no process yet,
         // so equal counts do not mean Tart accounts for them all.
         do {
-            virtualizationProcesses = try await identify(processes.virtualizationProcessIDs.map { pid in
-                HostProbeParsing.VirtualizationProcess(pid: pid, directory: nil, spec: nil)
-            })
+            virtualizationProcesses = try await concurrently(processes.virtualizationProcessIDs) { pid in
+                try await self.identified(HostProbeParsing.VirtualizationProcess(pid: pid, directory: nil, spec: nil))
+            }
         } catch {
             return .unknown(reason(error, otherwise: "the Virtualization processes could not be read"))
         }
@@ -163,36 +145,74 @@ private extension TartHostSnapshotProvider {
         )
     }
 
-    /// Ties each Virtualization process to the folder of the disk it holds and reads the size from the file beside that
+    /// Runs one read per item together, so reads that are slow but finish add up to one read's time rather than their sum,
+    /// and keeps the items' order. The first failure ends the pass and is the one reported.
+    func concurrently<Item: Sendable, Output: Sendable>(
+        _ items: [Item],
+        _ work: @escaping @Sendable (Item) async throws -> Output
+    ) async throws -> [Output] {
+        try await withThrowingTaskGroup(of: (Int, Output).self) { group in
+            for (index, item) in items.enumerated() {
+                group.addTask { (index, try await work(item)) }
+            }
+            var results: [(Int, Output)] = []
+            for try await result in group {
+                results.append(result)
+            }
+            return results.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+    }
+
+    /// The guest a `tart run` process holds open, sized by `tart get` and measured by what it has written. A read that
+    /// timed out is reported as such; anything else makes the process one that could not be matched.
+    func tartGuest(processID pid: Int32) async throws -> RunningGuest {
+        do {
+            let openFiles = try await run("lsof for Tart process \(pid)", "/usr/sbin/lsof", ["-a", "-p", "\(pid)", "-Fn"])
+            guard let vmDirectory = HostProbeParsing.virtualMachineDirectory(fromLsof: openFiles) else {
+                throw HostSnapshotError.unmatchedProcess(pid)
+            }
+            let spec = try await guestSpec(
+                named: (vmDirectory as NSString).lastPathComponent,
+                tartHome: ((vmDirectory as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+            )
+            let written = try await fileRead("Measuring \(vmDirectory)") {
+                HostProbeParsing.writtenBytes(inVirtualMachineDirectory: vmDirectory)
+            }
+            return RunningGuest(vmDirectory: vmDirectory, spec: spec, writtenBytes: written)
+        } catch let timedOut as HostReadTimedOut {
+            throw timedOut
+        } catch {
+            throw HostSnapshotError.unmatchedProcess(pid)
+        }
+    }
+
+    /// Ties a Virtualization process to the folder of the disk it holds and reads the size from the file beside that
     /// disk that describes the guest: `config.json` (Tart and Lume), `lima.yaml` or a launch description. A process or
     /// description that cannot be read keeps a nil field.
-    func identify(_ processes: [HostProbeParsing.VirtualizationProcess]) async throws -> [HostProbeParsing.VirtualizationProcess] {
-        var identified: [HostProbeParsing.VirtualizationProcess] = []
-        for var process in processes {
-            let openFiles: String?
-            do {
-                openFiles = try await run(
-                    "lsof for Virtualization process \(process.pid)",
-                    "/usr/sbin/lsof",
-                    ["-a", "-p", "\(process.pid)", "-Ffns"]
-                )
-            } catch let timedOut as HostReadTimedOut {
-                throw timedOut
-            } catch {
-                openFiles = nil
-            }
-            let directories = openFiles.map { HostProbeParsing.virtualizationDirectories(fromLsof: $0) } ?? []
-            process.directory = directories.first
-            for directory in directories {
-                if let spec = try await describedGuest(inDirectory: directory) {
-                    process.directory = directory
-                    process.spec = spec
-                    break
-                }
-            }
-            identified.append(process)
+    func identified(_ unidentified: HostProbeParsing.VirtualizationProcess) async throws -> HostProbeParsing.VirtualizationProcess {
+        var process = unidentified
+        let openFiles: String?
+        do {
+            openFiles = try await run(
+                "lsof for Virtualization process \(process.pid)",
+                "/usr/sbin/lsof",
+                ["-a", "-p", "\(process.pid)", "-Ffns"]
+            )
+        } catch let timedOut as HostReadTimedOut {
+            throw timedOut
+        } catch {
+            openFiles = nil
         }
-        return identified
+        let directories = openFiles.map { HostProbeParsing.virtualizationDirectories(fromLsof: $0) } ?? []
+        process.directory = directories.first
+        for directory in directories {
+            if let spec = try await describedGuest(inDirectory: directory) {
+                process.directory = directory
+                process.spec = spec
+                break
+            }
+        }
+        return process
     }
 
     func describedGuest(inDirectory directory: String) async throws -> GuestSpec? {
@@ -271,8 +291,6 @@ private extension TartHostSnapshotProvider {
         return value
     }
 }
-
-private let fileReadQueue = DispatchQueue(label: "TartHostSnapshotProvider.fileReads", qos: .utility)
 
 /// One machine in `tart get --format json`.
 private struct TartGet: Decodable {

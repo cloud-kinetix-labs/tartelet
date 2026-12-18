@@ -6,6 +6,7 @@ import VirtualMachineDomain
 /// open would otherwise keep a pipe from ever reaching its end.
 public final class ProcessLauncherHost: LauncherHost, @unchecked Sendable {
     private static let maximumOutputBytes = 8 << 10
+    private static let headBytes = 1 << 10
 
     private let environment: [String: String]
 
@@ -45,14 +46,24 @@ public final class ProcessLauncherHost: LauncherHost, @unchecked Sendable {
         return LauncherResult(exitStatus: running.exitStatus, output: Self.tail(of: log))
     }
 
+    /// The first line (a status command's answer) and the end (a launcher's own explanation), at most the output cap in
+    /// all. Decoding replaces a character cut in two instead of dropping everything.
     private static func tail(of file: URL) -> String {
         guard let handle = try? FileHandle(forReadingFrom: file) else {
             return ""
         }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
-        try? handle.seek(toOffset: size > UInt64(maximumOutputBytes) ? size - UInt64(maximumOutputBytes) : 0)
-        return (try? handle.readToEnd()).flatMap { String(bytes: $0, encoding: .utf8) } ?? ""
+        guard size > UInt64(maximumOutputBytes) else {
+            try? handle.seek(toOffset: 0)
+            return String(decoding: (try? handle.readToEnd()) ?? Data(), as: UTF8.self)
+        }
+        try? handle.seek(toOffset: 0)
+        let head = (try? handle.read(upToCount: headBytes)) ?? Data()
+        let firstLine = head.prefix { $0 != UInt8(ascii: "\n") }
+        try? handle.seek(toOffset: size - UInt64(maximumOutputBytes - firstLine.count - 1))
+        let tail = (try? handle.readToEnd()) ?? Data()
+        return String(decoding: firstLine, as: UTF8.self) + "\n" + String(decoding: tail, as: UTF8.self)
     }
 }
 

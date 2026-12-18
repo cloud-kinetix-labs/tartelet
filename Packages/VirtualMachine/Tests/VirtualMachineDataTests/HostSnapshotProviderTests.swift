@@ -110,6 +110,75 @@ final class HostSnapshotProviderTests: XCTestCase {
         XCTAssertEqual(guests.map(\.vmDirectory), [tartDirectory, lumeDirectory])
     }
 
+    // Each read is bounded, but a host with many guests reads one lsof per process; their times must not add up.
+    func testSlowButFinishingReadsOfManyGuestsDoNotAddUp() async throws {
+        let count = 6
+        var lumeDirectories: [Int32: String] = [:]
+        var tartDirectories: [Int32: String] = [:]
+        var processes = ""
+        for index in 0 ..< count {
+            let lume = root.appending(path: "lume-vms/guest-\(index)")
+            try FileManager.default.createDirectory(at: lume, withIntermediateDirectories: true)
+            let config = #"{"cpuCount":2,"memorySize":4294967296,"os":"macOS","diskSize":161061273600}"#
+            try Data(config.utf8).write(to: lume.appending(component: "config.json"))
+            lumeDirectories[Int32(500 + index)] = lume.path(percentEncoded: false)
+            tartDirectories[Int32(400 + index)] = root.appending(path: "tart-home/vms/fleet-\(index)").path(percentEncoded: false)
+            processes += " \(400 + index)     1 /usr/local/bin/tart run fleet-\(index)\n \(500 + index)     1 \(Self.virtualizationExecutable)\n"
+        }
+        let lume = lumeDirectories
+        let tart = tartDirectories
+        let shell = ScriptedShell { executable, arguments in
+            switch executable {
+            case "ps":
+                return processes
+            case "lsof":
+                try await Task.sleep(for: .milliseconds(200))
+                guard let pid = arguments.dropFirst(2).first.flatMap({ Int32($0) }) else {
+                    throw FakeShellError.unexpected(arguments.joined(separator: " "))
+                }
+                if let directory = tart[pid] {
+                    return "p\(pid)\nf8\nn\(directory)/config.json\n"
+                }
+                return "p\(pid)\nf9\ns\(8 << 30)\nn\(lume[pid] ?? "")/disk.img\n"
+            default:
+                return try Self.answer(executable)
+            }
+        }
+        let started = ContinuousClock.now
+        let snapshot = try await provider(shell, readTimeout: .seconds(5)).hostSnapshot()
+        let elapsed = ContinuousClock.now - started
+        guard case let .known(guests) = snapshot.guests else {
+            return XCTFail("Expected known guests, got \(snapshot.guests)")
+        }
+        XCTAssertEqual(guests.count, 2 * count)
+        XCTAssertEqual(guests.prefix(count).map(\.vmDirectory), (0 ..< count).map { tart[Int32(400 + $0)] ?? "" }, "Tart guests keep process order")
+        XCTAssertLessThan(elapsed, .milliseconds(1400), "12 reads of 200 ms one after the other take 2.4 s; together about 0.4 s")
+    }
+
+    // `tartelet capacity` and the Settings estimate show a hold's reasons, so a stuck read must carry its step's name.
+    func testAStuckLsofNamesItsProcessWhereStartsAreHeld() async throws {
+        let shell = ScriptedShell { executable, arguments in
+            switch executable {
+            case "ps":
+                return " 500     1 \(Self.virtualizationExecutable)\n"
+            case "lsof" where arguments.contains("500"):
+                return try await Self.hang()
+            default:
+                return try Self.answer(executable)
+            }
+        }
+        let snapshot = try await provider(shell).hostSnapshot()
+        guard case let .unknown(reason) = snapshot.guests else {
+            return XCTFail("Expected unknown guests, got \(snapshot.guests)")
+        }
+        XCTAssertTrue(reason.contains("lsof for Virtualization process 500 did not finish"), reason)
+        let guest = GuestSpec(os: .linux, cpuCount: 1, memoryBytes: 1 << 30)
+        guard case let .hold(reasons) = CapacityPolicy().evaluate(snapshot, committed: [], proposed: [guest]) else {
+            return XCTFail("unknown guests must hold a start")
+        }
+        XCTAssertTrue(reasons.map(\.description).joined(separator: "; ").contains("lsof for Virtualization process 500"))
+    }
+
     func testBlockedTemplateReadTimesOutNamingTheStep() async throws {
         let shell = ScriptedShell { executable, _ in
             executable == "tart" ? try await Self.hang() : try Self.answer(executable)
@@ -204,13 +273,13 @@ private extension HostSnapshotProviderTests {
     static let virtualizationExecutable = "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/"
         + "com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine"
 
-    func provider(_ shell: Shell) -> TartHostSnapshotProvider {
+    func provider(_ shell: Shell, readTimeout: Duration = .milliseconds(300)) -> TartHostSnapshotProvider {
         TartHostSnapshotProvider(
             homeProvider: FixedHome(url: root.appending(component: "tart-home")),
             shell: shell,
             startupVolumePath: root.path(percentEncoded: false),
             tartPath: "/usr/local/bin/tart",
-            readTimeout: .milliseconds(300)
+            readTimeout: readTimeout
         )
     }
 
