@@ -87,6 +87,12 @@ final class SlotCommandScenarioTests: XCTestCase {
         XCTAssertEqual(roles?.map { $0["source"] as? String }, ["launcher", "tart"])
         XCTAssertEqual(roles?.last?["os"] as? String, "macOS")
         XCTAssertEqual(rig.world.host.shutdownRequests, [], "tagging stops nothing")
+
+        rig.world.launcher.add(.example("lab-2"))
+        try await rig.world.manualMachines.addLauncher(.example("lab-2"))
+        let twice = try await rig.run("slots", "role", "add", "lab-2", "--macos")
+        let lab = (twice.result["roles"] as? [[String: Any]])?.last
+        XCTAssertEqual(lab?["source"] as? String, "launcher", "of a launcher VM and a same-named guest it runs, the launcher is the role")
         XCTAssertEqual(rig.world.host.launched, [], "tagging starts nothing")
     }
 

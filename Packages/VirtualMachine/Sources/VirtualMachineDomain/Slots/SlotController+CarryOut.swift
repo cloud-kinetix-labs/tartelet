@@ -3,6 +3,10 @@ import Foundation
 /// Carrying a plan out: stops and starts of role VMs only, each refusal recorded and retried, never forced.
 extension SlotController {
     func carryOut() async {
+        // Reading the host and every library is skipped while there is nothing to carry out.
+        guard let pending = try? store.loadPlan(), let config = try? store.loadConfig(), pending.generation > config.settledGeneration else {
+            return
+        }
         guard let observation = try? await observe(), let plan = observation.plan, !observation.isCarriedOut,
               let assessment = observation.assessment else {
             return

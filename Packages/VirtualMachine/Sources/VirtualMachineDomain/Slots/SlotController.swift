@@ -158,7 +158,9 @@ public final class SlotController {
             throw SlotError(.reservedName, "\(name) names the pool or an unused seat, so it cannot be a role.")
         }
         let matches = manualMachines.machines.filter { $0.id.name == name }
-        guard let machine = matches.first, matches.count == 1 else {
+        // A launcher VM that runs a Tart guest of the same name is listed twice; the one Tartelet can start is the role.
+        let managed = matches.filter { $0.ownership != .external }
+        guard let machine = managed.count == 1 ? managed.first : matches.count == 1 ? matches.first : nil else {
             throw matches.isEmpty
                 ? SlotError(.notFound, "No manual VM is named \(name). `tartelet vm list` shows them.")
                 : SlotError(.ambiguous, "More than one manual VM is named \(name), so none was tagged.")
