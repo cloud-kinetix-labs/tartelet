@@ -21,6 +21,7 @@ public final class JobHistory {
 
     @ObservationIgnored private var ledger: JobHistoryLedger
     @ObservationIgnored private var isLoaded = false
+    @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var saving: Task<Void, Never>?
     private let store: JobHistoryStore
     private let client: GitHubJobHistoryClient
@@ -45,26 +46,15 @@ public final class JobHistory {
         report = JobHistoryReport(ledger: ledger, now: now())
     }
 
-    /// Reads the saved ledger once, keeping any events recorded before it finished.
+    /// Reads the saved ledger once, keeping any events recorded before it finished. Overlapping
+    /// callers wait for the same read, so the saved ledger is merged only once.
     public func load() async {
-        guard !isLoaded else {
-            return
+        if let loading {
+            return await loading.value
         }
-        do {
-            if let saved = try await store.load() {
-                var merged = saved.merging(lifecycleOf: ledger)
-                merged.host = ledger.host
-                ledger = merged
-            }
-            storageProblem = nil
-        } catch {
-            // An unreadable file is set aside by the store rather than blocking history; say so once.
-            storageProblem = "Saved history could not be read: \(error.localizedDescription)"
-        }
-        isLoaded = true
-        ledger.expire(now: now())
-        persist()
-        refreshReport()
+        let loading = Task { await readSavedLedger() }
+        self.loading = loading
+        await loading.value
     }
 
     public func record(_ event: VirtualMachineLifecycleEvent, pool: RunnerPool) {
@@ -113,6 +103,24 @@ public final class JobHistory {
 }
 
 private extension JobHistory {
+    func readSavedLedger() async {
+        do {
+            if let saved = try await store.load() {
+                var merged = saved.merging(lifecycleOf: ledger)
+                merged.host = ledger.host
+                ledger = merged
+            }
+            storageProblem = nil
+        } catch {
+            // An unreadable file is set aside by the store rather than blocking history; say so once.
+            storageProblem = "Saved history could not be read: \(error.localizedDescription)"
+        }
+        isLoaded = true
+        ledger.expire(now: now())
+        persist()
+        refreshReport()
+    }
+
     /// Saves in order; a failed save is reported but never retried in a loop.
     func persist() {
         guard isLoaded else {
