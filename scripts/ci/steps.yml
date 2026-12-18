@@ -3,8 +3,16 @@
 # against a PR's head merged onto its base. The `parity` step fails when the workflows and this file drift.
 # How to use it: .agents/memory/local-ci.md
 
-# Tools the steps need. `pinned` is asserted before any step runs, by name; `install` makes the runner fetch that
-# exact build (checksum-verified) in CI and locally alike. `unpinned` says why a version is only reported.
+# The GitHub image every PR job runs on. It carries the pinned Xcode below beside its own default, so a job needs
+# no setup step: the runner selects that Xcode itself, and `parity` fails when a PR job runs on another image.
+runs_on: xcode-27
+
+# Tools the steps need. `pinned` is asserted before any step runs, by name, and a signoff refuses when one differs;
+# `install` makes the runner fetch that exact build (checksum-verified) in CI and locally alike; `unpinned` says why a
+# version is only reported. `developer_dir` is exported as DEVELOPER_DIR when it exists (the image keeps each Xcode
+# there); a Mac without it uses its selected Xcode, and the version check decides whether that is the pinned one.
+#
+# Xcode 27.2 (27B52) is what the signing Mac runs and what the xcode-27 image carries (its default is 27.1).
 toolchain:
   - name: swiftlint
     pinned: 0.65.1
@@ -13,11 +21,12 @@ toolchain:
       url: https://github.com/realm/SwiftLint/releases/download/0.65.1/portable_swiftlint.zip
       sha256: c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0
   - name: xcode
-    version_command: xcodebuild -version
-    unpinned: the workflows run on macos-15 and select no Xcode, so GitHub uses that image's default
+    pinned: Xcode 27.2 Build version 27B52
+    developer_dir: /Applications/Xcode_27.2.app/Contents/Developer
+    version_command: xcodebuild -version | paste -sd' ' -
   - name: swift
-    version_command: swift --version
-    unpinned: follows the Xcode in use
+    pinned: Apple Swift version 6.4.2
+    version_command: swift --version 2>&1 | grep -o 'Apple Swift version [0-9.]*'
   - name: xcodegen
     version_command: xcodegen --version
     unpinned: CI installs the current Homebrew xcodegen
@@ -27,12 +36,12 @@ steps:
     run: scripts/ci/run --parity
     timeout_minutes: 2
   - name: ci-tests
-    run: ruby scripts/ci/test/ci_test.rb
+    run: ruby -e 'Dir["scripts/ci/test/*_test.rb"].sort.each { |f| require File.expand_path(f) }'
     timeout_minutes: 3
   - name: swiftlint
     run: swiftlint --quiet --reporter github-actions-logging
     timeout_minutes: 10
-    tools: [swiftlint]
+    tools: [swiftlint, xcode]
   - name: package-tests
     run: scripts/test-packages.sh
     timeout_minutes: 45
@@ -40,7 +49,7 @@ steps:
   - name: signed-app-build
     run: scripts/build-app.sh "$CI_WORK/tartelet-build"
     timeout_minutes: 30
-    tools: [xcode, xcodegen]
+    tools: [xcode, swift, xcodegen]
 
 # Workflow `run:` steps that are deliberately not part of the list. `parity` fails on any other workflow command,
 # and on a declaration whose workflow step no longer exists.

@@ -4,16 +4,17 @@
 # Runs the PR checks of scripts/ci/steps.yml in the current directory, every step even after a failure.
 # GitHub's workflows call it with --only; scripts/ci/pr calls it inside a merged worktree of a PR.
 #
-# Usage: scripts/ci/run [--only step,...] [--list] [--parity] [--list-file PATH] [--results PATH]
+# Usage: scripts/ci/run [--only step,...] [--list] [--parity] [--toolchain] [--list-file PATH] [--results PATH]
 require 'optparse'
 require_relative 'lib'
 
 options = { list_file: CI::LIST_PATH }
 OptionParser.new do |o|
-  o.banner = 'Usage: scripts/ci/run [--only step,...] [--list] [--parity] [--list-file PATH] [--results PATH]'
+  o.banner = 'Usage: scripts/ci/run [--only step,...] [--list] [--parity] [--toolchain] [--list-file PATH] [--results PATH]'
   o.on('--only STEPS', Array, 'Run only these steps, in list order') { |v| options[:only] = v }
   o.on('--list', 'Print the steps and exit') { options[:list] = true }
   o.on('--parity', 'Check the workflows against the list and exit') { options[:parity] = true }
+  o.on('--toolchain', 'Check the pinned tools and exit; runs no step') { options[:toolchain] = true }
   o.on('--list-file PATH', 'Step list to use') { |v| options[:list_file] = v }
   o.on('--results PATH', 'Write the results as JSON') { |v| options[:results] = v }
 end.parse!
@@ -38,7 +39,8 @@ begin
     problems.each { |p| puts(ENV['GITHUB_ACTIONS'] == 'true' ? "::error::parity: #{p}" : "parity: #{p}") }
     exit 1
   end
-  exit CI::Runner.new(list, root: root, only: options[:only], results: options[:results]).run
+  exit CI::Runner.new(list, root: root, only: options[:only], results: options[:results])
+                 .run(toolchain_only: options[:toolchain] || false)
 rescue CI::Error => e
   warn "error: #{e.message}"
   exit 3
