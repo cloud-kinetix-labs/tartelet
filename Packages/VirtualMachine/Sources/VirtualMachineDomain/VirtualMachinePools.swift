@@ -75,7 +75,8 @@ private extension VirtualMachinePools {
         // Clones are deleted by name, so two pools must never be able to produce the same name.
         let names = Set([fleet.templateName] + fleet.slotNames(numberOfMachines: numberOfMachines))
         if let manual = names.subtracting([fleet.templateName]).intersection(protectedNames()).min() {
-            return "\(pool.title) would clone and later delete \(manual), a manual VM in this library. Select a different template or remove \(manual) from Manual VMs"
+            return "\(pool.title) would clone and later delete \(manual), a manual VM in this library. "
+                + "Select a different template or remove \(manual) from Manual VMs"
         }
         let otherNames = other.slotNamesInUse.union(other.hasTemplate ? [other.templateName] : [])
         if let clash = names.intersection(otherNames).min() {

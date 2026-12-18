@@ -246,9 +246,8 @@ private struct PoolsSetup {
         await provider.setTemplates(Dictionary([(macTemplate, .mac), (linuxTemplate, .linux)]) { first, _ in first })
         admission = HostCapacityAdmission(
             snapshotProvider: provider,
-            logger: SilentLogger(),
-            sleep: { _ in try await Task.sleep(for: .milliseconds(2)) }
-        )
+            logger: SilentLogger()
+        ) { _ in try await Task.sleep(for: .milliseconds(2)) }
         let fastRetry: (Duration) async throws -> Void = { _ in try await Task.sleep(for: .milliseconds(2)) }
         pools = VirtualMachinePools(
             macOS: VirtualMachineFleet(

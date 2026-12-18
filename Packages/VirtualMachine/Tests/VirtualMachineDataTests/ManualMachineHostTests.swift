@@ -72,7 +72,12 @@ final class ManualMachineHostTests: XCTestCase {
     func testLaunchKeepsTheClipboardOffAndUsesTheMachinesOwnLibrary() async throws {
         let shell = RecordingShell(runHelp: "  --no-clipboard  Disable clipboard sharing")
         let launches = LaunchRecorder()
-        let host = TartManualMachineHost(shell: shell, tartPath: fixtureTartPath, launchProcess: { launches.append($1, $2); return StubLaunch() }, activate: { _ in .requested })
+        let host = TartManualMachineHost(
+            shell: shell,
+            tartPath: fixtureTartPath,
+            launchProcess: { launches.append($1, $2); return StubLaunch() },
+            activate: { _ in .requested }
+        )
         try await host.launch(ManualMachineID(library: "/tmp/library", name: "desk"))
         XCTAssertEqual(launches.values.map(\.arguments), [["run", "--no-clipboard", "desk"]])
         XCTAssertEqual(launches.values.first?.environment, ["TART_HOME": "/tmp/library"])
