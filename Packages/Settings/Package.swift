@@ -26,8 +26,7 @@ let package = Package(
     targets: [
         .target(name: "SettingsData", dependencies: [
             "SettingsDomain",
-            .product(name: "GitHubDomain", package: "GitHub"),
-            .product(name: "VirtualMachineDomain", package: "VirtualMachine")
+            .product(name: "GitHubDomain", package: "GitHub")
         ]),
         .target(name: "SettingsDomain", dependencies: [
             .product(name: "GitHubDomain", package: "GitHub"),
