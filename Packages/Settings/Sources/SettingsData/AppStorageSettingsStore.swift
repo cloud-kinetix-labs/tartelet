@@ -14,6 +14,7 @@ public final class AppStorageSettingsStore: SettingsStore {
         static let macOSPoolDisabled = "macOS.disabled"
         static let startVirtualMachinesOnLaunch = "startVirtualMachinesOnLaunch"
         static let highestStartPressure = "highestStartPressure"
+        static let cpuOvercommit = "cpuOvercommit"
         static let gitHubPrivateKeyName = "gitHubPrivateKeyName"
         static let gitHubRunnerDisableUpdates = "gitHubRunnerDisableUpdates"
         static let gitHubRunnerLabels = "gitHubRunnerLabels"
@@ -113,6 +114,17 @@ public final class AppStorageSettingsStore: SettingsStore {
         set {
             withMutation(keyPath: \.highestStartPressure) {
                 userDefaults.setRawRepresentable(min(newValue, .warning), forKey: AppStorageKey.highestStartPressure)
+            }
+        }
+    }
+    public var cpuOvercommit: Int {
+        get {
+            access(keyPath: \.cpuOvercommit)
+            return min(max(userDefaults.integer(forKey: AppStorageKey.cpuOvercommit), 1), 4)
+        }
+        set {
+            withMutation(keyPath: \.cpuOvercommit) {
+                userDefaults.setValue(min(max(newValue, 1), 4), forKey: AppStorageKey.cpuOvercommit)
             }
         }
     }

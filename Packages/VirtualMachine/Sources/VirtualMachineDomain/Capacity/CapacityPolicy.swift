@@ -137,6 +137,17 @@ public enum CapacityDecision: Equatable, Sendable {
     case hold([CapacityHoldReason])
 }
 
+/// The limits a person sets, read again for every start.
+public struct CapacityLimits: Equatable, Sendable {
+    public var highestStartPressure: MemoryPressure
+    public var cpuOvercommit: Int
+
+    public init(highestStartPressure: MemoryPressure = .normal, cpuOvercommit: Int = 1) {
+        self.highestStartPressure = highestStartPressure
+        self.cpuOvercommit = cpuOvercommit
+    }
+}
+
 /// The single decision used both to estimate a fleet and to admit each start.
 /// Default budgets are conservative placeholders until measured on representative jobs.
 public struct CapacityPolicy: Equatable, Sendable {
@@ -151,6 +162,8 @@ public struct CapacityPolicy: Equatable, Sendable {
     /// The highest memory pressure at which a start is still admitted. Critical pressure always holds a start,
     /// whatever is set here.
     public var highestStartPressure: MemoryPressure
+    /// How many virtual CPUs may be promised per physical core. One keeps every guest on its own core.
+    public var cpuOvercommit: Int
 
     public init(
         hostCPUReserve: Int = 4,
@@ -161,7 +174,8 @@ public struct CapacityPolicy: Equatable, Sendable {
         cleanupHeadroomBytes: UInt64 = 20 << 30,
         startupHeadroomBytes: UInt64 = 20 << 30,
         swapGrowthAllowanceBytes: UInt64 = 8 << 30,
-        highestStartPressure: MemoryPressure = .normal
+        highestStartPressure: MemoryPressure = .normal,
+        cpuOvercommit: Int = 1
     ) {
         self.hostCPUReserve = hostCPUReserve
         self.hostMemoryReserveBytes = hostMemoryReserveBytes
@@ -172,6 +186,7 @@ public struct CapacityPolicy: Equatable, Sendable {
         self.startupHeadroomBytes = startupHeadroomBytes
         self.swapGrowthAllowanceBytes = swapGrowthAllowanceBytes
         self.highestStartPressure = highestStartPressure
+        self.cpuOvercommit = cpuOvercommit
     }
 
     public func estimate(_ snapshot: HostSnapshot, committed: [ManagedGuest], proposed: [GuestSpec]) -> CapacityDecision {
@@ -275,6 +290,10 @@ private extension CapacityPolicy {
         ]
     }
 
+    func virtualCPUBudget(_ snapshot: HostSnapshot) -> UInt64 {
+        UInt64(snapshot.physicalCPUCount * max(cpuOvercommit, 1))
+    }
+
     func computeUsage(external: [GuestSpec], committed: [GuestSpec], proposed: [GuestSpec], snapshot: HostSnapshot) -> [ResourceUsage] {
         struct Measure {
             let resource: CapacityResource
@@ -283,7 +302,7 @@ private extension CapacityPolicy {
             let amount: (GuestSpec) -> UInt64
         }
         let measures = [
-            Measure(resource: .cpu, reserved: UInt64(hostCPUReserve), available: UInt64(snapshot.physicalCPUCount)) { UInt64($0.cpuCount) },
+            Measure(resource: .cpu, reserved: UInt64(hostCPUReserve), available: virtualCPUBudget(snapshot)) { UInt64($0.cpuCount) },
             Measure(resource: .memory, reserved: hostMemoryReserveBytes, available: snapshot.physicalMemoryBytes) { $0.memoryBytes },
             Measure(resource: .macOSGuests, reserved: 0, available: UInt64(maximumMacOSGuests)) { $0.os == .macOS ? 1 : 0 }
         ]

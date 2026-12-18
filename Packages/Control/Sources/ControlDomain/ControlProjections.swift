@@ -50,6 +50,7 @@ struct StatusProjection: Encodable {
     var selectedLibrary: String
     var startPoolsAtLaunch: Bool
     var highestStartPressure: String
+    var cpuOvercommit: Int
     var pools: [String: Pool]
     var gitHub: GitHub
 }
@@ -121,6 +122,8 @@ struct CapacityProjection: Encodable {
         var memoryPressure: String
         /// The highest pressure at which a start is still admitted; critical always holds one.
         var highestStartPressure: String
+        /// Virtual CPUs a start may promise per physical core.
+        var cpuOvercommit: Int
         var swapUsedBytes: UInt64?
         var managedDirectory: String
         var guestsKnown: Bool
@@ -184,6 +187,7 @@ struct CapacityProjection: Encodable {
             memoryBytes: snapshot.physicalMemoryBytes,
             memoryPressure: snapshot.memoryPressure.rawValue,
             highestStartPressure: reading.policy.highestStartPressure.rawValue,
+            cpuOvercommit: reading.policy.cpuOvercommit,
             swapUsedBytes: snapshot.swapUsedBytes,
             managedDirectory: snapshot.managedVirtualMachinesDirectory,
             guestsKnown: guestsUnknownReason == nil,

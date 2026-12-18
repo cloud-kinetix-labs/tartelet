@@ -89,6 +89,7 @@ private extension ControlService {
             selectedLibrary: ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library,
             startPoolsAtLaunch: settingsStore.startVirtualMachinesOnLaunch,
             highestStartPressure: settingsStore.highestStartPressure.rawValue,
+            cpuOvercommit: settingsStore.cpuOvercommit,
             pools: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { pool in
                 let fleet = pools.fleet(pool)
                 let sshCredentials = sshCredentialsStores[pool]

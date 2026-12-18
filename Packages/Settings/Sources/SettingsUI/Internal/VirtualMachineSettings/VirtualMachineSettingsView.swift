@@ -73,6 +73,18 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
                     .foregroundStyle(.secondary)
             }
             Section {
+                Picker(L10n.Settings.VirtualMachine.cpuTitle, selection: $settingsStore.cpuOvercommit) {
+                    Text(L10n.Settings.VirtualMachine.cpuNone).tag(1)
+                    Text(L10n.Settings.VirtualMachine.cpuTwice).tag(2)
+                    Text(L10n.Settings.VirtualMachine.cpuThrice).tag(3)
+                    Text(L10n.Settings.VirtualMachine.cpuFour).tag(4)
+                }
+            } footer: {
+                Text(L10n.Settings.VirtualMachine.cpuFooter)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 TartHomeFolderPicker(
                     folderURL: $settingsStore.tartHomeFolderURL,
                     isEnabled: isSettingsEnabled

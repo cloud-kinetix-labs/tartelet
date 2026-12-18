@@ -29,6 +29,12 @@
 "settings.virtual_machine.pressure.normal" = "Normal only";
 "settings.virtual_machine.pressure.warning" = "Normal or warning";
 "settings.virtual_machine.pressure.footer" = "Critical memory pressure always holds a start. At warning, running VMs still count against the host's memory and CPUs.";
+"settings.virtual_machine.cpu.title" = "CPU Oversubscription";
+"settings.virtual_machine.cpu.none" = "None (1×)";
+"settings.virtual_machine.cpu.twice" = "Up to 2×";
+"settings.virtual_machine.cpu.thrice" = "Up to 3×";
+"settings.virtual_machine.cpu.four" = "Up to 4×";
+"settings.virtual_machine.cpu.footer" = "How many virtual CPUs a start may promise per physical core, counting every running VM. None keeps each VM on its own core.";
 
 "settings.github" = "GitHub";
 "settings.github.organization_name" = "Organization Name";

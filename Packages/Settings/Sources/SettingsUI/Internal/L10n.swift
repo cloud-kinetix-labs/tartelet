@@ -578,6 +578,18 @@ internal enum L10n {
       internal static let pressureWarning = L10n.tr("Localizable", "settings.virtual_machine.pressure.warning", fallback: "Normal or warning")
       /// Critical memory pressure always holds a start. At warning, running VMs still count against the host's memory and CPUs.
       internal static let pressureFooter = L10n.tr("Localizable", "settings.virtual_machine.pressure.footer", fallback: "Critical memory pressure always holds a start. At warning, running VMs still count against the host's memory and CPUs.")
+      /// CPU Oversubscription
+      internal static let cpuTitle = L10n.tr("Localizable", "settings.virtual_machine.cpu.title", fallback: "CPU Oversubscription")
+      /// None (1×)
+      internal static let cpuNone = L10n.tr("Localizable", "settings.virtual_machine.cpu.none", fallback: "None (1×)")
+      /// Up to 2×
+      internal static let cpuTwice = L10n.tr("Localizable", "settings.virtual_machine.cpu.twice", fallback: "Up to 2×")
+      /// Up to 3×
+      internal static let cpuThrice = L10n.tr("Localizable", "settings.virtual_machine.cpu.thrice", fallback: "Up to 3×")
+      /// Up to 4×
+      internal static let cpuFour = L10n.tr("Localizable", "settings.virtual_machine.cpu.four", fallback: "Up to 4×")
+      /// How many virtual CPUs a start may promise per physical core, counting every running VM. None keeps each VM on its own core.
+      internal static let cpuFooter = L10n.tr("Localizable", "settings.virtual_machine.cpu.footer", fallback: "How many virtual CPUs a start may promise per physical core, counting every running VM. None keeps each VM on its own core.")
       /// Tart Home
       internal static let tartHome = L10n.tr("Localizable", "settings.virtual_machine.tart_home", fallback: "Tart Home")
       /// Unknown

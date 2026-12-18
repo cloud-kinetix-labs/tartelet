@@ -39,7 +39,7 @@ final class StartPressureTests: XCTestCase {
         let limit = LockedValue<MemoryPressure>(.normal)
         let admission = HostCapacityAdmission(
             snapshotProvider: FakeSnapshotProvider(snapshot),
-            highestStartPressure: { limit.value },
+            limits: { CapacityLimits(highestStartPressure: limit.value) },
             logger: SilentLogger()
         )
         do {
@@ -54,7 +54,9 @@ final class StartPressureTests: XCTestCase {
         XCTAssertEqual(policy.highestStartPressure, .warning)
         snapshot.memoryPressure = .critical
         let critical = HostCapacityAdmission(
-            snapshotProvider: FakeSnapshotProvider(snapshot), highestStartPressure: { .warning }, logger: SilentLogger()
+            snapshotProvider: FakeSnapshotProvider(snapshot),
+            limits: { CapacityLimits(highestStartPressure: .warning) },
+            logger: SilentLogger()
         )
         do {
             _ = try await critical.admitNow(slot: "example", spec: .linux)
