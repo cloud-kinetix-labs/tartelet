@@ -1,7 +1,7 @@
 # Runs list steps from scripts/ci/steps.yml; `scripts/ci/run --parity` fails when this file and the list drift.
-# Label a PR `ci:local` to run its lint and test jobs on the self-hosted pool (never for a fork's PR) from its next
-# push. Label events start no run, so no all-skipped run can replace a result. `parity` fails on a job `if:`, a label
-# trigger, or a `runs-on` that differs from the list.
+# Label a PR `ci:local` to run its lint and test jobs on the self-hosted pool (never for a fork's PR). Label events
+# start no run, so no all-skipped run can replace a result: the label takes effect on the next push, or close and reopen
+# the PR. `parity` fails on a job `if:`, a label trigger, or a `runs-on` that differs from the list.
 name: SwiftLint
 permissions:
   contents: read

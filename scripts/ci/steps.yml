@@ -57,7 +57,8 @@ not_mirrored:
     reason: provisioning only; outside CI xcodegen must already be installed, and the toolchain check names it when missing
 
 # PR jobs that run on the self-hosted pool when their PR carries the `ci:local` label. PR workflows start on opened,
-# synchronize and reopened only, never on a label event, so an added or removed label applies from the next push.
+# synchronize and reopened only, never on a label event, so an added or removed label takes effect on the next push,
+# or close and reopen the PR (re-running an old run keeps its original routing).
 # Each must carry exactly the `runs-on` that scripts/ci/lib.rb builds from these labels and `runs_on`
 # (CI.routed_runs_on): the pool only for a labelled pull_request whose head branch lives in this repository, never for
 # a fork's; the image otherwise. Every other PR job must run on `runs_on`, and `parity` fails on any other `runs-on`.

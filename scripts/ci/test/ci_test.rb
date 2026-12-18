@@ -116,6 +116,19 @@ class ParityTest < CITestCase
     assert_equal [], CI::Parity.check(@root, list(steps: [step('lint')]))
   end
 
+  def test_a_label_event_is_caught_in_any_trigger_form
+    %w[pull_request pull_request_target].each do |trigger|
+      workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run']]] }, trigger: "#{trigger}:\n    types: labeled")
+      assert_equal ['a.yml: pull_request runs on labeled; a label event starts a run whose skipped jobs replace ' \
+                    'earlier check results'],
+                   CI::Parity.check(@root, list(steps: [step('lint')])), trigger
+    end
+    ['pull_request: {}', 'pull_request:', '[pull_request, push]'].each do |trigger|
+      workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run']]] }, trigger: trigger)
+      assert_equal [], CI::Parity.check(@root, list(steps: [step('lint')])), trigger
+    end
+  end
+
   def test_a_pr_job_on_another_image_than_the_pinned_one_fails
     workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run']]] }, runs_on: 'macos-15')
     assert_equal ['a.yml › Lint: runs-on is "macos-15", the image carrying the pinned toolchain is "xcode-27" ' \
