@@ -104,14 +104,17 @@ private extension AllocationContent {
             Text("Replaying measured jobs through each mix that fits this host…").foregroundStyle(.secondary)
         case let .advised(advice):
             if let suggestion = advice.suggestion {
-                SuggestionView(advice: advice, suggestion: suggestion, isWorking: isWorking) { onAction(.review) }
+                SuggestionView(suggestion: suggestion, isWorking: isWorking) { onAction(.review) }
             } else {
                 WithheldView(advice: advice, isWorking: isWorking) { onAction(.replay) }
             }
         case let .reviewing(_, details):
             ReviewDetailsView(details: details, isWorking: isWorking, onCancel: { onAction(.cancel) }, onSave: { onAction(.save) })
         case let .saved(mix):
-            Text("Saved \(mix.macOS) macOS and \(mix.linux) Linux guests. Each pool uses its count at its next start, after the usual capacity check. Running guests were not touched.")
+            Text("""
+                Saved \(mix.macOS) macOS and \(mix.linux) Linux guests. Each pool uses its count at its next start, \
+                after the usual capacity check. Running guests were not touched.
+                """)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -187,7 +190,6 @@ private struct ComparisonGrid: View {
 }
 
 private struct SuggestionView: View {
-    let advice: AllocationAdvice
     let suggestion: AllocationSuggestion
     let isWorking: Bool
     let onReview: () -> Void

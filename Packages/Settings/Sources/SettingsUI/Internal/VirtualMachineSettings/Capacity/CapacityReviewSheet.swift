@@ -262,9 +262,8 @@ private struct CapacityMemoryDetail: View {
                 LabeledContent(L10n.Settings.Capacity.Memory.swapUsed, value: optional(memory.swapUsedBytes))
                 LabeledContent(L10n.Settings.Capacity.Memory.swapGrowth, value: CapacityText.gib(memory.swapGrowthAllowanceBytes))
                 LabeledContent(L10n.Settings.Capacity.Memory.startupNeed) {
-                    Text(memory.startupFreeBytes.map {
-                        L10n.Settings.Capacity.Memory.ofFree(CapacityText.gib(memory.startupHeadroomBytes + memory.swapGrowthAllowanceBytes), CapacityText.gib($0))
-                    } ?? CapacityText.gib(memory.startupHeadroomBytes + memory.swapGrowthAllowanceBytes))
+                    let need = CapacityText.gib(memory.startupHeadroomBytes + memory.swapGrowthAllowanceBytes)
+                    Text(memory.startupFreeBytes.map { free in L10n.Settings.Capacity.Memory.ofFree(need, CapacityText.gib(free)) } ?? need)
                 }
             } header: {
                 Text(L10n.Settings.Capacity.Memory.swap)
@@ -314,8 +313,8 @@ private struct CapacityStorageDetail: View {
 
     var body: some View {
         let storage = estimate.storage
-        let missing = estimate.conditions.filter {
-            switch $0 {
+        let missing = estimate.conditions.filter { condition in
+            switch condition {
             case .missingVolume, .inventoryUnknown:
                 true
             default:

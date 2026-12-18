@@ -1,3 +1,6 @@
+import ControlData
+import ControlDomain
+import ControlProtocol
 import FileSystemData
 import Foundation
 import GitHubData
@@ -103,6 +106,28 @@ enum Composers {
             ),
             settingsStore: settingsStore
         )
+    )
+
+    /// The agent command's socket. Every command runs through the objects the Settings window and menu bar use.
+    @MainActor static let controlServer = ControlServer(
+        socketPath: ControlSocket.path(bundleIdentifier: Bundle.main.bundleIdentifier ?? ControlSocket.defaultBundleIdentifier),
+        logger: logger(subsystem: "ControlServer"),
+        handle: { request in await controlService.handle(request) }
+    )
+
+    @MainActor static let controlService = ControlService(
+        app: ControlAppInfo(
+            version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
+            build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
+            pid: ProcessInfo.processInfo.processIdentifier
+        ),
+        settingsStore: settingsStore,
+        pools: pools,
+        manualMachines: manualMachines,
+        jobHistory: jobHistory,
+        readCapacity: { try await admission.read(templates: $0) },
+        sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
+        gitHubCredentialsStore: gitHubCredentialsStore
     )
 
     static let gitHubCredentialsStore = KeychainGitHubCredentialsStore(

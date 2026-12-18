@@ -22,6 +22,31 @@ final class JobHistoryTests: XCTestCase {
         XCTAssertEqual(ledger.recordingSince, date("2031-05-01T00:00:00Z"))
     }
 
+    func testOverlappingLoadsMergeTheSavedLedgerOnce() async throws {
+        let now = date("2031-05-06T12:00:00Z")
+        var saved = JobHistoryLedger(host: "test-host", recordingSince: date("2031-05-01T00:00:00Z"))
+        saved.record(lifecycle(.fleetStarted, .linux, "2031-05-06T09:00:00Z"))
+        let store = MemoryStore(saved, holdsLoads: true)
+        let history = makeHistory(store: store, client: FakeHistoryClient(), now: now)
+
+        let first = Task { await history.load() }
+        await store.waitForLoads(1)
+        let second = Task { await history.load() }
+        try await Task.sleep(for: .milliseconds(20))
+        await store.releaseLoads()
+        await first.value
+        await second.value
+        history.record(VirtualMachineLifecycleEvent(kind: .fleetStopped, slot: nil, template: "linux-template"), pool: .linux)
+        while await store.ledger?.lifecycle.last?.event.kind != .fleetStopped {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+
+        let loads = await store.loads
+        XCTAssertEqual(loads, 1)
+        let stored = await store.ledger
+        XCTAssertEqual(stored?.lifecycle.map(\.event.kind), [.fleetStarted, .fleetStopped])
+    }
+
     func testFailingStorageAndRefusedAccessAreVisibleButNeverThrown() async throws {
         let client = FakeHistoryClient()
         client.tokenError = GitHubJobHistoryError.permissionNotGranted
@@ -100,16 +125,36 @@ final class JobHistoryTests: XCTestCase {
 
 private actor MemoryStore: JobHistoryStore {
     private(set) var ledger: JobHistoryLedger?
+    private(set) var loads = 0
     private var saves = 0
     private let failing: Bool
+    private var holdsLoads: Bool
+    private var heldLoads: [CheckedContinuation<Void, Never>] = []
 
-    init(_ ledger: JobHistoryLedger?, failing: Bool = false) {
+    init(_ ledger: JobHistoryLedger?, failing: Bool = false, holdsLoads: Bool = false) {
         self.ledger = ledger
         self.failing = failing
+        self.holdsLoads = holdsLoads
     }
 
-    func load() throws -> JobHistoryLedger? {
-        ledger
+    func load() async throws -> JobHistoryLedger? {
+        loads += 1
+        if holdsLoads {
+            await withCheckedContinuation { heldLoads.append($0) }
+        }
+        return ledger
+    }
+
+    func waitForLoads(_ count: Int) async {
+        while loads < count {
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    func releaseLoads() {
+        holdsLoads = false
+        heldLoads.forEach { $0.resume() }
+        heldLoads = []
     }
 
     func save(_ ledger: JobHistoryLedger) throws {

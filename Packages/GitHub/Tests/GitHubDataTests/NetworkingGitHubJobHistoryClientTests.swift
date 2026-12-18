@@ -135,6 +135,24 @@ final class NetworkingGitHubJobHistoryClientTests: XCTestCase {
         ])
     }
 
+    func testRateLimitingIsNotMistakenForAMissingPermission() async throws {
+        let service = RoutedNetworkingService([
+            "/repos/example-org/primary/actions/runs": .status(403, headers: ["x-ratelimit-remaining": "0"]),
+            "/repos/example-org/secondary/actions/runs": .status(403, headers: ["retry-after": "60"]),
+            "/repos/example-org/too-many/actions/runs": .status(429)
+        ])
+        let client = try makeClient(service)
+
+        for repository in ["example-org/primary", "example-org/secondary", "example-org/too-many"] {
+            do {
+                _ = try await client.getWorkflowRunIDs(with: GitHubAppAccessToken("t"), repository: repository, createdSince: Date(), page: 1)
+                XCTFail("Expected \(repository) to fail")
+            } catch {
+                XCTAssertEqual(error as? GitHubJobHistoryError, .rateLimited, "\(repository): \(error)")
+            }
+        }
+    }
+
     func testMissingRepositoryAndMissingPermissionAreDistinguished() async throws {
         let service = RoutedNetworkingService([
             "/repos/example-org/gone/actions/runs": .status(404),
@@ -192,7 +210,7 @@ private extension NetworkingGitHubJobHistoryClientTests {
 private final class RoutedNetworkingService: NetworkingService, @unchecked Sendable {
     enum Response {
         case ok(String)
-        case status(Int)
+        case status(Int, headers: [String: String] = [:])
     }
 
     private(set) var requestedPaths: [String] = []
@@ -213,8 +231,8 @@ private final class RoutedNetworkingService: NetworkingService, @unchecked Senda
         switch routes[path] {
         case let .ok(body):
             return .success(with: Data(body.utf8), httpURLResponse: response(url, status: 200))
-        case let .status(status):
-            return .failure(withError: URLError(.badServerResponse), httpURLResponse: response(url, status: status))
+        case let .status(status, headers):
+            return .failure(withError: URLError(.badServerResponse), httpURLResponse: response(url, status: status, headers: headers))
         case nil:
             return .failure(withError: URLError(.badServerResponse), httpURLResponse: response(url, status: 500))
         }
@@ -229,8 +247,8 @@ private final class RoutedNetworkingService: NetworkingService, @unchecked Senda
         }
     }
 
-    private func response(_ url: URL, status: Int) -> HTTPURLResponse {
-        HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+    private func response(_ url: URL, status: Int, headers: [String: String] = [:]) -> HTTPURLResponse {
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!
     }
 }
 

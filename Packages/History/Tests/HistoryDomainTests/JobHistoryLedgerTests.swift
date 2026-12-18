@@ -101,6 +101,37 @@ final class JobHistoryLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.lifecycle.first?.date, now.addingTimeInterval(10))
     }
 
+    func testARepositoryNoLongerListedStopsLimitingTheCommonCoverage() {
+        let first = date("2031-05-06T12:00:00Z")
+        let later = date("2031-05-07T12:00:00Z")
+        let since = date("2031-05-01T00:00:00Z")
+        var ledger = JobHistoryLedger(host: "test-host", recordingSince: since)
+        ledger.apply(JobImport(
+            date: first,
+            jobs: [],
+            covered: ["example-org/app": DateInterval(start: since, end: first), "example-org/old": DateInterval(start: since, end: first)],
+            outcome: .complete
+        ))
+
+        var failed = ledger
+        failed.apply(JobImport(date: later, jobs: [], covered: [:], outcome: .failed("offline")))
+        XCTAssertEqual(failed.coverage.keys.sorted(), ["example-org/app", "example-org/old"], "a failed listing says nothing about which repositories exist")
+
+        var partial = ledger
+        partial.apply(JobImport(
+            date: later,
+            jobs: [],
+            covered: ["example-org/app": DateInterval(start: first, end: later)],
+            outcome: .partial([RepositoryProblem(repository: "example-org/old", kind: .incomplete)])
+        ))
+        XCTAssertEqual(partial.coverage.keys.sorted(), ["example-org/app", "example-org/old"], "a repository listed but not read keeps its coverage")
+
+        ledger.apply(JobImport(date: later, jobs: [], covered: ["example-org/app": DateInterval(start: first, end: later)], outcome: .complete))
+        let report = JobHistoryReport(ledger: ledger, now: later)
+        XCTAssertEqual(report.repositories, ["example-org/app"])
+        XCTAssertEqual(report.coverage, DateInterval(start: since, end: later))
+    }
+
     private func jobRecord(_ id: Int, created: String, completed: String?) -> JobRecord {
         JobRecord(
             repository: "example-org/app",

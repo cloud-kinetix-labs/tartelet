@@ -1,17 +1,17 @@
 import Foundation
 import GitHubDomain
 
-struct IntermediateGitHubRepositories: Decodable {
-    struct Repository: Decodable {
-        let fullName: String
+struct IntermediateGitHubRepository: Decodable {
+    let fullName: String
 
-        private enum CodingKeys: String, CodingKey {
-            case fullName = "full_name"
-        }
+    private enum CodingKeys: String, CodingKey {
+        case fullName = "full_name"
     }
+}
 
+struct IntermediateGitHubRepositories: Decodable {
     let totalCount: Int
-    let repositories: [Repository]
+    let repositories: [IntermediateGitHubRepository]
 
     private enum CodingKeys: String, CodingKey {
         case totalCount = "total_count"
@@ -34,37 +34,37 @@ struct IntermediateGitHubWorkflowRuns: Decodable {
 }
 
 /// Decodes only the job fields history keeps; steps, logs URLs and commit details are ignored.
-struct IntermediateGitHubJobs: Decodable {
-    struct Job: Decodable {
-        let id: Int
-        let runId: Int
-        let runAttempt: Int?
-        let workflowName: String?
-        let status: String
-        let conclusion: String?
-        let createdAt: String
-        let startedAt: String?
-        let completedAt: String?
-        let labels: [String]
-        let runnerName: String?
+struct IntermediateGitHubJob: Decodable {
+    let id: Int
+    let runId: Int
+    let runAttempt: Int?
+    let workflowName: String?
+    let status: String
+    let conclusion: String?
+    let createdAt: String
+    let startedAt: String?
+    let completedAt: String?
+    let labels: [String]
+    let runnerName: String?
 
-        private enum CodingKeys: String, CodingKey {
-            case id
-            case runId = "run_id"
-            case runAttempt = "run_attempt"
-            case workflowName = "workflow_name"
-            case status
-            case conclusion
-            case createdAt = "created_at"
-            case startedAt = "started_at"
-            case completedAt = "completed_at"
-            case labels
-            case runnerName = "runner_name"
-        }
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case runId = "run_id"
+        case runAttempt = "run_attempt"
+        case workflowName = "workflow_name"
+        case status
+        case conclusion
+        case createdAt = "created_at"
+        case startedAt = "started_at"
+        case completedAt = "completed_at"
+        case labels
+        case runnerName = "runner_name"
     }
+}
 
+struct IntermediateGitHubJobs: Decodable {
     let totalCount: Int
-    let jobs: [Job]
+    let jobs: [IntermediateGitHubJob]
 
     private enum CodingKeys: String, CodingKey {
         case totalCount = "total_count"

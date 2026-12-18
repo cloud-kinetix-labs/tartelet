@@ -43,7 +43,6 @@ let package = Package(
         .testTarget(name: "HistoryUITests", dependencies: [
             "HistoryDomain",
             "HistoryUI",
-            .product(name: "GitHubDomain", package: "GitHub"),
             .product(name: "VirtualMachineDomain", package: "VirtualMachine")
         ]),
         .testTarget(name: "HistoryDataTests", dependencies: [

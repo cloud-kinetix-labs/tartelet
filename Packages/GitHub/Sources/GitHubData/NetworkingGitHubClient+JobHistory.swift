@@ -8,8 +8,8 @@ extension NetworkingGitHubClient: GitHubJobHistoryClient {
         // granted, so a missing Actions read permission surfaces here instead of being widened.
         let body = try JSONSerialization.data(withJSONObject: ["permissions": ["actions": "read", "metadata": "read"]])
         let request = try await accessTokenRequest(runnerScope: runnerScope, body: body)
-        return try await loadHistory(IntermediateGitHubAppAccessToken.self, from: request, repository: nil).map {
-            GitHubAppAccessToken($0.value.token)
+        return try await loadHistory(IntermediateGitHubAppAccessToken.self, from: request, repository: nil).map { success in
+            GitHubAppAccessToken(success.value.token)
         }
     }
 
@@ -30,8 +30,8 @@ extension NetworkingGitHubClient: GitHubJobHistoryClient {
         case .organization:
             let request = historyRequest(path: "/installation/repositories", query: pageQuery(page), token: token)
             let response = try await loadHistory(IntermediateGitHubRepositories.self, from: request, repository: nil)
-            return try response.map {
-                GitHubPage(items: $0.value.repositories.map(\.fullName), totalCount: $0.value.totalCount)
+            return try response.map { success in
+                GitHubPage(items: success.value.repositories.map(\.fullName), totalCount: success.value.totalCount)
             }
         }
     }
@@ -49,8 +49,8 @@ extension NetworkingGitHubClient: GitHubJobHistoryClient {
             token: token
         )
         let response = try await loadHistory(IntermediateGitHubWorkflowRuns.self, from: request, repository: repository)
-        return try response.map {
-            GitHubPage(items: $0.value.workflowRuns.map(\.id), totalCount: $0.value.totalCount)
+        return try response.map { success in
+            GitHubPage(items: success.value.workflowRuns.map(\.id), totalCount: success.value.totalCount)
         }
     }
 
@@ -65,8 +65,8 @@ extension NetworkingGitHubClient: GitHubJobHistoryClient {
             query: [URLQueryItem(name: "filter", value: "all")] + pageQuery(page),
             token: token
         )
-        return try await loadHistory(IntermediateGitHubJobs.self, from: request, repository: repository).map {
-            try $0.value.page()
+        return try await loadHistory(IntermediateGitHubJobs.self, from: request, repository: repository).map { success in
+            try success.value.page()
         }
     }
 }
@@ -82,7 +82,8 @@ private extension NetworkingGitHubClient {
         return request
     }
 
-    /// 403 and 422 mean the token may not read Actions there; 404 that the repository is gone or hidden.
+    /// 403 and 422 mean the token may not read Actions there, unless GitHub says it is rate limiting with a
+    /// 403 or 429; 404 means the repository is gone or hidden.
     func loadHistory<T: Decodable>(
         _ type: T.Type,
         from request: URLRequest,
@@ -90,7 +91,12 @@ private extension NetworkingGitHubClient {
     ) async throws -> NetworkResponse<T> {
         let response = await networkingService.load(type, from: request)
         if case let .failure(parameters) = response {
-            switch parameters.httpURLResponse?.statusCode {
+            let http = parameters.httpURLResponse
+            let isRateLimited = http?.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0"
+                || http?.value(forHTTPHeaderField: "retry-after") != nil
+            switch http?.statusCode {
+            case 403 where isRateLimited, 429:
+                throw GitHubJobHistoryError.rateLimited
             case 403, 422:
                 throw GitHubJobHistoryError.permissionNotGranted
             case 404:

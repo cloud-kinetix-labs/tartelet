@@ -1,0 +1,175 @@
+import ControlDomain
+import ControlProtocol
+import Foundation
+import GitHubDomain
+import HistoryDomain
+import LoggingDomain
+import SettingsData
+import SettingsDomain
+import VirtualMachineDomain
+import VirtualMachineTestSupport
+import XCTest
+
+let gib: UInt64 = 1 << 30
+
+struct SilentLogger: Logger {
+    func info(_ message: String) {}
+    func error(_ message: String) {}
+}
+
+/// An 18-core, 36 GiB host with roomy drives, a 3-core Mac template and a 2-core Linux template.
+struct FixedHost: HostSnapshotProvider {
+    var specs = ["mac-template": GuestSpec(os: .macOS, cpuCount: 3, memoryBytes: 4 * gib), "linux-template": GuestSpec(os: .linux, cpuCount: 2, memoryBytes: 4 * gib)]
+
+    func snapshot(template: String) async throws -> StartSnapshot {
+        StartSnapshot(host: try await hostSnapshot(), template: try await guestSpec(template: template))
+    }
+
+    func hostSnapshot() async throws -> HostSnapshot {
+        let roomy = StorageLocation(volume: "disk9s1", container: "disk9", containerFreeBytes: 4_000 * gib, volumeAvailableBytes: 4_000 * gib)
+        return HostSnapshot(
+            physicalCPUCount: 18, physicalMemoryBytes: 36 * gib, memoryPressure: .normal, guests: .known([]),
+            storage: [.virtualMachines: roomy, .cache: roomy, .startup: roomy], managedVirtualMachinesDirectory: "/example/vms", swapUsedBytes: gib
+        )
+    }
+
+    func guestSpec(template: String) async throws -> GuestSpec {
+        guard let spec = specs[template] else {
+            throw ManualMachineError.unavailable("Tart has no \(template)")
+        }
+        return spec
+    }
+}
+
+/// A template no test starts.
+struct IdleVirtualMachine: VirtualMachineDomain.VirtualMachine {
+    var name = "template"
+    var canStart: Bool { false }
+    func start() async throws {}
+    func clone(named newName: String) async throws -> VirtualMachineDomain.VirtualMachine { self }
+    func delete() async throws {}
+    func getIPAddress() async throws -> String { "" }
+}
+
+final class MemorySSHCredentials: VirtualMachineSSHCredentialsStore {
+    var username: String?
+    var password: String?
+    init(username: String? = nil, password: String? = nil) {
+        self.username = username
+        self.password = password
+    }
+
+    func setUsername(_ username: String?) { self.username = username }
+    func setPassword(_ password: String?) { self.password = password }
+}
+
+final class MemoryGitHubCredentials: GitHubCredentialsStore {
+    var organizationName: String?
+    var repositoryName: String?
+    var ownerName: String?
+    var appId: String?
+    var privateKey: Data?
+
+    func setOrganizationName(_ organizationName: String?) { self.organizationName = organizationName }
+    func setRepository(_ repositoryName: String?, withOwner ownerName: String?) {
+        self.repositoryName = repositoryName
+        self.ownerName = ownerName
+    }
+    func setAppID(_ appID: String?) { appId = appID }
+    func setPrivateKey(_ privateKeyData: Data?) { privateKey = privateKeyData }
+}
+
+final class MemoryHistoryStore: JobHistoryStore, @unchecked Sendable {
+    private(set) var saves = 0
+
+    func load() async throws -> JobHistoryLedger? { nil }
+    func save(_ ledger: JobHistoryLedger) async throws { saves += 1 }
+}
+
+/// Counts every GitHub call; reads must make none.
+final class CountingHistoryClient: GitHubJobHistoryClient, @unchecked Sendable {
+    private(set) var calls = 0
+
+    func getHistoryAccessToken(runnerScope: GitHubRunnerScope) async throws -> GitHubAppAccessToken {
+        calls += 1
+        throw GitHubJobHistoryError.permissionNotGranted
+    }
+
+    func getRepositories(with token: GitHubAppAccessToken, runnerScope: GitHubRunnerScope, page: Int) async throws -> GitHubPage<String> {
+        calls += 1
+        return GitHubPage(items: [], totalCount: 0)
+    }
+
+    func getWorkflowRunIDs(with token: GitHubAppAccessToken, repository: String, createdSince: Date, page: Int) async throws -> GitHubPage<Int> {
+        calls += 1
+        return GitHubPage(items: [], totalCount: 0)
+    }
+
+    func getJobs(with token: GitHubAppAccessToken, repository: String, runID: Int, page: Int) async throws -> GitHubPage<GitHubWorkflowJob> {
+        calls += 1
+        return GitHubPage(items: [], totalCount: 0)
+    }
+}
+
+/// The app's objects wired as `Composers` wires them, over in-memory stores and a fixed host.
+@MainActor
+final class World {
+    let suiteName = "ControlTests.\(UUID().uuidString)"
+    let defaults: UserDefaults
+    let settings: AppStorageSettingsStore
+    let admission = HostCapacityAdmission(snapshotProvider: FixedHost(), logger: SilentLogger())
+    let pools: VirtualMachinePools
+    let host = FakeManualHost()
+    let manualStore = FakeManualStore()
+    let manualMachines: ManualMachines
+    let historyStore = MemoryHistoryStore()
+    let historyClient = CountingHistoryClient()
+    let history: JobHistory
+    let ssh = [RunnerPool.macOS: MemorySSHCredentials(), .linux: MemorySSHCredentials()]
+    let gitHub = MemoryGitHubCredentials()
+    let app = ControlAppInfo(version: "9.9.9", build: "42", pid: 42)
+    let selectedLibrary = "/Users/runner/.tart"
+    private(set) lazy var service = ControlService(
+        app: app, settingsStore: settings, pools: pools, manualMachines: manualMachines, jobHistory: history,
+        readCapacity: { [admission] in try await admission.read(templates: $0) },
+        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub
+    )
+
+    init() {
+        defaults = UserDefaults(suiteName: suiteName)!
+        settings = AppStorageSettingsStore(userDefaults: defaults)
+        pools = VirtualMachinePools(
+            macOS: VirtualMachineFleet(logger: SilentLogger(), admission: admission, baseVirtualMachine: IdleVirtualMachine(), maximumNumberOfMachines: 2),
+            linux: VirtualMachineFleet(logger: SilentLogger(), admission: admission, baseVirtualMachine: IdleVirtualMachine(), maximumNumberOfMachines: 12),
+            customRunnerName: { _ in "" }
+        )
+        let library = selectedLibrary
+        manualMachines = ManualMachines(
+            host: host, store: manualStore, admission: FakeManualAdmission(),
+            selectedLibrary: { library }, reservedNames: { [] }
+        )
+        history = JobHistory(
+            host: "Example Mac", store: historyStore, client: historyClient,
+            runnerScope: { .organization }, routing: { [] }
+        )
+    }
+
+    deinit {
+        UserDefaults().removePersistentDomain(forName: suiteName)
+    }
+
+    func result(_ argv: String...) async throws -> [String: Any] {
+        let reply = try await run(argv)
+        return try XCTUnwrap(reply["result"] as? [String: Any], "\(reply)")
+    }
+
+    func run(_ argv: String...) async throws -> [String: Any] {
+        try await run(argv)
+    }
+
+    func run(_ argv: [String]) async throws -> [String: Any] {
+        let data = await service.handle(ControlRequest(argv: argv))
+        XCTAssertEqual(data.last, UInt8(ascii: "\n"), "one line per reply")
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+}

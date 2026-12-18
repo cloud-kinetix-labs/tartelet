@@ -12,11 +12,18 @@ final class AllocationReviewViewTests: XCTestCase {
     private let sizes = [NSSize(width: 650, height: 400), NSSize(width: 600, height: 340)]
     private let end = ISO8601DateFormatter().date(from: "2031-06-01T00:00:00Z")!
 
+    private struct PhaseSample {
+        let name: String
+        let phase: AllocationReview.Phase
+        let problem: String?
+    }
+
     func testEveryStateFitsInLightAndDark() async throws {
-        for (name, phase, problem) in try await phases() {
+        for sample in try await phases() {
+            let name = sample.name
             for size in sizes {
                 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-                    let content = AllocationContent(phase: phase, isWorking: false, problem: problem) { _ in }
+                    let content = AllocationContent(phase: sample.phase, isWorking: false, problem: sample.problem) { _ in }
                     let fitted = NSHostingController(rootView: content).sizeThatFits(in: size)
                     XCTAssertLessThanOrEqual(fitted.width, size.width + 0.5, "\(name) \(size)")
                     XCTAssertLessThanOrEqual(fitted.height, size.height, "\(name) \(size)")
@@ -36,7 +43,7 @@ final class AllocationReviewViewTests: XCTestCase {
         XCTAssertEqual(AllocationFormat.gib(132 << 30), "132 GiB")
     }
 
-    private func phases() async throws -> [(String, AllocationReview.Phase, String?)] {
+    private func phases() async throws -> [PhaseSample] {
         var counts = RunnerMix(macOS: 1, linux: 5)
         var capacity = capacity()
         let valid = ledger(linuxExtraWait: 0)
@@ -74,13 +81,13 @@ final class AllocationReviewViewTests: XCTestCase {
         XCTAssertNotNil({ if case let .advised(advice) = suggestion { advice.suggestion } else { nil } }())
         XCTAssertEqual(saved, .saved(RunnerMix(macOS: 2, linux: 4)))
         return [
-            ("insufficient", .advised(withheld), nil),
-            ("baseline-miss", .advised(full), nil),
-            ("suggestion", suggestion, nil),
-            ("review", review, nil),
-            ("review-blocked", blocked, nil),
-            ("save-failed", review, "The counts were not saved: synthetic failure"),
-            ("saved", saved, nil)
+            PhaseSample(name: "insufficient", phase: .advised(withheld), problem: nil),
+            PhaseSample(name: "baseline-miss", phase: .advised(full), problem: nil),
+            PhaseSample(name: "suggestion", phase: suggestion, problem: nil),
+            PhaseSample(name: "review", phase: review, problem: nil),
+            PhaseSample(name: "review-blocked", phase: blocked, problem: nil),
+            PhaseSample(name: "save-failed", phase: review, problem: "The counts were not saved: synthetic failure"),
+            PhaseSample(name: "saved", phase: saved, problem: nil)
         ]
     }
 
@@ -89,7 +96,8 @@ final class AllocationReviewViewTests: XCTestCase {
         let start = end.addingTimeInterval(-28 * 86_400)
         var ledger = JobHistoryLedger(host: "example-host", recordingSince: recordAvailability ? start.addingTimeInterval(-86_400) : end)
         for pool in RunnerPool.allCases where recordAvailability {
-            ledger.record(LifecycleRecord(date: start.addingTimeInterval(-3_600), pool: pool, event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")))
+            let started = VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")
+            ledger.record(LifecycleRecord(date: start.addingTimeInterval(-3_600), pool: pool, event: started))
         }
         var jobs: [JobRecord] = []
         var id = 0

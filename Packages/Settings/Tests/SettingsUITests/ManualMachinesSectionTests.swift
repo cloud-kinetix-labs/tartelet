@@ -3,6 +3,7 @@ import SettingsData
 @testable import SettingsUI
 import SwiftUI
 import VirtualMachineDomain
+import VirtualMachineTestSupport
 import XCTest
 
 /// Renders the Virtual Machines tab with synthetic manual machines and no GitHub account.
@@ -21,9 +22,9 @@ final class ManualMachinesSectionTests: XCTestCase {
         let suite = "ManualMachinesSectionTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let host = SyntheticManualHost()
+        let host = FakeManualHost.synthetic()
         let machines = ManualMachines(
-            host: host, store: MemoryManualStore(), admission: RefusingAdmission(),
+            host: host, store: FakeManualStore(), admission: FakeManualAdmission(refusal: [.memoryPressure(.warning)]),
             selectedLibrary: { "/Example/runners" }, reservedNames: { ["example-mac", "example-linux"] }
         )
         await machines.refresh()
@@ -47,17 +48,7 @@ final class ManualMachinesSectionTests: XCTestCase {
         XCTAssertNil(estimate.decision, "no guest count is invented without a template")
 
         for scenario in ["pools", "no-templates"] {
-            let store = AppStorageSettingsStore(userDefaults: defaults)
-            if scenario == "pools" {
-                store[pool: .macOS, \.virtualMachine] = .virtualMachine("example-mac")
-                store[pool: .linux, \.virtualMachine] = .virtualMachine("example-linux")
-                store[pool: .macOS, \.numberOfVirtualMachines] = 2
-                store[pool: .linux, \.numberOfVirtualMachines] = 4
-            } else {
-                store[pool: .macOS, \.virtualMachine] = .unknown
-                store[pool: .linux, \.virtualMachine] = .unknown
-                store.tartHomeFolderURL = URL(fileURLWithPath: "/Volumes/Example External Drive/Virtual Machines/Tartelet/tart-home")
-            }
+            let store = settingsStore(for: scenario, in: defaults)
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                 let view = VirtualMachineSettingsView(
                     settingsStore: store,
@@ -70,21 +61,14 @@ final class ManualMachinesSectionTests: XCTestCase {
                     manualMachines: machines
                 )
                 .environment(SyntheticHistory.make())
-                let name = "\(scenario)-\(appearance == .aqua ? "light" : "dark")"
-                let host = try await render(view, appearance: appearance)
-                XCTAssertEqual(host.bounds.size, NSSize(width: 650, height: 450))
-                try snapshot(host, named: "manual-vms-\(name)-top")
-                let scroll = try XCTUnwrap(scrollView(in: host))
-                let documentHeight = scroll.documentView?.bounds.height ?? 0
-                XCTAssertGreaterThan(documentHeight, scroll.contentView.bounds.height, "rows below the fold are reached by scrolling")
-                let flipped = scroll.documentView?.isFlipped ?? true
-                scroll.contentView.scroll(to: NSPoint(x: 0, y: flipped ? documentHeight - scroll.contentView.bounds.height : 0))
-                scroll.reflectScrolledClipView(scroll.contentView)
-                try await Task.sleep(for: .milliseconds(300))
-                try snapshot(host, named: "manual-vms-\(name)-scrolled")
+                try await snapshotTopAndScrolled(view, appearance: appearance, named: "manual-vms-\(scenario)-\(appearance == .aqua ? "light" : "dark")")
             }
         }
-        XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults)[pool: .linux, \.numberOfVirtualMachines], 4, "showing manual VMs changes no runner setting")
+        XCTAssertEqual(
+            AppStorageSettingsStore(userDefaults: defaults)[pool: .linux, \.numberOfVirtualMachines],
+            4,
+            "showing manual VMs changes no runner setting"
+        )
     }
 
     func testSummaryShowsTheHostAndAsksForATemplateWhenNoneIsReadable() {
@@ -93,10 +77,10 @@ final class ManualMachinesSectionTests: XCTestCase {
         var reading = CapacityEstimate.example.reading
         reading.templates = [:]
         // Below 1,000 GiB, so the expected text does not depend on the locale's grouping separator.
-        reading.snapshot.storage = reading.snapshot.storage.mapValues {
+        reading.snapshot.storage = reading.snapshot.storage.mapValues { location in
             StorageLocation(
-                volume: $0.volume,
-                container: $0.container,
+                volume: location.volume,
+                container: location.container,
                 containerFreeBytes: 900 * gib,
                 volumeAvailableBytes: 900 * gib
             )
@@ -139,6 +123,35 @@ final class ManualMachinesSectionTests: XCTestCase {
 }
 
 private extension ManualMachinesSectionTests {
+    func settingsStore(for scenario: String, in defaults: UserDefaults) -> AppStorageSettingsStore {
+        let store = AppStorageSettingsStore(userDefaults: defaults)
+        if scenario == "pools" {
+            store[pool: .macOS, \.virtualMachine] = .virtualMachine("example-mac")
+            store[pool: .linux, \.virtualMachine] = .virtualMachine("example-linux")
+            store[pool: .macOS, \.numberOfVirtualMachines] = 2
+            store[pool: .linux, \.numberOfVirtualMachines] = 4
+        } else {
+            store[pool: .macOS, \.virtualMachine] = .unknown
+            store[pool: .linux, \.virtualMachine] = .unknown
+            store.tartHomeFolderURL = URL(fileURLWithPath: "/Volumes/Example External Drive/Virtual Machines/Tartelet/tart-home")
+        }
+        return store
+    }
+
+    func snapshotTopAndScrolled(_ view: some View, appearance: NSAppearance.Name, named name: String) async throws {
+        let host = try await render(view, appearance: appearance)
+        XCTAssertEqual(host.bounds.size, NSSize(width: 650, height: 450))
+        try snapshot(host, named: "\(name)-top")
+        let scroll = try XCTUnwrap(scrollView(in: host))
+        let documentHeight = scroll.documentView?.bounds.height ?? 0
+        XCTAssertGreaterThan(documentHeight, scroll.contentView.bounds.height, "rows below the fold are reached by scrolling")
+        let flipped = scroll.documentView?.isFlipped ?? true
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: flipped ? documentHeight - scroll.contentView.bounds.height : 0))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        try await Task.sleep(for: .milliseconds(300))
+        try snapshot(host, named: "\(name)-scrolled")
+    }
+
     /// A real 650 × 450 window. Waits with Task.sleep, not RunLoop.run, so main-actor tasks such as the estimate settle.
     func render(_ view: some View, appearance: NSAppearance.Name) async throws -> NSView {
         let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
@@ -170,53 +183,21 @@ private extension ManualMachinesSectionTests {
     }
 }
 
-@MainActor
-private final class SyntheticManualHost: ManualMachineHost {
-    var libraries: [String: [String: TartMachineState]] = [
-        "/Example/runners": ["example-mac": .stopped, "example-linux": .stopped, "linux-base": .stopped],
-        "/Example/qa": ["qa-desk-1": .running, "qa-desk-2": .stopped],
-        "/Example/offline": ["old-desk": .stopped]
-    ]
-
-    func machines(inLibrary library: String) async throws -> [String: TartMachineState] {
-        guard let machines = libraries[library] else {
-            throw ManualMachineError.libraryUnavailable(library)
-        }
-        return machines
+extension FakeManualHost {
+    /// Two pools' templates, a QA library with one running desk, an offline library and a QEMU desktop.
+    static func synthetic() -> FakeManualHost {
+        let host = FakeManualHost()
+        host.libraries = [
+            "/Example/runners": ["example-mac": .stopped, "example-linux": .stopped, "linux-base": .stopped],
+            "/Example/qa": ["qa-desk-1": .running, "qa-desk-2": .stopped],
+            "/Example/offline": ["old-desk": .stopped]
+        ]
+        host.running = [ManualMachineID(library: "/Example/qa", name: "qa-desk-1"), ManualMachineID(library: "/Example/qa", name: "qa-desk-2")]
+        host.otherGuests = [RunningGuest(vmDirectory: "process 1", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 << 30), displayName: "Desktop")]
+        let linux = GuestSpec(os: .linux, cpuCount: 4, memoryBytes: 8 << 30)
+        host.specs = ["example-linux": linux, "linux-base": linux, "dev-linux": linux]
+        return host
     }
-
-    func spec(of id: ManualMachineID) async throws -> GuestSpec {
-        id.name.contains("linux") ? GuestSpec(os: .linux, cpuCount: 4, memoryBytes: 8 << 30) : GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30)
-    }
-
-    func runningGuests() async -> (tart: [ManualMachineID], other: [RunningGuest]) {
-        (
-            [ManualMachineID(library: "/Example/qa", name: "qa-desk-1"), ManualMachineID(library: "/Example/qa", name: "qa-desk-2")],
-            [RunningGuest(vmDirectory: "process 1", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 << 30), displayName: "Desktop")]
-        )
-    }
-
-    func clone(_ source: String, as id: ManualMachineID) async throws {
-        libraries[id.library]?[id.name] = .stopped
-    }
-
-    func launch(_ id: ManualMachineID) async throws -> ManualLaunch { throw ManualMachineError.unavailable("synthetic") }
-    func requestShutdown(_ id: ManualMachineID, os: GuestOS?) async throws {}
-    func bringForward(_ id: ManualMachineID) async throws {}
-}
-
-final class MemoryManualStore: ManualMachineStore, @unchecked Sendable {
-    var list = ManualMachineList()
-    func load() throws -> ManualMachineList { list }
-    func save(_ list: ManualMachineList) throws { self.list = list }
-}
-
-final class RefusingAdmission: ManualMachineAdmission, @unchecked Sendable {
-    func admitNow(slot: String, template: String) async throws -> AdmissionClaim {
-        throw CapacityRefusal(reasons: [.memoryPressure(.warning)])
-    }
-
-    func release(_ claim: AdmissionClaim) async {}
 }
 
 private struct Names: VirtualMachineSourceNameRepository {
@@ -225,20 +206,15 @@ private struct Names: VirtualMachineSourceNameRepository {
     }
 }
 
-@MainActor
-final class EmptyManualHost: ManualMachineHost {
-    func machines(inLibrary library: String) async throws -> [String: TartMachineState] { [:] }
-    func spec(of id: ManualMachineID) async throws -> GuestSpec { GuestSpec(os: .linux, cpuCount: 1, memoryBytes: 1 << 30) }
-    func runningGuests() async -> (tart: [ManualMachineID], other: [RunningGuest]) { ([], []) }
-    func clone(_ source: String, as id: ManualMachineID) async throws {}
-    func launch(_ id: ManualMachineID) async throws -> ManualLaunch { throw ManualMachineError.unavailable("synthetic") }
-    func requestShutdown(_ id: ManualMachineID, os: GuestOS?) async throws {}
-    func bringForward(_ id: ManualMachineID) async throws {}
-}
-
 extension ManualMachines {
     @MainActor
     static func none() -> ManualMachines {
-        ManualMachines(host: EmptyManualHost(), store: MemoryManualStore(), admission: RefusingAdmission(), selectedLibrary: { "/Example/runners" }, reservedNames: { [] })
+        ManualMachines(
+            host: FakeManualHost(),
+            store: FakeManualStore(),
+            admission: FakeManualAdmission(),
+            selectedLibrary: { "/Example/runners" },
+            reservedNames: { [] }
+        )
     }
 }

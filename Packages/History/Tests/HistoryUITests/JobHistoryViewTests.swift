@@ -67,6 +67,46 @@ final class JobHistoryViewTests: XCTestCase {
     private func syntheticLedger(now: Date) -> JobHistoryLedger {
         let start = now.addingTimeInterval(-14 * 86_400)
         var ledger = JobHistoryLedger(host: "example-host", recordingSince: start)
+        let jobs = syntheticJobs(from: start)
+        ledger.upsert(jobs)
+        for pool in RunnerPool.allCases {
+            ledger.record(LifecycleRecord(date: start, pool: pool, event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")))
+        }
+        for job in jobs where job.ranHere {
+            let slot = "guest-\(job.jobID)"
+            let exited = job.completedAt ?? job.createdAt
+            for (kind, date) in [
+                (VirtualMachineLifecycleEvent.Kind.admitted, job.createdAt.addingTimeInterval(-40)),
+                (.started, job.createdAt),
+                (.runnerLaunched, job.createdAt.addingTimeInterval(Double(30 + job.jobID % 20))),
+                (.exited, exited),
+                (.deleted, exited.addingTimeInterval(12))
+            ] {
+                let event = VirtualMachineLifecycleEvent(kind: kind, slot: slot, template: "template")
+                ledger.record(LifecycleRecord(date: date, pool: job.pool ?? .linux, event: event))
+            }
+        }
+        for hour in 0 ..< 14 * 24 where hour % 5 == 0 {
+            ledger.recordResources(
+                ResourceSample(
+                    pressure: hour % 45 == 0 ? .warning : .normal,
+                    swapUsedBytes: UInt64(hour % 7) << 29,
+                    cloneGrowthBytes: [.macOS: UInt64(8 + hour % 9) << 30, .linux: UInt64(3 + hour % 5) << 30],
+                    unmeasuredClones: 0
+                ),
+                at: start.addingTimeInterval(Double(hour) * 3_600)
+            )
+        }
+        ledger.apply(JobImport(
+            date: now,
+            jobs: [],
+            covered: ["example-org/app": DateInterval(start: start, end: now)],
+            outcome: .complete
+        ))
+        return ledger
+    }
+
+    private func syntheticJobs(from start: Date) -> [JobRecord] {
         var jobs: [JobRecord] = []
         for index in 0 ..< 400 {
             let created = start.addingTimeInterval(Double(index) * 3_000)
@@ -89,41 +129,7 @@ final class JobHistoryViewTests: XCTestCase {
                 runnerName: "\(pool.rawValue)-runner \(index % 4 + 1)"
             ))
         }
-        ledger.upsert(jobs)
-        for pool in RunnerPool.allCases {
-            ledger.record(LifecycleRecord(date: start, pool: pool, event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")))
-        }
-        for job in jobs where job.ranHere {
-            let slot = "guest-\(job.jobID)"
-            let exited = job.completedAt ?? job.createdAt
-            for (kind, date) in [
-                (VirtualMachineLifecycleEvent.Kind.admitted, job.createdAt.addingTimeInterval(-40)),
-                (.started, job.createdAt),
-                (.runnerLaunched, job.createdAt.addingTimeInterval(Double(30 + job.jobID % 20))),
-                (.exited, exited),
-                (.deleted, exited.addingTimeInterval(12))
-            ] {
-                ledger.record(LifecycleRecord(date: date, pool: job.pool ?? .linux, event: VirtualMachineLifecycleEvent(kind: kind, slot: slot, template: "template")))
-            }
-        }
-        for hour in 0 ..< 14 * 24 where hour % 5 == 0 {
-            ledger.recordResources(
-                ResourceSample(
-                    pressure: hour % 45 == 0 ? .warning : .normal,
-                    swapUsedBytes: UInt64(hour % 7) << 29,
-                    cloneGrowthBytes: [.macOS: UInt64(8 + hour % 9) << 30, .linux: UInt64(3 + hour % 5) << 30],
-                    unmeasuredClones: 0
-                ),
-                at: start.addingTimeInterval(Double(hour) * 3_600)
-            )
-        }
-        ledger.apply(JobImport(
-            date: now,
-            jobs: [],
-            covered: ["example-org/app": DateInterval(start: start, end: now)],
-            outcome: .complete
-        ))
-        return ledger
+        return jobs
     }
 
     private func snapshot(_ view: NSView, named name: String) throws {

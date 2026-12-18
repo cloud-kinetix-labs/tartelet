@@ -11,8 +11,14 @@ final class AllocationCapacityTests: XCTestCase {
         let current = capacity.fit(RunnerMix(macOS: 1, linux: 5))
         let proposed = capacity.fit(RunnerMix(macOS: 2, linux: 4))
 
-        XCTAssertEqual(current.requirements, MixRequirements(cpuCores: 13, memoryBytes: 24 * gib, virtualMachineStorageBytes: 120 * gib, startupStorageBytes: 28 * gib))
-        XCTAssertEqual(proposed.requirements, MixRequirements(cpuCores: 14, memoryBytes: 24 * gib, virtualMachineStorageBytes: 132 * gib, startupStorageBytes: 28 * gib))
+        XCTAssertEqual(
+            current.requirements,
+            MixRequirements(cpuCores: 13, memoryBytes: 24 * gib, virtualMachineStorageBytes: 120 * gib, startupStorageBytes: 28 * gib)
+        )
+        XCTAssertEqual(
+            proposed.requirements,
+            MixRequirements(cpuCores: 14, memoryBytes: 24 * gib, virtualMachineStorageBytes: 132 * gib, startupStorageBytes: 28 * gib)
+        )
         XCTAssertTrue(current.fits)
         XCTAssertTrue(proposed.fits)
     }
@@ -30,8 +36,10 @@ final class AllocationCapacityTests: XCTestCase {
     }
 
     func testRunningManagedGuestsAreChargedOnce() {
-        let committed = (1 ... 5).map { ManagedGuest(name: "linux-\($0)", spec: SyntheticHistory.linuxTemplate) } + [ManagedGuest(name: "mac-1", spec: SyntheticHistory.macTemplate)]
-        let running = SyntheticHistory.capacity(guests: .known(committed.map { RunningGuest(vmDirectory: "/vms/" + $0.name, spec: $0.spec) }), committed: committed)
+        let committed = (1 ... 5).map { ManagedGuest(name: "linux-\($0)", spec: SyntheticHistory.linuxTemplate) }
+            + [ManagedGuest(name: "mac-1", spec: SyntheticHistory.macTemplate)]
+        let guests = committed.map { RunningGuest(vmDirectory: "/vms/" + $0.name, spec: $0.spec) }
+        let running = SyntheticHistory.capacity(guests: .known(guests), committed: committed)
 
         let fit = running.fit(RunnerMix(macOS: 2, linux: 4))
 
