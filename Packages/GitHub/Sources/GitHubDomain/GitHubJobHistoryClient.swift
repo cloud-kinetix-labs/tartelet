@@ -44,6 +44,7 @@ public struct GitHubPage<Item: Sendable>: Sendable {
 public enum GitHubJobHistoryError: LocalizedError, Equatable {
     case permissionNotGranted
     case repositoryNotFound(String)
+    case rateLimited
 
     public var errorDescription: String? {
         switch self {
@@ -51,6 +52,8 @@ public enum GitHubJobHistoryError: LocalizedError, Equatable {
             "The GitHub app is not allowed to read Actions"
         case let .repositoryNotFound(repository):
             "\(repository) was not found"
+        case .rateLimited:
+            "GitHub's rate limit was reached; try again later"
         }
     }
 }
