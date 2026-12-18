@@ -93,7 +93,15 @@ final class SlotRig {
         unlink(socket)
     }
 
-    /// Runs `tartelet` as an operator would, off the main actor the app's handler needs.
+    /// Runs `tartelet` as an operator would. The command blocks while it waits, as its own process does, so it runs on a
+    /// GCD thread: on the concurrency pool it would starve the app's reads on a runner with few cores.
+    nonisolated static func blocking(_ client: ControlClient, _ argv: [String]) async -> ControlClientResult {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: client.run(argv))
+            }
+        }
+    }
     func run(_ argv: String..., pollInterval: Duration = .milliseconds(20)) async throws -> Reply {
         try await run(argv, pollInterval: pollInterval)
     }
@@ -101,7 +109,7 @@ final class SlotRig {
     func run(_ argv: [String], pollInterval: Duration = .milliseconds(20)) async throws -> Reply {
         var client = ControlClient(socketPath: socket, version: .init(version: "1.0", build: "7"), timeout: .seconds(10))
         client.pollInterval = pollInterval
-        let result = await Task.detached { [client] in client.run(argv) }.value
+        let result = await Self.blocking(client, argv)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any], result.stdout)
         XCTAssertEqual(json["exit"] as? Int, Int(result.exit), "the JSON's exit is the command's exit")
         return Reply(exit: result.exit, json: json)

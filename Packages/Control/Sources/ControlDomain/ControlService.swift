@@ -6,9 +6,9 @@ import SettingsDomain
 import VirtualMachineDomain
 
 /// Runs each command through the objects the Settings window and the menu bar use, and answers in JSON.
-/// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do. Nothing here
-/// saves a setting. `vm list` runs the same discovery the Settings window runs, which can add running guests from
-/// other libraries to the saved list.
+/// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do, and the slots
+/// writes, which change only the Slots folder. Nothing here saves a setting. `vm list` and every slots command run the
+/// same discovery the Settings window runs, which can add running guests from other libraries to the saved list.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo

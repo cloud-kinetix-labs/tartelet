@@ -134,7 +134,7 @@ final class SlotCarryOutScenarioTests: XCTestCase {
             unlink(silent)
         }
         let client = ControlClient(socketPath: silent, version: .init(version: "1.0", build: "7"), timeout: .milliseconds(300))
-        let unanswered = await Task.detached { client.run(["slots", "use", "runner-plus-qa", "--wait", "1"]) }.value
+        let unanswered = await SlotRig.blocking(client, ["slots", "use", "runner-plus-qa", "--wait", "1"])
         XCTAssertEqual(unanswered.exit, 75)
         XCTAssertTrue(unanswered.stdout.contains(#""code":"timed-out""#))
     }
