@@ -98,6 +98,15 @@ final class ControlSocketTests: XCTestCase {
         XCTAssertNil(versions["appProblem"])
     }
 
+    func testVersionReportsTheAppsErrorAsItsProblem() async throws {
+        XCTAssertEqual(server(handle: { _ in ControlJSON.failure(.refused, code: "unavailable", message: "The app is shutting down") }).start(), .listening)
+        let version = await run("version")
+        XCTAssertEqual(version.exit, 0)
+        let versions = try XCTUnwrap(try json(version.stdout)["result"] as? [String: Any])
+        XCTAssertNil(versions["app"])
+        XCTAssertEqual(versions["appProblem"] as? String, "The app is shutting down")
+    }
+
     func testAnotherUsersConnectionIsRefused() async throws {
         XCTAssertEqual(server(peerUID: { _ in getuid() + 1 }).start(), .listening)
         let result = await run("status")

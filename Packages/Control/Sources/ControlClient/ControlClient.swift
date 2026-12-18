@@ -81,7 +81,9 @@ private extension ControlClient {
         var result = Versions(cli: version, protocol: ControlRequest.currentProtocol)
         switch exchange(ControlRequest(argv: ["version"])) {
         case let .reply(data):
-            result.app = (try? JSONDecoder().decode(AppOnly.self, from: data))?.app
+            let reply = try? JSONDecoder().decode(AppOnly.self, from: data)
+            result.app = reply?.app
+            result.appProblem = reply?.error?.message
         case let .failure(_, _, message):
             result.appProblem = message
         }
@@ -90,6 +92,7 @@ private extension ControlClient {
 
     struct AppOnly: Decodable {
         var app: ControlAppInfo?
+        var error: ControlFailure?
     }
 
     func forward(_ argv: [String]) -> ControlClientResult {
