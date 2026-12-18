@@ -97,7 +97,6 @@ struct SampleFixture: Decodable {
     }
 
     struct Job: Decodable {
-        // swiftlint:disable identifier_name
         let id: Int
         let run_id: Int
         let run_attempt: Int
@@ -108,7 +107,6 @@ struct SampleFixture: Decodable {
         let completed_at: String?
         let labels: [String]
         let runner_name: String?
-        // swiftlint:enable identifier_name
     }
 
     let repository: String

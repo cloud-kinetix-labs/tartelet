@@ -73,10 +73,10 @@ struct GitHubRunnerSettingsView<SettingsStoreType: SettingsStore & Observable>: 
 
     private var githubRunnerNamePrompt: String {
         switch settingsStore[pool: pool, \.virtualMachine] {
-            case .unknown:
-                return L10n.Settings.GithubRunner.Name.prompt
-            case .virtualMachine(let name):
-                return name
+        case .unknown:
+            return L10n.Settings.GithubRunner.Name.prompt
+        case .virtualMachine(let name):
+            return name
         }
     }
 }
