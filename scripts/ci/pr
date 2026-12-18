@@ -1,0 +1,210 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Runs a pull request's checks on this Mac: the PR head merged onto its base, in a detached worktree that is
+# removed on exit (never the working tree you are in). A full run switches the PR to local mode (the `ci:local`
+# label, cancelling its in-flight remote runs for that head) and signs off: one `signoff/<step>` commit status per
+# step on the head commit, and one PR comment that a rerun edits in place.
+#
+# Usage: scripts/ci/pr [PR] [--only step,...] [--list] [--no-signoff]
+#   PR defaults to the pull request of the current branch. --only runs a subset and never signs off.
+require 'optparse'
+require 'open3'
+require 'time'
+require_relative 'lib'
+
+module LocalPR
+  ROOT = File.expand_path('../..', __dir__)
+  LABEL = 'ci:local'
+  MARKER = '<!-- tartelet-ci-local-signoff -->'
+  ACTIVE_RUN_STATES = %w[queued in_progress waiting requested pending].freeze
+
+  module_function
+
+  def sh(*cmd, chdir: ROOT, allow_fail: false, input: nil)
+    out, err, status = Open3.capture3(*cmd, chdir: chdir, stdin_data: input)
+    raise CI::Error, "`#{cmd.join(' ')}` failed: #{(err.strip.empty? ? out : err).strip}" unless status.success? || allow_fail
+
+    out.strip
+  end
+
+  def gh_json(*args, input: nil)
+    JSON.parse(sh('gh', *args, input: input))
+  end
+
+  def short(sha)
+    sha[0, 7]
+  end
+
+  def main(argv)
+    options = {}
+    OptionParser.new do |o|
+      o.banner = 'Usage: scripts/ci/pr [PR] [--only step,...] [--list] [--no-signoff]'
+      o.on('--only STEPS', Array, 'Run only these steps (no signoff)') { |v| options[:only] = v }
+      o.on('--list', 'Print the steps and exit') { options[:list] = true }
+      o.on('--no-signoff', 'Run every step but post nothing and leave the label alone') { options[:no_signoff] = true }
+    end.parse!(argv)
+    return system(File.join(ROOT, 'scripts/ci/run'), '--list', chdir: ROOT) ? 0 : 1 if options[:list]
+    raise CI::Error, "expected at most one PR number, got: #{argv.join(' ')}" if argv.size > 1
+
+    number = argv.first || sh('gh', 'pr', 'view', '--json', 'number', '-q', '.number')
+    pr = gh_json('pr', 'view', number.to_s, '--json', 'number,url,state,headRefOid,headRefName,baseRefName')
+    raise CI::Error, "PR ##{pr['number']} is #{pr['state']}" unless pr['state'] == 'OPEN'
+
+    run(pr, options)
+  end
+
+  def run(pr, options)
+    tag = "pr-#{pr['number']}-#{Process.pid}"
+    refs = { head: "refs/ci-local/#{tag}/head", base: "refs/ci-local/#{tag}/base" }
+    common = sh('git', 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    worktree = File.join(File.dirname(common), '.worktrees', "ci-local-#{tag}")
+    puts "Fetching PR ##{pr['number']} (#{pr['headRefName']} → #{pr['baseRefName']})"
+    sh('git', 'fetch', '--no-tags', '--quiet', 'origin',
+       "+refs/pull/#{pr['number']}/head:#{refs[:head]}", "+refs/heads/#{pr['baseRefName']}:#{refs[:base]}")
+    head = sh('git', 'rev-parse', refs[:head])
+    base = sh('git', 'rev-parse', refs[:base])
+    unless head == pr['headRefOid']
+      raise CI::Error, "GitHub says the head is #{short(pr['headRefOid'])} but #{short(head)} was fetched; retry"
+    end
+
+    sh('git', 'worktree', 'add', '--quiet', '--detach', worktree, base)
+    merge(worktree, head, base, pr)
+    sh('git', 'submodule', 'update', '--init', '--recursive', '--quiet', chdir: worktree) if File.file?(File.join(worktree, '.gitmodules'))
+
+    own_list = !File.file?(File.join(worktree, CI::LIST_PATH))
+    signoff = options[:only].nil? && !options[:no_signoff]
+    if own_list
+      raise CI::Error, "PR ##{pr['number']} carries no #{CI::LIST_PATH}, so it cannot be signed off; use --only or --no-signoff" if signoff
+
+      puts "PR ##{pr['number']} has no #{CI::LIST_PATH}: using this checkout's list and runner"
+    end
+    switch_to_local(pr, head) if signoff
+
+    results_path = File.join(Dir.mktmpdir('ci-local-results-'), 'results.json')
+    runner = own_list ? File.join(ROOT, 'scripts/ci/run') : File.join(worktree, 'scripts/ci/run')
+    args = ['--results', results_path]
+    args += ['--list-file', File.join(ROOT, CI::LIST_PATH)] if own_list
+    args += ['--only', options[:only].join(',')] if options[:only]
+    started = Time.now.utc
+    system(runner, *args, chdir: worktree)
+    code = $?.exitstatus || 1
+    raise CI::Error, 'the runner stopped before any step ran (see above)' unless File.file?(results_path)
+
+    results = JSON.parse(File.read(results_path))
+    return 3 unless results['mismatches'].empty?
+
+    if signoff
+      list = CI::List.load(File.join(worktree, CI::LIST_PATH))
+      post_signoff(pr, head, base, results, list, started)
+    else
+      puts "\nNo signoff posted (#{options[:only] ? '--only' : '--no-signoff'})."
+    end
+    code
+  ensure
+    if worktree && File.directory?(worktree)
+      sh('git', 'worktree', 'remove', '--force', worktree, allow_fail: true)
+      FileUtils.rm_rf(worktree)
+      sh('git', 'worktree', 'prune', allow_fail: true)
+    end
+    refs&.each_value { |ref| sh('git', 'update-ref', '-d', ref, allow_fail: true) }
+  end
+
+  def merge(worktree, head, base, pr)
+    _, err, status = Open3.capture3('git', '-c', 'user.name=ci-local', '-c', 'user.email=ci-local@localhost',
+                                    'merge', '--no-ff', '--no-edit', '--quiet', head, chdir: worktree)
+    return if status.success?
+
+    conflicts = sh('git', 'diff', '--name-only', '--diff-filter=U', chdir: worktree, allow_fail: true)
+    detail = conflicts.empty? ? err.strip : "conflicts in:\n#{conflicts}"
+    raise CI::Error, "#{short(head)} does not merge cleanly onto #{pr['baseRefName']} @ #{short(base)}; #{detail}"
+  end
+
+  # Cancels first, so the run the label event starts (all jobs skipped) is not among those cancelled.
+  def switch_to_local(pr, head)
+    runs = gh_json('run', 'list', '--commit', head, '--limit', '100', '--json', 'databaseId,status,event,workflowName')
+    runs.select { |r| r['event'] == 'pull_request' && ACTIVE_RUN_STATES.include?(r['status']) }.each do |r|
+      puts "Cancelling remote run #{r['databaseId']} (#{r['workflowName']}, #{r['status']})"
+      sh('gh', 'run', 'cancel', r['databaseId'].to_s, allow_fail: true)
+    end
+    sh('gh', 'label', 'create', LABEL, '--color', '5319e7',
+       '--description', 'PR checks run locally (scripts/ci/pr); remote PR jobs skip', allow_fail: true)
+    sh('gh', 'pr', 'edit', pr['number'].to_s, '--add-label', LABEL)
+    puts "Labelled PR ##{pr['number']} #{LABEL}: its remote PR jobs now skip"
+  end
+
+  def post_signoff(pr, head, base, results, list, started)
+    body = comment_body(pr, head, base, results, list, started)
+    existing = sh('gh', 'api', '--paginate', "repos/{owner}/{repo}/issues/#{pr['number']}/comments",
+                  '--jq', ".[] | select(.body | startswith(\"#{MARKER}\")) | .id").lines.map(&:strip).reject(&:empty?)
+    payload = JSON.generate('body' => body)
+    comment = if existing.empty?
+                gh_json('api', '-X', 'POST', "repos/{owner}/{repo}/issues/#{pr['number']}/comments", '--input', '-', input: payload)
+              else
+                gh_json('api', '-X', 'PATCH', "repos/{owner}/{repo}/issues/comments/#{existing.first}", '--input', '-', input: payload)
+              end
+    puts "\n#{existing.empty? ? 'Posted' : 'Updated'} signoff comment: #{comment['html_url']}"
+    results['steps'].each do |step|
+      state = step['status'] == 'pass' ? 'success' : 'failure'
+      verb = { 'pass' => 'passed', 'fail' => 'FAILED', 'timeout' => 'TIMED OUT' }.fetch(step['status'])
+      description = "#{verb} in #{CI.format_duration(step['seconds'])} on #{host}, merged onto base #{short(base)}"
+      sh('gh', 'api', '-X', 'POST', "repos/{owner}/{repo}/statuses/#{head}", '-f', "state=#{state}",
+         '-f', "context=signoff/#{step['name']}", '-f', "description=#{description[0, 140]}", '-f', "target_url=#{comment['html_url']}")
+      puts "  signoff/#{step['name']}: #{state}"
+    end
+  end
+
+  def host
+    @host ||= sh('scutil', '--get', 'LocalHostName', allow_fail: true).then { |h| h.empty? ? sh('hostname', '-s') : h }
+  end
+
+  def comment_body(pr, head, base, results, list, started)
+    steps = results['steps']
+    failed = steps.reject { |s| s['status'] == 'pass' }
+    icon = { 'pass' => '✅', 'fail' => '❌', 'timeout' => '⏱️' }
+    headline = failed.empty? ? '✅ all steps passed' : "❌ failed: #{failed.map { |s| s['name'] }.join(', ')}"
+    macos = sh('sw_vers', '-productVersion', allow_fail: true)
+    lines = [
+      MARKER,
+      "## Local CI signoff: #{headline}",
+      '',
+      "Ran on **#{host}** (macOS #{macos}), started #{started.strftime('%Y-%m-%d %H:%M UTC')}, " \
+      "#{CI.format_duration(results['total_seconds'])} in all, by `scripts/ci/pr`.",
+      "Tested head `#{short(head)}` merged onto base `#{pr['baseRefName']}` @ `#{short(base)}`, " \
+      "the same merge GitHub's `pull_request` checkout tests. Statuses: `signoff/<step>` on `#{short(head)}`.",
+      '',
+      '| Step | Result | Time | Limit |',
+      '|---|---|---|---|'
+    ]
+    steps.each do |s|
+      lines << "| `#{s['name']}` | #{icon.fetch(s['status'])} #{s['status']} | #{CI.format_duration(s['seconds'])} | " \
+               "#{CI.format_duration(s['timeout_minutes'] * 60)} |"
+    end
+    failed.each do |s|
+      lines += ['', "<details><summary>#{icon.fetch(s['status'])} #{s['name']}: last #{CI::TAIL_LINES} lines</summary>", '',
+                '````text', s['tail'].to_s, '````', '</details>']
+    end
+    lines += ['', '**Not run locally**']
+    lines += list.not_mirrored.map { |d| "- `#{d['step']}`: #{d['reason']}" }
+    lines += ['', '**Toolchain** (pinned versions were checked before any step ran)', '', '| Tool | Here | Workflows |', '|---|---|---|']
+    results['toolchain'].each do |t|
+      remote = t['pinned'] ? "pinned #{t['pinned']}" : "not pinned: #{t['unpinned']}"
+      lines << "| #{t['name']} | #{t['version'] || 'not found'} | #{remote} |"
+    end
+    lines + ['', '---',
+             '<sub>Honour-based: these results come from the poster’s own Mac, and GitHub Free enforces no required check, ' \
+             'so this signoff neither blocks nor permits a merge by itself. Rerunning `scripts/ci/pr` updates this comment; ' \
+             "removing the `#{LABEL}` label brings the remote PR jobs back.</sub>"]
+          .then { |all| all.join("\n") }
+  end
+end
+
+begin
+  exit LocalPR.main(ARGV)
+rescue CI::Error => e
+  warn "error: #{e.message}"
+  exit 2
+rescue Interrupt
+  warn 'interrupted'
+  exit 130
+end
