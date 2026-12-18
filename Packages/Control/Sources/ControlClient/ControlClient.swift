@@ -138,7 +138,8 @@ private extension ControlClient {
             return .failure(.timedOut, code: "timed-out", message: """
             Tartelet did not answer within \(timeout.components.seconds) s. It is most likely waiting on a macOS prompt on its screen: \
             a Keychain access request (status reads the Keychain) or a Files & Folders permission for a Tart library. \
-            Unlock the Mac and answer the prompt, then run the command again.
+            Unlock the Mac and answer the prompt. The app goes on with the request, so it may still complete: \
+            check the app's state before running the command again.
             """)
         case .tooLarge:
             return .failure(.internalError, code: "internal", message: "The app's reply was too large")

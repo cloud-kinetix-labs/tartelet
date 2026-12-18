@@ -145,6 +145,7 @@ final class ControlSocketTests: XCTestCase {
         let result = await run("status", timeout: .milliseconds(300))
         XCTAssertEqual(result.exit, 75)
         XCTAssertTrue(result.stderr.contains("Keychain"))
+        XCTAssertTrue(result.stderr.contains("may still complete"), "the app keeps working on a request the command stopped waiting for")
     }
 
     func testTheCommandFindsTheSocketOfTheAppItShipsIn() async throws {
