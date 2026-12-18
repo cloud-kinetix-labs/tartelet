@@ -470,8 +470,8 @@ internal enum L10n {
       internal static let openHelp = L10n.tr("Localizable", "settings.manual.open_help", fallback: "Brings this VM's existing window forward. It does not start, adopt or change the VM.")
       /// Start
       internal static let start = L10n.tr("Localizable", "settings.manual.start", fallback: "Start")
-      /// Starts this persistent copy after a capacity check. External VMs are only started by their own controller.
-      internal static let startHelp = L10n.tr("Localizable", "settings.manual.start_help", fallback: "Starts this persistent copy after a capacity check. External VMs are only started by their own controller.")
+      /// Starts this VM after a capacity check. External VMs are only started by their own controller.
+      internal static let startHelp = L10n.tr("Localizable", "settings.manual.start_help", fallback: "Starts this VM after a capacity check. External VMs are only started by their own controller.")
       /// Shut Down
       internal static let shutDown = L10n.tr("Localizable", "settings.manual.shut_down", fallback: "Shut Down")
       /// Remove from List
@@ -482,6 +482,8 @@ internal enum L10n {
       internal static let external = L10n.tr("Localizable", "settings.manual.external", fallback: "External controller")
       /// Persistent copy
       internal static let persistent = L10n.tr("Localizable", "settings.manual.persistent", fallback: "Persistent copy")
+      /// Launcher VM
+      internal static let launcher = L10n.tr("Localizable", "settings.manual.launcher", fallback: "Launcher VM")
       /// Outside Tart · read-only
       internal static let outsideTart = L10n.tr("Localizable", "settings.manual.outside_tart", fallback: "Outside Tart · read-only")
       /// Running
@@ -516,6 +518,18 @@ internal enum L10n {
       internal static let reference = L10n.tr("Localizable", "settings.manual.sheet.reference", fallback: "Existing VM")
       /// Persistent copy
       internal static let copy = L10n.tr("Localizable", "settings.manual.sheet.copy", fallback: "Persistent copy")
+      /// Run by another tool
+      internal static let launcherSource = L10n.tr("Localizable", "settings.manual.sheet.launcher", fallback: "Run by another tool")
+      /// Start command
+      internal static let launcherStart = L10n.tr("Localizable", "settings.manual.sheet.launcher_start", fallback: "Start command")
+      /// Stop command
+      internal static let launcherStop = L10n.tr("Localizable", "settings.manual.sheet.launcher_stop", fallback: "Stop command")
+      /// Status command
+      internal static let launcherStatus = L10n.tr("Localizable", "settings.manual.sheet.launcher_status", fallback: "Status command")
+      /// CPUs
+      internal static let launcherCPUs = L10n.tr("Localizable", "settings.manual.sheet.launcher_cpus", fallback: "CPUs")
+      /// Memory (GiB)
+      internal static let launcherMemory = L10n.tr("Localizable", "settings.manual.sheet.launcher_memory", fallback: "Memory (GiB)")
       /// Tart library
       internal static let library = L10n.tr("Localizable", "settings.manual.sheet.library", fallback: "Tart library")
       /// Choose…
@@ -536,6 +550,8 @@ internal enum L10n {
       internal static let referenceFooter = L10n.tr("Localizable", "settings.manual.sheet.reference_footer", fallback: "Its own controller keeps starting and stopping it. Tartelet shows its state and opens its window.")
       /// Creates one stopped copy in the selected library. The template is not changed. No GitHub setup, runner, labels or hooks.
       internal static let copyFooter = L10n.tr("Localizable", "settings.manual.sheet.copy_footer", fallback: "Creates one stopped copy in the selected library. The template is not changed. No GitHub setup, runner, labels or hooks.")
+      /// Tartelet runs these commands as you, in a shell. The status command prints running or stopped as its first word. Start checks that the host has room for the CPUs and memory above first. Shut Down runs the stop command and never ends the VM itself.
+      internal static let launcherFooter = L10n.tr("Localizable", "settings.manual.sheet.launcher_footer", fallback: "Tartelet runs these commands as you, in a shell. The status command prints running or stopped as its first word. Start checks that the host has room for the CPUs and memory above first. Shut Down runs the stop command and never ends the VM itself.")
       /// No VMs in this library
       internal static let noMachines = L10n.tr("Localizable", "settings.manual.sheet.no_machines", fallback: "No VMs in this library")
       /// %@ is still running. The shutdown request was delivered; nothing was forced.

@@ -178,12 +178,13 @@
 "settings.manual.open" = "Show Window";
 "settings.manual.open_help" = "Brings this VM's existing window forward. It does not start, adopt or change the VM.";
 "settings.manual.start" = "Start";
-"settings.manual.start_help" = "Starts this persistent copy after a capacity check. External VMs are only started by their own controller.";
+"settings.manual.start_help" = "Starts this VM after a capacity check. External VMs are only started by their own controller.";
 "settings.manual.shut_down" = "Shut Down";
 "settings.manual.remove" = "Remove from List";
 "settings.manual.more" = "More";
 "settings.manual.external" = "External controller";
 "settings.manual.persistent" = "Persistent copy";
+"settings.manual.launcher" = "Launcher VM";
 "settings.manual.outside_tart" = "Outside Tart · read-only";
 "settings.manual.state.running" = "Running";
 "settings.manual.state.stopped" = "Stopped";
@@ -201,6 +202,12 @@
 "settings.manual.sheet.method" = "Source";
 "settings.manual.sheet.reference" = "Existing VM";
 "settings.manual.sheet.copy" = "Persistent copy";
+"settings.manual.sheet.launcher" = "Run by another tool";
+"settings.manual.sheet.launcher_start" = "Start command";
+"settings.manual.sheet.launcher_stop" = "Stop command";
+"settings.manual.sheet.launcher_status" = "Status command";
+"settings.manual.sheet.launcher_cpus" = "CPUs";
+"settings.manual.sheet.launcher_memory" = "Memory (GiB)";
 "settings.manual.sheet.library" = "Tart library";
 "settings.manual.sheet.choose" = "Choose…";
 "settings.manual.sheet.machine" = "VM";
@@ -211,5 +218,6 @@
 "settings.manual.sheet.create" = "Create Copy";
 "settings.manual.sheet.reference_footer" = "Its own controller keeps starting and stopping it. Tartelet shows its state and opens its window.";
 "settings.manual.sheet.copy_footer" = "Creates one stopped copy in the selected library. The template is not changed. No GitHub setup, runner, labels or hooks.";
+"settings.manual.sheet.launcher_footer" = "Tartelet runs these commands as you, in a shell. The status command prints running or stopped as its first word. Start checks that the host has room for the CPUs and memory above first. Shut Down runs the stop command and never ends the VM itself.";
 "settings.manual.sheet.no_machines" = "No VMs in this library";
 "settings.manual.still_running" = "%@ is still running. The shutdown request was delivered; nothing was forced.";

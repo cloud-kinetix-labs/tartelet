@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 import VirtualMachineDomain
 
-/// Add VM: Manual VM is chosen independently of GitHub. It either references an existing VM in any Tart library
-/// or creates one stopped persistent copy of a template in the selected library.
+/// Add VM: Manual VM is chosen independently of GitHub. It references an existing VM in any Tart library, creates one
+/// stopped persistent copy of a template in the selected library, or saves the commands that start, stop and read
+/// a VM another tool runs.
 struct AddManualMachineSheet: View {
     enum Purpose: Hashable {
         case manual
@@ -13,6 +14,7 @@ struct AddManualMachineSheet: View {
     enum Source: Hashable {
         case reference
         case copy
+        case launcher
     }
 
     let manualMachines: ManualMachines
@@ -26,6 +28,11 @@ struct AddManualMachineSheet: View {
     @State private var templates: [String] = []
     @State private var template = ""
     @State private var name = ""
+    @State private var startCommand = ""
+    @State private var stopCommand = ""
+    @State private var statusCommand = ""
+    @State private var cpuCount = 4
+    @State private var memoryGiB = 8
     @State private var error: String?
     @State private var isWorking = false
 
@@ -47,12 +54,16 @@ struct AddManualMachineSheet: View {
                     Picker(L10n.Settings.Manual.method, selection: $source) {
                         Text(L10n.Settings.Manual.reference).tag(Source.reference)
                         Text(L10n.Settings.Manual.copy).tag(Source.copy)
+                        Text(L10n.Settings.Manual.launcherSource).tag(Source.launcher)
                     }
                     .pickerStyle(.segmented)
-                    if source == .reference {
+                    switch source {
+                    case .reference:
                         referenceFields
-                    } else {
+                    case .copy:
                         copyFields
+                    case .launcher:
+                        launcherFields
                     }
                 }
                 if let error {
@@ -72,7 +83,7 @@ struct AddManualMachineSheet: View {
                     submit()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(purpose == .runner || isWorking || (source == .reference ? machine.isEmpty : template.isEmpty || name.isEmpty))
+                .disabled(purpose == .runner || isWorking || isIncomplete)
             }
             .padding()
         }
@@ -103,6 +114,34 @@ struct AddManualMachineSheet: View {
             ForEach(libraryMachines, id: \.self) { Text($0).tag($0) }
         }
         Text(L10n.Settings.Manual.referenceFooter)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+    }
+
+    private var isIncomplete: Bool {
+        switch source {
+        case .reference:
+            machine.isEmpty
+        case .copy:
+            template.isEmpty || name.isEmpty
+        case .launcher:
+            [name, startCommand, stopCommand, statusCommand].contains { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+        }
+    }
+
+    @ViewBuilder
+    private var launcherFields: some View {
+        TextField(L10n.Settings.Manual.name, text: $name)
+        TextField(L10n.Settings.Manual.launcherStart, text: $startCommand)
+        TextField(L10n.Settings.Manual.launcherStop, text: $stopCommand)
+        TextField(L10n.Settings.Manual.launcherStatus, text: $statusCommand)
+        Stepper(value: $cpuCount, in: 1 ... 128) {
+            LabeledContent(L10n.Settings.Manual.launcherCPUs, value: "\(cpuCount)")
+        }
+        Stepper(value: $memoryGiB, in: 1 ... 1024) {
+            LabeledContent(L10n.Settings.Manual.launcherMemory, value: "\(memoryGiB)")
+        }
+        Text(L10n.Settings.Manual.launcherFooter)
             .font(.footnote)
             .foregroundStyle(.secondary)
     }
@@ -151,10 +190,20 @@ struct AddManualMachineSheet: View {
         Task {
             defer { isWorking = false }
             do {
-                if source == .reference {
+                switch source {
+                case .reference:
                     try await manualMachines.addReference(library: library, name: machine)
-                } else {
+                case .copy:
                     try await manualMachines.createCopy(of: template, named: name)
+                case .launcher:
+                    try await manualMachines.addLauncher(LauncherMachine(
+                        name: name.trimmingCharacters(in: .whitespaces),
+                        startCommand: startCommand.trimmingCharacters(in: .whitespaces),
+                        stopCommand: stopCommand.trimmingCharacters(in: .whitespaces),
+                        statusCommand: statusCommand.trimmingCharacters(in: .whitespaces),
+                        cpuCount: cpuCount,
+                        memoryBytes: UInt64(memoryGiB) << 30
+                    ))
                 }
                 dismiss()
             } catch {
