@@ -164,30 +164,49 @@ private extension TartHostSnapshotProvider {
         )
     }
 
-    /// Ties each Virtualization process to the folder of the disk it holds and reads the size from that folder's
-    /// `config.json`, which Tart and Lume both write. A process or config that cannot be read keeps a nil field.
+    /// Ties each Virtualization process to the folder of the disk it holds and reads the size from the file beside that
+    /// disk that describes the guest: `config.json` (Tart and Lume), `lima.yaml` or a launch description. A process or
+    /// description that cannot be read keeps a nil field.
     func identify(_ processes: [HostProbeParsing.VirtualizationProcess]) async throws -> [HostProbeParsing.VirtualizationProcess] {
         var identified: [HostProbeParsing.VirtualizationProcess] = []
         for var process in processes {
             let openFiles: String?
             do {
-                openFiles = try await run("lsof for Virtualization process \(process.pid)", "/usr/sbin/lsof", ["-a", "-p", "\(process.pid)", "-Fn"])
+                openFiles = try await run(
+                    "lsof for Virtualization process \(process.pid)",
+                    "/usr/sbin/lsof",
+                    ["-a", "-p", "\(process.pid)", "-Ffns"]
+                )
             } catch let timedOut as HostReadTimedOut {
                 throw timedOut
             } catch {
                 openFiles = nil
             }
-            process.directory = openFiles.flatMap(HostProbeParsing.virtualizationDirectory(fromLsof:))
-            if let directory = process.directory {
-                let config = (directory as NSString).appendingPathComponent("config.json")
-                let data = try await fileRead("Reading \(config)") {
-                    FileManager.default.contents(atPath: config)
+            let directories = openFiles.map { HostProbeParsing.virtualizationDirectories(fromLsof: $0) } ?? []
+            process.directory = directories.first
+            for directory in directories {
+                if let spec = try await describedGuest(inDirectory: directory) {
+                    process.directory = directory
+                    process.spec = spec
+                    break
                 }
-                process.spec = data.flatMap(HostProbeParsing.guestSpec(fromVirtualMachineConfig:))
             }
             identified.append(process)
         }
         return identified
+    }
+
+    func describedGuest(inDirectory directory: String) async throws -> GuestSpec? {
+        for (file, read) in HostProbeParsing.guestDescriptions {
+            let path = (directory as NSString).appendingPathComponent(file)
+            let data = try await fileRead("Reading \(path)") {
+                FileManager.default.contents(atPath: path)
+            }
+            if let spec = data.flatMap(read) {
+                return spec
+            }
+        }
+        return nil
     }
 
     func guestSpec(named name: String, tartHome: String) async throws -> GuestSpec {
