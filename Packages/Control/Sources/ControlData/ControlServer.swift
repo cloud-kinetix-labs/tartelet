@@ -94,13 +94,21 @@ private extension ControlServer {
                 return .failed("\(socketPath) exists and is not a socket")
             }
             let probe = UnixSocket.make()
+            guard probe >= 0 else {
+                return .failed("no socket could be created to probe \(socketPath) (\(String(cString: strerror(errno))))")
+            }
             let error = UnixSocket.connect(probe, to: socketPath)
             close(probe)
-            if error == nil {
+            switch error {
+            case nil:
                 return .anotherInstanceAnswers
+            case ECONNREFUSED, ENOENT:
+                // Nothing answers: a copy of the app that quit without cleaning up left it behind.
+                unlink(socketPath)
+            case let error?:
+                // Any other failure says nothing about whether a copy of the app listens, so its socket stays.
+                return .failed("\(socketPath) could not be probed (\(String(cString: strerror(error))))")
             }
-            // Nothing answers: a copy of the app that quit without cleaning up left it behind.
-            unlink(socketPath)
         }
         let fd = UnixSocket.make()
         guard fd >= 0 else {

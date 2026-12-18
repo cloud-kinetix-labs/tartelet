@@ -107,6 +107,27 @@ final class ControlSocketTests: XCTestCase {
         XCTAssertEqual(versions["appProblem"] as? String, "The app is shutting down")
     }
 
+    func testASocketThatCannotBeProbedIsNotRemoved() async throws {
+        XCTAssertEqual(server().start(), .listening)
+        var before = stat()
+        XCTAssertEqual(lstat(path, &before), 0)
+        XCTAssertEqual(chmod(path, 0), 0)
+        defer { chmod(path, 0o600) }
+        let probe = UnixSocket.make()
+        XCTAssertEqual(UnixSocket.connect(probe, to: path), EACCES, "the probe fails for a reason other than nothing listening")
+        close(probe)
+
+        guard case .failed = server().start() else {
+            return XCTFail("a socket that might still be live is neither replaced nor taken")
+        }
+        var after = stat()
+        XCTAssertEqual(lstat(path, &after), 0)
+        XCTAssertEqual(after.st_ino, before.st_ino)
+        XCTAssertEqual(chmod(path, 0o600), 0)
+        let result = await run("status")
+        XCTAssertEqual(result.exit, 0, "the first copy still answers")
+    }
+
     func testAnotherUsersConnectionIsRefused() async throws {
         XCTAssertEqual(server(peerUID: { _ in getuid() + 1 }).start(), .listening)
         let result = await run("status")
