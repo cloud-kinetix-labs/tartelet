@@ -15,6 +15,7 @@ public struct SlotError: LocalizedError, Equatable {
         case noPlan
         case notInPlan
         case alreadyInPlan
+        case planChanged
         case planUnwritable
         case storeUnreadable
     }

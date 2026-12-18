@@ -123,8 +123,8 @@ private extension ControlClient {
               ControlCommands.match(argv)?.command.flags.contains(where: { $0.name == "--wait" }) == true else {
             return nil
         }
-        guard index + 1 < argv.count, let seconds = Int(argv[index + 1]), seconds >= 0 else {
-            return failure(.usage, code: "usage", message: "--wait needs a whole number of seconds, 0 or more")
+        guard argv.filter({ $0 == "--wait" }).count == 1, index + 1 < argv.count, let seconds = Int(argv[index + 1]), seconds >= 0 else {
+            return failure(.usage, code: "usage", message: "--wait takes one whole number of seconds, 0 or more, given once")
         }
         var request = argv
         request.removeSubrange(index ... index + 1)

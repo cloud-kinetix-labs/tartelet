@@ -48,9 +48,10 @@ A write returns as soon as the plan is saved. `--wait S` then re-reads `slots` e
 |---|---|---|
 | 0 | | A read, an accepted write, a dry run that would be accepted, or a wait that ended settled |
 | 1 | `invalidSplit`, `roleInUse`, `notMacOS`, `notManaged`, `planPending`, `seatOutsidePlan`, `noPlan`, `notInPlan`, `alreadyInPlan` | The app refused the write |
+| 1 | `planChanged` | Another write saved a new plan while a `switch`, `drain` or `cancel` was prepared; nothing was changed |
 | 1 | the first blocker's code, such as `stopRefused` | `--wait` ended while the plan was blocked |
 | 1 | `replaced` | `--wait` saw a newer write replace the plan |
-| 2 | `usage`, `notFound`, `ambiguous`, `reservedName`, `invalidName` | Usage error or unknown name. A negative number is a usage error |
+| 2 | `usage`, `notFound`, `ambiguous`, `reservedName`, `invalidName` | Usage error or unknown name. A negative number is a usage error. Roles are known by name, so two VMs of one name cannot both be roles |
 | 3 | `stillPending` | `--wait` ended while the plan was still being carried out |
 | 69 | `not-running` | The app is not running |
 | 70 | `planUnwritable`, `storeUnreadable` | A file in the Slots folder could not be written or read |
@@ -69,7 +70,7 @@ What the pool's report says decides whether a start may go ahead:
 
 - **Missing:** no pool has reported. Nothing starts (`poolNotReporting`), because a pool that never saw the plan may fill both seats.
 - **Unreadable, or an unknown `schema`:** nothing starts (`poolReportUnreadable`).
-- **Stale** (older than 120 seconds): the pool is taken to have stopped, and every macOS guest on the host is counted instead.
+- **Stale** (older than 120 seconds): if the pool had applied this generation before it went quiet, every macOS guest on the host is counted instead. If it had not, nothing starts (`poolNotReporting`), because it may still start a guest under the old cap.
 
 ## The files the external pool shares
 

@@ -93,6 +93,12 @@ final class SlotCommandScenarioTests: XCTestCase {
         let twice = try await rig.run("slots", "role", "add", "lab-2", "--macos")
         let lab = (twice.result["roles"] as? [[String: Any]])?.last
         XCTAssertEqual(lab?["source"] as? String, "launcher", "of a launcher VM and a same-named guest it runs, the launcher is the role")
+
+        rig.world.manualMachines.remove(ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac"))
+        rig.world.launcher.add(.example("ci-mac"))
+        try await rig.world.manualMachines.addLauncher(.example("ci-mac"))
+        let clash = try await rig.run("slots", "role", "add", "ci-mac", "--macos")
+        XCTAssertEqual(clash.code, "ambiguous", "a role is known by its name, so a second VM of that name cannot be one")
         XCTAssertEqual(rig.world.host.launched, [], "tagging starts nothing")
     }
 
@@ -209,6 +215,8 @@ final class SlotCommandScenarioTests: XCTestCase {
         }
         let reply13 = try await rig.run("slots", "use", "x", "--wait", "soon")
         XCTAssertEqual(reply13.exit, 2, "a bad --wait is a usage error, even with the app closed")
+        let twice = try await rig.run("slots", "use", "x", "--wait", "1", "--wait", "2")
+        XCTAssertEqual(twice.exit, 2, "a second --wait is not sent to the app")
     }
 }
 

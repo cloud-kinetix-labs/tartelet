@@ -15,7 +15,7 @@ public final class SlotController {
     private let seats: Int
     let retryAfter: TimeInterval
     var failures: [String: SlotFailure] = [:]
-    private var failuresGeneration = 0
+    var failuresGeneration = 0
     private var isTicking = false
     private var tickAgain = false
 
@@ -113,7 +113,7 @@ public final class SlotController {
             }
             split.vms.append(to)
         }
-        return try write(observation, split: split, dryRun: dryRun)
+        return try write(observation, split: split, dryRun: dryRun, relative: true)
     }
 
     /// Lowers the pool's seats by `count`, all of them when nil, to off. Running jobs finish; nothing new starts.
@@ -125,7 +125,7 @@ public final class SlotController {
             throw SlotError(.invalidSplit, "The plan gives the pool \(split.pool) seat(s), so \(count) cannot be drained.")
         }
         split.pool -= count
-        return try write(observation, split: split, dryRun: dryRun)
+        return try write(observation, split: split, dryRun: dryRun, relative: true)
     }
 
     public func use(preset name: String, dryRun: Bool) async throws -> SlotObservation {
@@ -149,7 +149,9 @@ public final class SlotController {
         let vms = observation.inventory.roles.filter { $0.state == .running || $0.state == .starting }.map(\.name)
         let room = max(0, seats - observation.inventory.ownPoolSeats - vms.count)
         let pool = observation.assessment?.poolGuests ?? plan.externalPool.macOS
-        return try write(observation, split: SlotSplit(pool: min(pool, room), vms: vms), dryRun: dryRun, checkOutside: false)
+        return try write(
+            observation, split: SlotSplit(pool: min(pool, room), vms: vms), dryRun: dryRun, checkOutside: false, relative: true
+        )
     }
 
     public func addRole(_ name: String, assumeMacOS: Bool, dryRun: Bool) async throws -> SlotObservation {
@@ -172,12 +174,16 @@ public final class SlotController {
                 "Generation \(plan.generation) is still being carried out and would stop \(name). Wait for it to settle, or cancel it, first."
             )
         }
-        guard !observation.config.roles.contains(machine.id) else {
-            return observation
+        // Roles are told apart by name, so a second VM of the same name in another library cannot be one.
+        if observation.config.roles.contains(where: { $0.name == name && $0 != machine.id }) {
+            throw SlotError(.ambiguous, "A role named \(name) already exists for a VM in another library. Remove that role first.")
         }
-        observation.config.roles.append(machine.id)
+        observation.config = try updateConfig(dryRun: dryRun) { config in
+            if !config.roles.contains(machine.id) {
+                config.roles.append(machine.id)
+            }
+        }
         observation.machines[name] = machine
-        try saveConfig(observation.config, dryRun: dryRun)
         observation.dryRun = dryRun
         return observation
     }
@@ -187,12 +193,13 @@ public final class SlotController {
         guard observation.config.roles.contains(where: { $0.name == name }) else {
             throw SlotError(.notFound, "No role is named \(name). `tartelet slots roles` lists them.")
         }
-        if let plan = observation.plan, plan.vms.contains(name) {
-            throw SlotError(.roleInUse, "The plan gives \(name) a seat. Switch it off first, for example `tartelet slots switch \(name) pool`.")
+        observation.config = try updateConfig(dryRun: dryRun) { config in
+            if (try? store.loadPlan())?.vms.contains(name) == true {
+                throw SlotError(.roleInUse, "The plan gives \(name) a seat. Switch it off first, for example `tartelet slots switch \(name) pool`.")
+            }
+            config.roles.removeAll { $0.name == name }
         }
-        observation.config.roles.removeAll { $0.name == name }
         observation.machines[name] = nil
-        try saveConfig(observation.config, dryRun: dryRun)
         observation.dryRun = dryRun
         return observation
     }
@@ -205,9 +212,10 @@ public final class SlotController {
         }
         let split = try split ?? currentSplit(observation)
         try validate(split, observation, ownPoolSeats: 0, checkOutside: false)
-        observation.config.presets.removeAll { $0.name == name }
-        observation.config.presets.append(SlotPreset(name: name, split: split))
-        try saveConfig(observation.config, dryRun: dryRun)
+        observation.config = try updateConfig(dryRun: dryRun) { config in
+            config.presets.removeAll { $0.name == name }
+            config.presets.append(SlotPreset(name: name, split: split))
+        }
         observation.dryRun = dryRun
         return observation
     }
@@ -217,8 +225,7 @@ public final class SlotController {
         guard observation.config.presets.contains(where: { $0.name == name }) else {
             throw SlotError(.notFound, "No preset is named \(name). `tartelet slots preset list` lists them.")
         }
-        observation.config.presets.removeAll { $0.name == name }
-        try saveConfig(observation.config, dryRun: dryRun)
+        observation.config = try updateConfig(dryRun: dryRun) { $0.presets.removeAll { $0.name == name } }
         observation.dryRun = dryRun
         return observation
     }
@@ -343,9 +350,24 @@ private extension SlotController {
         )
     }
 
-    func write(_ observation: SlotObservation, split: SlotSplit, dryRun: Bool, checkOutside: Bool = true) throws -> SlotObservation {
+    /// The generation comes from the folder as it is now, read with no suspension before the save, so two writes that
+    /// overlap never share one. A `relative` write, derived from the plan it read, is refused when the plan changed since.
+    func write(
+        _ observation: SlotObservation, split: SlotSplit, dryRun: Bool, checkOutside: Bool = true, relative: Bool = false
+    ) throws -> SlotObservation {
         try validate(split, observation, ownPoolSeats: observation.inventory.ownPoolSeats, checkOutside: checkOutside)
-        let generation = max(observation.plan?.generation ?? 0, observation.config.settledGeneration) + 1
+        let stored: SlotPlan?
+        let settled: Int
+        do {
+            stored = try store.loadPlan()
+            settled = try store.loadConfig().settledGeneration
+        } catch {
+            throw SlotError(.storeUnreadable, "The slot files in \(store.directory) cannot be read (\(error.localizedDescription)). Nothing was changed.")
+        }
+        if relative, let current = stored?.generation, current != observation.plan?.generation {
+            throw SlotError(.planChanged, "Another write saved generation \(current) while this one was prepared. Nothing was changed; run it again.")
+        }
+        let generation = max(stored?.generation ?? 0, settled) + 1
         let plan = SlotPlan(generation: generation, split: split, updatedAt: now())
         if !dryRun {
             do {
@@ -361,15 +383,28 @@ private extension SlotController {
         result.assessment = assessment(of: result)
         return result
     }
+}
 
-    func saveConfig(_ config: SlotsConfig, dryRun: Bool) throws {
+extension SlotController {
+    /// Reads the roles and presets again and saves `change` to them with no suspension in between, so two writes to the
+    /// folder never undo each other's change.
+    @discardableResult
+    func updateConfig(dryRun: Bool, _ change: (inout SlotsConfig) throws -> Void) throws -> SlotsConfig {
+        var config: SlotsConfig
+        do {
+            config = try store.loadConfig()
+        } catch {
+            throw SlotError(.storeUnreadable, "The roles and presets in \(store.directory) cannot be read (\(error.localizedDescription)).")
+        }
+        try change(&config)
         guard !dryRun else {
-            return
+            return config
         }
         do {
             try store.saveConfig(config)
         } catch {
             throw SlotError(.planUnwritable, "The roles and presets could not be written to \(store.directory) (\(error.localizedDescription)).")
         }
+        return config
     }
 }

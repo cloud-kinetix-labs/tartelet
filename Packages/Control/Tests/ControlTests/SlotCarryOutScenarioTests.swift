@@ -206,7 +206,7 @@ final class SlotCarryOutScenarioTests: XCTestCase {
         try await rig.standardSetup()
         let reply13 = try await rig.run("slots", "use", "runner-plus-qa")
         XCTAssertEqual(reply13.exit, 0)
-        try rig.report(applied: 1, running: 2, age: 300)
+        try rig.report(applied: 2, running: 2, age: 300)
         rig.poolRunning = 1
         let stale = try await rig.run("slots")
         XCTAssertEqual((stale.result["actual"] as? [String: Any])?["poolReport"] as? String, "stale")

@@ -28,5 +28,5 @@ check() {
 }
 
 check Packages/VirtualMachine "SlotPlannerTests|FileSlotStoreTests" 15
-check Packages/Control "SlotCommandScenarioTests|SlotCarryOutScenarioTests|ControlFlagKindTests" 19
+check Packages/Control "SlotCommandScenarioTests|SlotCarryOutScenarioTests|SlotOverlapTests|ControlFlagKindTests" 22
 exit "$status"

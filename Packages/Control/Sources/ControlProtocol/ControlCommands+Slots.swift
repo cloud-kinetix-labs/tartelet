@@ -12,7 +12,9 @@ public extension ControlCommands {
         public static let notFound = ControlErrorCode(
             "notFound", .usage, "No role, preset or manual VM has that name, as for `vm start`."
         )
-        public static let ambiguous = ControlErrorCode("ambiguous", .usage, "More than one manual VM has that name.")
+        public static let ambiguous = ControlErrorCode(
+            "ambiguous", .usage, "More than one manual VM has that name, or a role of that name already exists for another VM."
+        )
         public static let reservedName = ControlErrorCode("reservedName", .usage, "`pool` and `off` cannot name a role.")
         public static let invalidName = ControlErrorCode(
             "invalidName", .usage, "A preset name that is not up to 64 letters, digits, dots, dashes or underscores."
@@ -32,6 +34,9 @@ public extension ControlCommands {
         public static let noPlan = ControlErrorCode("noPlan", .refused, "There is no plan yet to change or cancel.")
         public static let notInPlan = ControlErrorCode("notInPlan", .refused, "FROM has no seat in the plan.")
         public static let alreadyInPlan = ControlErrorCode("alreadyInPlan", .refused, "TO already has a seat in the plan.")
+        public static let planChanged = ControlErrorCode(
+            "planChanged", .refused, "Another write saved a new plan while this switch, drain or cancel was prepared; nothing was changed."
+        )
         public static let planUnwritable = ControlErrorCode("planUnwritable", .internalError, "A file in the Slots folder could not be written.")
         public static let storeUnreadable = ControlErrorCode(
             "storeUnreadable", .internalError, "A file in the Slots folder could not be read; nothing was changed."
@@ -58,7 +63,7 @@ public extension ControlCommands {
         /// Every code above, so the app finds a code's exit here rather than keeping its own table.
         public static let all = [
             invalidSplit, notFound, ambiguous, reservedName, invalidName, roleInUse, notMacOS, notManaged, planPending,
-            seatOutsidePlan, noPlan, notInPlan, alreadyInPlan, planUnwritable, storeUnreadable, stillPending, replaced
+            seatOutsidePlan, noPlan, notInPlan, alreadyInPlan, planChanged, planUnwritable, storeUnreadable, stillPending, replaced
         ] + blockers
 
         public static func exit(for code: String) -> ControlExit {
@@ -133,13 +138,14 @@ public extension ControlCommands {
             flags: [dryRun, wait],
             summary: "Move one seat: FROM and TO are `pool`, `off` or a role, as in `switch pool qa-1`.",
             writes: true, result: slotsResult,
-            errors: SlotErrors.planWrites + [SlotErrors.noPlan, SlotErrors.notInPlan, SlotErrors.alreadyInPlan] + SlotErrors.waits
+            errors: SlotErrors.planWrites + [SlotErrors.noPlan, SlotErrors.notInPlan, SlotErrors.alreadyInPlan, SlotErrors.planChanged]
+                + SlotErrors.waits
         ),
         ControlCommand(
             ["slots", "drain"],
             flags: [ControlFlag("--seats", value: "N", summary: "Seats to take from the pool; all of them when not given."), dryRun, wait],
             summary: "Turn the pool's seats off. Running jobs finish; no new guest starts.",
-            writes: true, result: slotsResult, errors: SlotErrors.planWrites + [SlotErrors.noPlan] + SlotErrors.waits
+            writes: true, result: slotsResult, errors: SlotErrors.planWrites + [SlotErrors.noPlan, SlotErrors.planChanged] + SlotErrors.waits
         ),
         ControlCommand(
             ["slots", "use"],
@@ -154,7 +160,8 @@ public extension ControlCommands {
             summary: "Withdraw a pending switch: the plan becomes what runs now, as a new generation.",
             details: "A VM already asked to shut down is left out. Writes nothing when the plan has settled.",
             writes: true, result: slotsResult,
-            errors: [SlotErrors.noPlan, SlotErrors.planUnwritable, SlotErrors.storeUnreadable] + SlotErrors.waits
+            errors: [SlotErrors.noPlan, SlotErrors.invalidSplit, SlotErrors.planChanged, SlotErrors.planUnwritable,
+                     SlotErrors.storeUnreadable] + SlotErrors.waits
         ),
         ControlCommand(
             ["slots", "preset", "list"],

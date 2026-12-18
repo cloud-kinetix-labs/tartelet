@@ -229,6 +229,15 @@ private extension SlotPlanner {
             notes += report.notes ?? []
             let age = now.timeIntervalSince(report.updatedAt)
             guard age <= staleAfter else {
+                // A pool that went quiet before applying this plan may still start a guest under the old cap.
+                guard report.appliedGeneration >= plan.generation else {
+                    blocked.append(SlotBlock(
+                        code: .poolNotReporting,
+                        message: "The external pool's report is \(Int(age)) s old and never applied generation \(plan.generation), "
+                            + "so nothing is started until it reports again."
+                    ))
+                    return PoolSide()
+                }
                 notes.append("The external pool's report is \(Int(age)) s old, so every macOS guest on the host is counted instead.")
                 return staleSide(cap: cap, inventory, steps: &steps)
             }

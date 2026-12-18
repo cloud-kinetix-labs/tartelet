@@ -63,10 +63,14 @@ final class SlotPlannerTests: XCTestCase {
         XCTAssertEqual(result.steps.last?.ready, false)
     }
 
-    func testAStaleReportFallsBackToTheHostsOwnCount() {
-        let roomy = assess(plan(pool: 1, vms: ["qa-1"]), inventory(pool: report(applied: 1, running: 2, age: 121), host: 1))
+    func testAStaleReportFallsBackToTheHostsOwnCountOnlyOnceThePoolHadAppliedThePlan() {
+        let roomy = assess(plan(pool: 1, vms: ["qa-1"]), inventory(pool: report(applied: 2, running: 2, age: 121), host: 1))
         XCTAssertEqual(roomy.steps, [SlotStep(action: .start, vm: "qa-1", ready: true)])
         XCTAssertTrue(roomy.notes.contains { $0.contains("121 s old") })
+
+        let neverApplied = assess(plan(pool: 1, vms: ["qa-1"]), inventory(pool: report(applied: 1, running: 1, age: 121), host: 1))
+        XCTAssertEqual(neverApplied.blocked.map(\.code), [.poolNotReporting], "a pool that went quiet under the old cap may still start a guest")
+        XCTAssertEqual(neverApplied.steps.last?.ready, false)
 
         let full = assess(plan(pool: 1, vms: ["qa-1"]), inventory(pool: report(running: 1, age: 300), host: 2))
         XCTAssertEqual(full.steps.map(\.action), [.waitPool, .start])
