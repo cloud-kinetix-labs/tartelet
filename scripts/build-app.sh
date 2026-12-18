@@ -21,7 +21,8 @@ if ! xcodebuild -project Tartelet.xcodeproj -scheme Tartelet -configuration Rele
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_ENTITLEMENTS= CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
   CLANG_ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO \
   "$@" build > "$log" 2>&1; then
-  grep -E 'error:' "$log" | head -40 >&2
+  # Under pipefail a log with no error line, or head closing the pipe early, would end the script before the tail.
+  { grep -E 'error:' "$log" || true; } | head -40 >&2
   tail -5 "$log" >&2
   exit 1
 fi

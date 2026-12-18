@@ -53,4 +53,27 @@ final class FileJobHistoryStoreTests: XCTestCase {
         let loaded = try await FileJobHistoryStore(fileURL: fileURL).load()
         XCTAssertNil(loaded)
     }
+
+    func testUnreadableFileIsMovedAsideBeforeTheErrorIsReported() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fileURL = directory.appending(component: "job-history.json")
+        let sidecarURL = directory.appending(component: "job-history.unreadable.json")
+        let unreadable = Data(#"{"host": "test-host", "jobs": [{"#.utf8)
+        try unreadable.write(to: fileURL)
+        try Data("older".utf8).write(to: sidecarURL)
+
+        do {
+            _ = try await FileJobHistoryStore(fileURL: fileURL).load()
+            XCTFail("Expected the unreadable file to fail to load")
+        } catch {
+            XCTAssertTrue(error is DecodingError, "\(error)")
+        }
+
+        XCTAssertEqual(try? Data(contentsOf: sidecarURL), unreadable)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)))
+    }
 }
