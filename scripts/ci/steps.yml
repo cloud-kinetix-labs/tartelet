@@ -11,7 +11,7 @@ runs_on: xcode-27
 # is only reported. `developer_dir` is exported as DEVELOPER_DIR when it exists (the image keeps each Xcode
 # there); a Mac without it uses its selected Xcode, and the version check decides whether that is the pinned one.
 #
-# Xcode 27.2 (27B52) is what the signing Mac runs and what the xcode-27 image carries (its default is 27.1).
+# The xcode-27 image carries Xcode 27.2 (27B52) beside its default, 27.1.
 toolchain:
   - name: swiftlint
     pinned: 0.65.1
@@ -54,7 +54,7 @@ steps:
 # and on a declaration whose workflow step no longer exists.
 not_mirrored:
   - step: tests.yml › SignedAppBuild › Install XcodeGen
-    reason: provisioning only; a local Mac must already have xcodegen, and the toolchain check names it when missing
+    reason: provisioning only; outside CI xcodegen must already be installed, and the toolchain check names it when missing
 
 # PR jobs that run on the self-hosted pool when their PR carries the `ci:local` label. Each must carry exactly the
 # `runs-on` that scripts/ci/lib.rb builds from these labels and `runs_on` (CI.routed_runs_on): the pool only for a

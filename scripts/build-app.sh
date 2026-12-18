@@ -4,9 +4,9 @@
 #
 # Usage: scripts/build-app.sh [derived-data-dir] [extra xcodebuild settings...]
 #
-# The signature is ad hoc: no Developer ID identity is available to CI or to the preview Macs. An ad hoc
-# signature cannot carry the app's team-prefixed keychain-access-groups entitlement, and the app's code
-# never asks for an access group, so the entitlements are dropped, as every preview build has done.
+# The signature is ad hoc, so the build needs no Developer ID identity. An ad hoc signature cannot carry the
+# app's team-prefixed keychain-access-groups entitlement, and the app's code never asks for an access group,
+# so the entitlements are dropped.
 # Coverage is off: the scheme's test plan otherwise instruments `build` too, and an instrumented command writes
 # default.profraw into whatever directory an agent runs it from.
 set -euo pipefail
