@@ -258,7 +258,6 @@ final class AllocationAdvisorTests: XCTestCase {
             DateInterval(start: base.addingTimeInterval(2 * 3_600), duration: 3_600),
             DateInterval(start: base.addingTimeInterval(4 * 3_600), duration: 2 * 3_600)
         ])
-        XCTAssertEqual(AllocationHistory.discontinuities(records, within: span), 1)
     }
 
     func testFiftyThousandJobsReplayQuickly() {

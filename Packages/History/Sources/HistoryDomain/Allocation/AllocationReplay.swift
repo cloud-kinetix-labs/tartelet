@@ -86,22 +86,6 @@ public struct AllocationHistory: Equatable, Sendable {
         }
         return gaps.filter { $0.duration > 0 }
     }
-
-    static func discontinuities(_ records: [LifecycleRecord], within span: DateInterval) -> Int {
-        var online = false
-        var count = 0
-        for record in records.sorted(by: { $0.date < $1.date }) where record.date <= span.end {
-            if record.event.kind == .fleetStarted {
-                if online, record.date >= span.start {
-                    count += 1
-                }
-                online = true
-            } else if record.event.kind == .fleetStopped {
-                online = false
-            }
-        }
-        return count
-    }
 }
 
 /// One attempt as the replay sees it. A measured job succeeded or failed on an assigned runner with a
