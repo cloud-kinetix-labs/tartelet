@@ -60,14 +60,12 @@ not_mirrored:
 # `runs-on` that scripts/ci/lib.rb builds from these labels and `runs_on` (CI.routed_runs_on): the pool only for a
 # labelled pull_request whose head branch lives in this repository, never for a fork's; the image otherwise. Every
 # other PR job must run on `runs_on`, and `parity` fails on any other `runs-on`. SignedAppBuild stays on the image.
+#
+# Routing is read when a run starts, and labeling a PR never starts one: a pull_request workflow lists only
+# `opened`, `synchronize` and `reopened`, because a label event's run would replace the earlier run's results on the
+# PR (a failed check turned grey). So adding or removing `ci:local` takes effect on the next push, or close and
+# reopen the PR. `parity` fails on a pull_request workflow that lists `labeled` or `unlabeled`, and on a PR job that
+# carries an `if:` that could skip it.
 pool:
   labels: [self-hosted, local-pool, macos]
   jobs: [SwiftLint, PackageTests]
-
-# Every job of a pull_request workflow must carry exactly this `if:`. A label event other than adding or removing
-# `ci:local` runs no job, so an unrelated label never restarts a run; adding or removing it reruns the routed jobs on
-# their new runner.
-pr_gate: >-
-  github.event_name != 'pull_request' ||
-  (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-  github.event.label.name == 'ci:local'

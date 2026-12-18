@@ -32,7 +32,7 @@ module CI
   Tool = Struct.new(:name, :pinned, :version_command, :install, :developer_dir)
 
   class List
-    attr_reader :path, :steps, :tools, :not_mirrored, :pr_gate, :runs_on, :pool_labels, :pool_jobs
+    attr_reader :path, :steps, :tools, :not_mirrored, :runs_on, :pool_labels, :pool_jobs
 
     def self.load(path)
       raise Error, "no step list at #{path}" unless File.file?(path)
@@ -50,7 +50,6 @@ module CI
         Step.new(s.fetch('name'), s.fetch('run'), Float(s.fetch('timeout_minutes')), Array(s['tools']))
       end
       @not_mirrored = Array(data['not_mirrored']).map { |d| { 'step' => d.fetch('step'), 'reason' => d['reason'].to_s } }
-      @pr_gate = data['pr_gate']
       @pool_labels = Array(data.dig('pool', 'labels')).map(&:to_s)
       @pool_jobs = Array(data.dig('pool', 'jobs')).map(&:to_s)
       validate
@@ -113,11 +112,12 @@ module CI
         next unless pull_request_trigger?(workflow)
 
         base = File.basename(file)
+        label_types(workflow).each do |type|
+          problems << "#{base}: a pull_request trigger lists `#{type}`, so a label change would start a run"
+        end
         (workflow['jobs'] || {}).each do |job_id, job|
           pr_jobs << job_id
-          if list.pr_gate && squash(job['if']) != squash(list.pr_gate)
-            problems << "#{base} › #{job_id}: its `if:` is not the ci:local label-event gate (pr_gate in #{LIST_PATH})"
-          end
+          problems << "#{base} › #{job_id}: its `if:` can skip the job" if job.key?('if')
           expected = list.runs_on_for(job_id)
           if expected && !(job['runs-on'].is_a?(String) && squash(job['runs-on']) == squash(expected))
             problems << if list.pool_jobs.include?(job_id)
@@ -176,13 +176,30 @@ module CI
     # pull_request_target runs with the base repository's secrets, so it needs the same gates.
     PR_TRIGGERS = %w[pull_request pull_request_target].freeze
 
+    LABEL_EVENTS = %w[labeled unlabeled].freeze
+
     # YAML 1.1 reads the bare key `on` as true.
+    def self.triggers(workflow)
+      workflow.key?('on') ? workflow['on'] : workflow[true]
+    end
+
     def self.pull_request_trigger?(workflow)
-      triggers = workflow.key?('on') ? workflow['on'] : workflow[true]
+      triggers = triggers(workflow)
       case triggers
       when Hash then PR_TRIGGERS.any? { |t| triggers.key?(t) }
       else (Array(triggers) & PR_TRIGGERS).any?
       end
+    end
+
+    # The label events a pull_request trigger lists. Without `types` GitHub runs only opened, synchronize and reopened.
+    def self.label_types(workflow)
+      triggers = triggers(workflow)
+      return [] unless triggers.is_a?(Hash)
+
+      PR_TRIGGERS.flat_map do |name|
+        config = triggers[name]
+        config.is_a?(Hash) ? Array(config['types']).map(&:to_s) & LABEL_EVENTS : []
+      end.uniq
     end
 
     def self.squash(text)

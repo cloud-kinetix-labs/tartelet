@@ -1,6 +1,7 @@
 # Runs list steps from scripts/ci/steps.yml; `scripts/ci/run --parity` fails when this file and the list drift.
-# Label a PR `ci:local` to run its lint and test jobs on the self-hosted pool (never for a fork's PR); the `if:` makes
-# any other label event run nothing. `parity` fails when a job's `if:` or `runs-on` differs from the list.
+# Label a PR `ci:local` to run its lint and test jobs on the self-hosted pool (never for a fork's PR). Labeling a PR
+# starts no run, so the label takes effect on the next push, or close and reopen the PR. `parity` fails when a job's
+# `runs-on` differs from the list, when a job carries an `if:`, or when `pull_request` lists `labeled` or `unlabeled`.
 name: SwiftLint
 permissions:
   contents: read
@@ -9,13 +10,9 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened]
 jobs:
   SwiftLint:
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-      github.event.label.name == 'ci:local'
     runs-on: >-
       ${{ fromJSON(github.event_name == 'pull_request' &&
       contains(github.event.pull_request.labels.*.name, 'ci:local') &&
