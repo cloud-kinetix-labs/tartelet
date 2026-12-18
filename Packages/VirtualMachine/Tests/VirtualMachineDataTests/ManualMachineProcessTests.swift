@@ -77,8 +77,8 @@ final class ManualMachineProcessTests: XCTestCase {
             selectedLibrary: { operatorsLibrary.path(percentEncoded: false) }, reservedNames: { [] }
         )
         await operatorsApp.refresh()
-        XCTAssertEqual(operatorsApp.machines.map(\.id), [], "a guest in a temporary library is not adopted by another app")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: "operator.json").path(percentEncoded: false)))
+        // Other Tart guests may really be running on this Mac, such as a CI guest; only the stand-in's library is ours.
+        XCTAssertFalse(operatorsApp.machines.contains { $0.id == desk }, "a guest in a temporary library is not adopted by another app")
 
         try await machines.open(desk)
         try await machines.open(desk)

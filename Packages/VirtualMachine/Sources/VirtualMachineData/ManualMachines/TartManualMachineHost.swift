@@ -65,11 +65,16 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
         return read ?? false
     }
 
-    /// ENOENT is the only answer that means deleted: a denied or slow read says nothing, and a path under /Volumes is
-    /// absent whenever its volume is not mounted. `lstat`, so a symlink to an unmounted volume still counts as present.
+    /// ENOENT is the only answer that means deleted: a denied or slow read says nothing. `lstat`, so a symlink to an
+    /// unmounted volume still counts as present. A volume that is not mounted leaves its mount point absent or an empty
+    /// stub, so the library's parent folder must still exist and hold something, wherever the volume is mounted.
     static func folderIsGone(_ library: String) -> Bool {
         var status = stat()
-        return lstat(library, &status) != 0 && errno == ENOENT && !library.hasPrefix("/Volumes/")
+        guard lstat(library, &status) != 0, errno == ENOENT, !library.hasPrefix("/Volumes/") else {
+            return false
+        }
+        let parent = (library as NSString).deletingLastPathComponent
+        return !((try? FileManager.default.contentsOfDirectory(atPath: parent)) ?? []).isEmpty
     }
 
     public static func hasMachinesFolder(_ library: String) -> Bool {
