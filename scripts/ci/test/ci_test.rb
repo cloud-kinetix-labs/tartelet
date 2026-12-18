@@ -59,6 +59,32 @@ class ParityTest < CITestCase
     assert_includes problems, 'list step lint runs in no pull_request workflow'
   end
 
+  def amend(file, after, line)
+    path = File.join(@root, '.github/workflows', file)
+    File.write(path, File.read(path).sub(after, "#{after}#{line}\n"))
+  end
+
+  def test_a_runner_call_that_cannot_fail_its_job_fails_by_name
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']]] })
+    amend('a.yml', "run: scripts/ci/run --only lint\n", '        continue-on-error: true')
+    assert_equal ['a.yml › Lint › Lint: `continue-on-error` lets a failing runner call pass'],
+                 CI::Parity.check(@root, list(steps: [step('lint')]))
+
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']]] })
+    amend('a.yml', "runs-on: macos-15\n", '    continue-on-error: ${{ true }}')
+    assert_equal ['a.yml › Lint: `continue-on-error` lets a failing runner call pass'],
+                 CI::Parity.check(@root, list(steps: [step('lint')]))
+
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']]] })
+    amend('a.yml', "run: scripts/ci/run --only lint\n", "        if: github.actor == 'nobody'")
+    assert_equal ['a.yml › Lint › Lint: its own `if:` can skip the runner call'],
+                 CI::Parity.check(@root, list(steps: [step('lint')]))
+
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']]] })
+    amend('a.yml', "run: scripts/ci/run --only lint\n", '        continue-on-error: false')
+    assert_equal [], CI::Parity.check(@root, list(steps: [step('lint')]))
+  end
+
   def test_a_declaration_for_a_removed_step_fails
     workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run']]] })
     l = list(steps: [step('lint')], not_mirrored: [{ 'step' => 'a.yml › Lint › Gone', 'reason' => 'was setup' }])

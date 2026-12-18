@@ -129,6 +129,7 @@ module CI
                             "toolchain is #{list.runs_on.inspect} (runs_on in #{LIST_PATH})"
                         end
           end
+          calls_runner = false
           Array(job['steps']).each_with_index do |step, index|
             next unless step['run']
 
@@ -138,11 +139,15 @@ module CI
               run_steps << key
               next
             end
+            calls_runner = true
             names = match[1] ? match[1].split(',') : list.steps.map(&:name)
             unknown = names - list.steps.map(&:name)
             problems << "#{key}: runs unknown list step(s) #{unknown.join(', ')}" unless unknown.empty?
+            problems << "#{key}: #{SOFT_FAIL}" if soft_fail?(step)
+            problems << "#{key}: its own `if:` can skip the runner call" if step.key?('if')
             covered.merge(names)
           end
+          problems << "#{base} › #{job_id}: #{SOFT_FAIL}" if calls_runner && soft_fail?(job)
         end
       end
 
@@ -160,6 +165,13 @@ module CI
         problems << "list step #{name} runs in no pull_request workflow"
       end
       problems
+    end
+
+    SOFT_FAIL = '`continue-on-error` lets a failing runner call pass'
+
+    # An expression may evaluate to true, so anything but a literal false counts.
+    def self.soft_fail?(node)
+      node.key?('continue-on-error') && node['continue-on-error'] != false
     end
 
     # YAML 1.1 reads the bare key `on` as true.
