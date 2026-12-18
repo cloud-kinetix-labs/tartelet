@@ -89,7 +89,7 @@ module LocalPR
     started = Time.now.utc
     system(runner, *args, chdir: worktree)
     code = $?.exitstatus || 1
-    raise CI::Error, 'the runner stopped before any step ran (see above)' unless File.file?(results_path)
+    raise CI::Error, "the runner stopped without results (exit #{$?.exitstatus || $?.termsig}); see above" unless File.file?(results_path)
 
     results = JSON.parse(File.read(results_path))
     return 3 unless results['mismatches'].empty?
