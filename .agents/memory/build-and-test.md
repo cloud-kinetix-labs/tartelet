@@ -8,6 +8,7 @@
   Never autocorrect `trailing_closure` (0.65.1 moves closures past comments and closing parentheses into broken layouts) or
   `redundant_type_annotation` (it strips the explicit types `Composers.admission` and `Composers.manualMachines` need).
   `swiftlint` exits 0 with no errors; the remaining warnings are non-blocking, mostly `line_length`.
+  Where it is not installed (mac-alpha), fetch the pinned portable 0.65.1 zip and checksum exactly as `.github/workflows/swiftlint.yml` does.
 - Settings render tests cannot press SwiftUI buttons through accessibility: an untrusted test process gets no SwiftUI
   accessibility tree (`NSHostingView` exposes one empty group). Drive the action the button calls, or key equivalents.
 - `swift build` in `Packages/MenuBar` rewrites its `Package.resolved`; restore it unless a dependency change is intended.
@@ -27,8 +28,15 @@
 - `Tart.run` adds `--no-clipboard` when `tart run --help` lists it (Tart shares the host clipboard by default);
   keep runner guests off the clipboard when changing the run command.
 - Inventory: Tart guests come from `tart run` processes, QEMU guests from QEMU's own options (`-accel`, `-machine accel=`, a
-  `qemu-system-*` executable) and their `-smp`/`-m`, whatever the app is called. A QEMU guest that cannot be read with
-  confidence, or a Virtualization.framework process no Tart guest accounts for, makes the inventory unknown and holds starts.
+  `qemu-system-*` executable) and their `-smp`/`-m`, whatever the app is called. Other Apple Virtualization guests (Lume)
+  come from the folder holding the `disk.img` their Virtualization process has open, sized from that folder's `config.json`
+  (Tart and Lume both write `cpuCount`, `memorySize`, `os`); this runs only when Tart guests cannot account for every
+  Virtualization process. A QEMU or Virtualization guest whose size cannot be read makes the inventory unknown, naming it.
+- Every host read in `TartHostSnapshotProvider` is bounded (`readTimeout`, 20 s) and throws `HostReadTimedOut` naming the
+  step: an app bundle macOS has not yet allowed onto an external volume (Extended on mac-alpha) blocks `tart` and file
+  calls on its first read, behind a removable-volume prompt. File system calls run on GCD so a stuck one cannot starve the
+  concurrency pool. A fresh `PRODUCT_BUNDLE_IDENTIFIER` reproduces that block in a scratch build; a FIFO `config.json`
+  does not (Tart refuses it at once). The template picker's own `tart list` is not bounded and still spins in that case.
 - Settings: the macOS pool reads the original `UserDefaults` keys and Keychain service; Linux uses `linux.*` keys and its own
   Keychain service. Read either pool through `settingsStore[pool:, \.field]`. There is no migration step to repeat.
   A Mac count of 0 is saved as `macOS.disabled`, never as 0 in `numberOfVirtualMachines`: the previous release reads that key
