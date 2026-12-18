@@ -190,7 +190,16 @@ actor FakeSnapshotProvider: HostSnapshotProvider {
         unreadable = names
     }
 
+    private var timedOut: Set<String> = []
+
+    func setTimedOut(_ names: Set<String>) {
+        timedOut = names
+    }
+
     func guestSpec(template: String) async throws -> GuestSpec {
+        guard !timedOut.contains(template) else {
+            throw HostReadTimedOut(step: "tart get \(template)", timeout: .seconds(20), mayAwaitPermission: true)
+        }
         guard !unreadable.contains(template) else {
             throw FakeError(message: "\(template) cannot be read")
         }
