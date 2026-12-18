@@ -45,6 +45,10 @@ steps:
     run: scripts/test-packages.sh
     timeout_minutes: 45
     tools: [xcode, swift]
+  - name: slots-check
+    run: scripts/slots-check.sh
+    timeout_minutes: 20
+    tools: [xcode, swift]
   - name: signed-app-build
     run: scripts/build-app.sh "$CI_WORK/tartelet-build"
     timeout_minutes: 30

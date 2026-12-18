@@ -9,14 +9,22 @@ public extension ControlCommands {
             "The split needs more macOS seats than the Mac has once Tartelet's own macOS runner pool is counted, names a VM "
                 + "twice, or drains more seats than the pool has. A negative number never reaches the app: it is a usage error."
         )
-        public static let notFound = ControlErrorCode("notFound", .usage, "No role, preset or manual VM has that name, as for `vm start`.")
+        public static let notFound = ControlErrorCode(
+            "notFound", .usage, "No role, preset or manual VM has that name, as for `vm start`."
+        )
         public static let ambiguous = ControlErrorCode("ambiguous", .usage, "More than one manual VM has that name.")
         public static let reservedName = ControlErrorCode("reservedName", .usage, "`pool` and `off` cannot name a role.")
-        public static let invalidName = ControlErrorCode("invalidName", .usage, "A preset name that is not up to 64 letters, digits, dots, dashes or underscores.")
+        public static let invalidName = ControlErrorCode(
+            "invalidName", .usage, "A preset name that is not up to 64 letters, digits, dots, dashes or underscores."
+        )
         public static let roleInUse = ControlErrorCode("roleInUse", .refused, "The role has a seat in the plan.")
-        public static let notMacOS = ControlErrorCode("notMacOS", .refused, "The VM is not a macOS guest, or its system is unknown and --macos was not given.")
+        public static let notMacOS = ControlErrorCode(
+            "notMacOS", .refused, "The VM is not a macOS guest, or its system is unknown and --macos was not given."
+        )
         public static let notManaged = ControlErrorCode("notManaged", .refused, "Tartelet cannot start and stop the VM itself.")
-        public static let planPending = ControlErrorCode("planPending", .refused, "Adding a running VM as a role while a plan is still carried out would stop it.")
+        public static let planPending = ControlErrorCode(
+            "planPending", .refused, "Adding a running VM as a role while a plan is still carried out would stop it."
+        )
         public static let seatOutsidePlan = ControlErrorCode(
             "seatOutsidePlan", .refused,
             "A macOS guest that is not the pool's, a role or Tartelet's own holds a seat the plan needs. Nothing is stopped."
@@ -25,7 +33,9 @@ public extension ControlCommands {
         public static let notInPlan = ControlErrorCode("notInPlan", .refused, "FROM has no seat in the plan.")
         public static let alreadyInPlan = ControlErrorCode("alreadyInPlan", .refused, "TO already has a seat in the plan.")
         public static let planUnwritable = ControlErrorCode("planUnwritable", .internalError, "A file in the Slots folder could not be written.")
-        public static let storeUnreadable = ControlErrorCode("storeUnreadable", .internalError, "A file in the Slots folder could not be read; nothing was changed.")
+        public static let storeUnreadable = ControlErrorCode(
+            "storeUnreadable", .internalError, "A file in the Slots folder could not be read; nothing was changed."
+        )
         /// `--wait` only, decided by the command from what `slots` reports.
         public static let stillPending = ControlErrorCode(
             "stillPending", .pending,
@@ -71,7 +81,7 @@ public extension ControlCommands {
     internal static let slotsResult = "{seats:{macOS}, plan?:{generation,pool,vms,updatedAt}, settledGeneration, "
         + "actual:{pool?:{running,starting,busy,appliedGeneration,reportAgeSeconds}, poolReport:missing|unreadable|stale|fresh, "
         + "vms:[{name,state,inPlan}], ownPool, hostMacOSGuests?, outsidePlan?}, state:settled|pending|blocked, "
-        + "steps:[{action:stop|start|waitPool, vm?, ready, detail?}], blocked:[{code, vm?, message}], notes, directory, dryRun?}"
+        + "steps:[{action:stop|start|waitPool, vm?, ready, detail?}], blocked:[{code, vm?, message}], notes, directory, dryRun}"
 
     internal static let slots: [ControlCommand] = [
         ControlCommand(
@@ -83,7 +93,7 @@ public extension ControlCommands {
         ControlCommand(
             ["slots", "roles"],
             summary: "VMs tagged as slot roles, with their source, system and size.",
-            result: "{roles:[{name, source:tart|launcher, os, cpuCount, memoryBytes, state, inPlan}]}", errors: SlotErrors.reads
+            result: "{roles:[{name, source:tart|launcher, library?, os?, cpuCount?, memoryBytes?, state, inPlan}], dryRun}", errors: SlotErrors.reads
         ),
         ControlCommand(
             ["slots", "role", "add"],
@@ -149,7 +159,7 @@ public extension ControlCommands {
         ControlCommand(
             ["slots", "preset", "list"],
             summary: "Saved presets, and which one matches the plan.",
-            result: "{presets:[{name, pool, vms, active}]}", errors: SlotErrors.reads
+            result: "{presets:[{name, pool, vms, active}], dryRun}", errors: SlotErrors.reads
         ),
         ControlCommand(
             ["slots", "preset", "save"],

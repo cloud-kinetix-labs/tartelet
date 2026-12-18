@@ -52,7 +52,8 @@ final class SlotCarryOutScenarioTests: XCTestCase {
         await rig.world.slots.tick()
         let finishing = try await rig.run("slots")
         XCTAssertEqual(rig.qa.status, "stopped", "a job above the plan is never cut short and its seat is not taken")
-        XCTAssertTrue((finishing.result["steps"] as? [[String: Any]])?.first?["detail"] as? String ?? "" == "1 pool guest(s) above the plan are finishing their jobs; nothing is stopped.")
+        let detail = (finishing.result["steps"] as? [[String: Any]])?.first?["detail"] as? String
+        XCTAssertEqual(detail, "1 pool guest(s) above the plan are finishing their jobs; nothing is stopped.")
 
         try rig.poolApplies(running: 1)
         await rig.world.slots.tick()

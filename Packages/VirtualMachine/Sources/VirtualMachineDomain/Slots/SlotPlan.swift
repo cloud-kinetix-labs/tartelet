@@ -15,7 +15,7 @@ public struct SlotSplit: Codable, Equatable, Sendable {
     }
 
     /// The same split, whatever order its VMs were named in.
-    public func isSame(as other: SlotSplit) -> Bool {
+    public func isSame(as other: Self) -> Bool {
         pool == other.pool && vms.sorted() == other.vms.sorted()
     }
 }

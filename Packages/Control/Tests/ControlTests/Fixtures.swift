@@ -141,7 +141,7 @@ final class World {
     var clock = Date(timeIntervalSince1970: 1_800_000_000)
     private(set) lazy var slots = SlotController(
         store: FileSlotStore(directory: slotsFolder), manualMachines: manualMachines,
-        macOSGuests: { [weak self] in self?.macOSGuests() ?? nil }, ownPoolSeats: { [weak self] in self?.ownPoolSeats ?? 0 },
+        macOSGuests: { [weak self] in self?.macOSGuests() }, ownPoolSeats: { [weak self] in self?.ownPoolSeats ?? 0 },
         now: { [weak self] in self?.clock ?? .distantPast }
     )
     private(set) lazy var service = ControlService(

@@ -87,7 +87,7 @@ struct SlotsStatusProjection: Encodable {
         var reportAgeSeconds: Int
     }
 
-    struct VM: Encodable {
+    struct Machine: Encodable {
         var name: String
         var state: String
         var inPlan: Bool
@@ -96,7 +96,7 @@ struct SlotsStatusProjection: Encodable {
     struct Actual: Encodable {
         var pool: Pool?
         var poolReport: String
-        var vms: [VM]
+        var vms: [Machine]
         var ownPool: Int
         var hostMacOSGuests: Int?
         var outsidePlan: Int?
@@ -124,7 +124,7 @@ struct SlotsStatusProjection: Encodable {
     var blocked: [Block]
     var notes: [String]
     var directory: String
-    var dryRun: Bool?
+    var dryRun: Bool
 
     init(_ observation: SlotObservation) {
         let inventory = observation.inventory
@@ -151,7 +151,7 @@ struct SlotsStatusProjection: Encodable {
         actual = Actual(
             pool: pool,
             poolReport: poolReport,
-            vms: inventory.roles.map { VM(name: $0.name, state: Self.name(of: $0.state), inPlan: wanted.contains($0.name)) },
+            vms: inventory.roles.map { Machine(name: $0.name, state: Self.name(of: $0.state), inPlan: wanted.contains($0.name)) },
             ownPool: inventory.ownPoolSeats,
             hostMacOSGuests: inventory.hostMacOSGuests,
             outsidePlan: assessment?.outsidePlan
@@ -161,7 +161,7 @@ struct SlotsStatusProjection: Encodable {
         blocked = assessment?.blocked.map { Block(code: $0.code.rawValue, vm: $0.vm, message: $0.message) } ?? []
         notes = assessment?.notes ?? ["There is no plan yet: `tartelet slots set` or `tartelet slots use` writes one."]
         directory = observation.directory
-        dryRun = observation.dryRun ? true : nil
+        dryRun = observation.dryRun
     }
 
     static func name(of state: SlotRoleState) -> String {
@@ -193,7 +193,7 @@ struct SlotRolesProjection: Encodable {
     }
 
     var roles: [Role]
-    var dryRun: Bool?
+    var dryRun: Bool
 
     init(_ observation: SlotObservation) {
         let wanted = Set(observation.plan?.vms ?? [])
@@ -212,7 +212,7 @@ struct SlotRolesProjection: Encodable {
                 inPlan: wanted.contains(id.name)
             )
         }
-        dryRun = observation.dryRun ? true : nil
+        dryRun = observation.dryRun
     }
 }
 
@@ -225,13 +225,13 @@ struct SlotPresetsProjection: Encodable {
     }
 
     var presets: [Preset]
-    var dryRun: Bool?
+    var dryRun: Bool
 
     init(_ observation: SlotObservation) {
         let current = observation.plan?.split
         presets = observation.config.presets.map { preset in
             Preset(name: preset.name, pool: preset.pool, vms: preset.vms, active: current.map(preset.split.isSame) ?? false)
         }
-        dryRun = observation.dryRun ? true : nil
+        dryRun = observation.dryRun
     }
 }

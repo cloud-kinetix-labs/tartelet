@@ -1,71 +1,20 @@
 import Foundation
 
-public struct SlotError: LocalizedError, Equatable {
-    public enum Code: String, CaseIterable, Sendable {
-        case invalidSplit
-        case notFound
-        case ambiguous
-        case reservedName
-        case invalidName
-        case roleInUse
-        case notMacOS
-        case notManaged
-        case planPending
-        case seatOutsidePlan
-        case noPlan
-        case notInPlan
-        case alreadyInPlan
-        case planUnwritable
-        case storeUnreadable
-    }
-
-    public var code: Code
-    public var message: String
-
-    public init(_ code: Code, _ message: String) {
-        self.code = code
-        self.message = message
-    }
-
-    public var errorDescription: String? {
-        message
-    }
-}
-
-/// What the app knows about its slots at one moment.
-public struct SlotObservation: Sendable {
-    public var directory: String
-    public var config: SlotsConfig
-    public var plan: SlotPlan?
-    public var inventory: SlotInventory
-    /// The plan judged against what runs. Once its generation has settled the app no longer acts on it, so what changed
-    /// since is reported as notes and the state stays settled.
-    public var assessment: SlotAssessment?
-    /// The role VMs as Tartelet lists them, by role name.
-    public var machines: [String: ManualMachine]
-    public var now: Date
-    public var dryRun = false
-
-    public var isCarriedOut: Bool {
-        plan.map { $0.generation <= config.settledGeneration } ?? false
-    }
-}
-
 /// Keeps the slot plan and carries it out. It starts and stops only VMs tagged as roles, through the same calls as the
 /// Settings window, so the same capacity check and the same refusals apply, and it never forces a stop.
 @MainActor
 public final class SlotController {
     public static let reservedNames: Set<String> = ["pool", "off"]
 
-    private let store: SlotStore
-    private let manualMachines: ManualMachines
+    let store: SlotStore
+    let manualMachines: ManualMachines
     private let macOSGuests: @MainActor () async -> Int?
     private let ownPoolSeats: @MainActor () -> Int
-    private let now: @MainActor () -> Date
+    let now: @MainActor () -> Date
     private let planSaved: @MainActor () -> Void
     private let seats: Int
-    private let retryAfter: TimeInterval
-    private var failures: [String: SlotFailure] = [:]
+    let retryAfter: TimeInterval
+    var failures: [String: SlotFailure] = [:]
     private var failuresGeneration = 0
     private var isTicking = false
     private var tickAgain = false
@@ -420,64 +369,5 @@ private extension SlotController {
         } catch {
             throw SlotError(.planUnwritable, "The roles and presets could not be written to \(store.directory) (\(error.localizedDescription)).")
         }
-    }
-
-    func carryOut() async {
-        guard let observation = try? await observe(), let plan = observation.plan, !observation.isCarriedOut,
-              let assessment = observation.assessment else {
-            return
-        }
-        if assessment.state == .settled {
-            var config = observation.config
-            config.settledGeneration = plan.generation
-            try? store.saveConfig(config)
-            return
-        }
-        for step in assessment.steps where step.ready {
-            // A newer plan saved during a long stop is carried out by the next pass, not by this one.
-            guard (try? store.loadPlan())?.generation == plan.generation,
-                  let name = step.vm, let id = observation.config.roles.first(where: { $0.name == name }) else {
-                return
-            }
-            switch step.action {
-            case .stop:
-                await stop(id)
-            case .start:
-                await start(id)
-                return
-            case .waitPool:
-                continue
-            }
-        }
-    }
-
-    func stop(_ id: ManualMachineID) async {
-        do {
-            if try await manualMachines.requestShutdown(id) == .stillRunning {
-                record(.stop, id, .stopRefused, "\(id.name) was asked to stop but still runs; nothing was forced.")
-            } else {
-                failures[id.name] = nil
-            }
-        } catch {
-            record(.stop, id, .stopRefused, "\(id.name)'s stop was refused: \(error.localizedDescription)")
-        }
-    }
-
-    func start(_ id: ManualMachineID) async {
-        do {
-            try await manualMachines.start(id)
-            failures[id.name] = nil
-        } catch let refusal as CapacityRefusal {
-            record(.start, id, .capacity, refusal.localizedDescription)
-        } catch {
-            record(.start, id, .startFailed, "\(id.name) did not start: \(error.localizedDescription)")
-        }
-    }
-
-    func record(_ action: SlotFailure.Action, _ id: ManualMachineID, _ code: SlotBlock.Code, _ message: String) {
-        let retryAt = now().addingTimeInterval(retryAfter)
-        failures[id.name] = SlotFailure(
-            action: action, code: code, message: message + " Retried at \(retryAt.formatted(.iso8601)).", retryAt: retryAt
-        )
     }
 }

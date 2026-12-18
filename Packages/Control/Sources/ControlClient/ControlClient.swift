@@ -116,39 +116,6 @@ private extension ControlClient {
         return ControlClientResult(exit: exit.rawValue, stdout: String(bytes: line, encoding: .utf8) ?? "", stderr: message + "\n")
     }
 
-    /// The fields of a `slots` answer that `--wait` reads.
-    struct SlotsReply: Decodable {
-        struct Result: Decodable {
-            struct Plan: Decodable {
-                var generation: Int
-            }
-
-            struct Step: Decodable {
-                var action: String
-                var vm: String?
-                var detail: String?
-            }
-
-            struct Block: Decodable {
-                var code: String
-                var message: String
-            }
-
-            var plan: Plan?
-            var state: String?
-            var steps: [Step]?
-            var blocked: [Block]?
-            var dryRun: Bool?
-        }
-
-        var ok: Bool
-        var result: Result?
-
-        static func decode(_ data: Data) -> Result? {
-            (try? JSONDecoder().decode(Self.self, from: data)).flatMap { $0.ok ? $0.result : nil }
-        }
-    }
-
     /// `--wait S` on a slots write: the write is sent without it, then `slots` is re-read until that generation settles.
     /// Each read is its own connection, so a command that is interrupted or loses its session cancels nothing.
     func waiting(_ argv: [String]) -> ControlClientResult? {
@@ -166,14 +133,14 @@ private extension ControlClient {
         case let .failure(exit, code, message):
             return failure(exit, code: code, message: message)
         case let .reply(data):
-            guard let result = SlotsReply.decode(data), result.dryRun != true, let generation = result.plan?.generation else {
+            guard let result = SlotsReply.decode(data), !result.dryRun, let generation = result.plan?.generation else {
                 return output(data)
             }
             return settle(generation, reply: data, result: result, deadline: deadline, seconds: seconds)
         }
     }
 
-    func settle(_ generation: Int, reply: Data, result: SlotsReply.Result, deadline: ContinuousClock.Instant, seconds: Int) -> ControlClientResult {
+    func settle(_ generation: Int, reply: Data, result: SlotsResult, deadline: ContinuousClock.Instant, seconds: Int) -> ControlClientResult {
         var (reply, result) = (reply, result)
         while result.state != "settled" {
             let remaining = ContinuousClock.now.duration(to: deadline)
@@ -285,4 +252,54 @@ private extension ControlClient {
         }
         return nil
     }
+}
+
+/// The fields of a `slots` answer that `--wait` reads.
+struct SlotsReply: Decodable {
+    var ok: Bool
+    var result: SlotsResult?
+
+    static func decode(_ data: Data) -> SlotsResult? {
+        (try? JSONDecoder().decode(Self.self, from: data)).flatMap { $0.ok ? $0.result : nil }
+    }
+}
+
+struct SlotsResult: Decodable {
+    var plan: SlotsPlan?
+    var state: String?
+    var steps: [SlotsStep]?
+    var blocked: [SlotsBlock]?
+    var dryRun: Bool
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        plan = try container.decodeIfPresent(SlotsPlan.self, forKey: .plan)
+        state = try container.decodeIfPresent(String.self, forKey: .state)
+        steps = try container.decodeIfPresent([SlotsStep].self, forKey: .steps)
+        blocked = try container.decodeIfPresent([SlotsBlock].self, forKey: .blocked)
+        dryRun = try container.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case plan
+        case state
+        case steps
+        case blocked
+        case dryRun
+    }
+}
+
+struct SlotsPlan: Decodable {
+    var generation: Int
+}
+
+struct SlotsStep: Decodable {
+    var action: String
+    var vm: String?
+    var detail: String?
+}
+
+struct SlotsBlock: Decodable {
+    var code: String
+    var message: String
 }

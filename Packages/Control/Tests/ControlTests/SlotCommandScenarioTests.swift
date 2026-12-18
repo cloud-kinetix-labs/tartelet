@@ -36,7 +36,8 @@ final class SlotCommandScenarioTests: XCTestCase {
             XCTAssertNotNil(command["result"] as? String, name)
             XCTAssertFalse((command["errors"] as? [[String: Any]] ?? []).isEmpty, name)
             let flags = (command["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-            XCTAssertEqual(flags.contains("--dry-run"), command["writes"] as? Bool, "every write, and only a write, takes --dry-run: \(name)")
+            let takesDryRun = flags.contains("--dry-run")
+            XCTAssertEqual(takesDryRun, command["writes"] as? Bool, "every write, and only a write, takes --dry-run: \(name)")
         }
         let vm = try XCTUnwrap((slots.first { $0["words"] as? [String] == ["slots", "set"] }?["flags"] as? [[String: Any]])?.first { $0["name"] as? String == "--vm" })
         XCTAssertEqual(vm["kind"] as? String, "string")
@@ -66,17 +67,17 @@ final class SlotCommandScenarioTests: XCTestCase {
 
     func testRoleAddTakesOnlyMacOSVMsTarteletStartsAndStops() async throws {
         let rig = try await started()
-        let refusals: [([String], Int32, String)] = [
-            (["linux-1"], 1, "notMacOS"),
-            (["lab-2"], 1, "notManaged"),
-            (["qa-1"], 1, "notMacOS"),
-            (["nope"], 2, "notFound"),
-            (["pool"], 2, "reservedName")
+        let refusals: [Refusal] = [
+            Refusal(["linux-1"], 1, "notMacOS"),
+            Refusal(["lab-2"], 1, "notManaged"),
+            Refusal(["qa-1"], 1, "notMacOS"),
+            Refusal(["nope"], 2, "notFound"),
+            Refusal(["pool"], 2, "reservedName")
         ]
-        for (argv, exit, code) in refusals {
-            let reply = try await rig.run(["slots", "role", "add"] + argv)
-            XCTAssertEqual(reply.exit, exit, argv.joined())
-            XCTAssertEqual(reply.code, code, argv.joined())
+        for refusal in refusals {
+            let reply = try await rig.run(["slots", "role", "add"] + refusal.argv)
+            XCTAssertEqual(reply.exit, refusal.exit, refusal.name)
+            XCTAssertEqual(reply.code, refusal.code, refusal.name)
         }
         let reply3 = try await rig.run("slots", "role", "add", "qa-1", "--macos")
         XCTAssertEqual(reply3.exit, 0)
@@ -92,18 +93,18 @@ final class SlotCommandScenarioTests: XCTestCase {
         let rig = try await started()
         let reply4 = try await rig.run("slots", "role", "add", "qa-1", "--macos")
         XCTAssertEqual(reply4.exit, 0)
-        let refusals: [([String], Int32, String)] = [
-            (["--pool", "2", "--vm", "qa-1"], 1, "invalidSplit"),
-            (["--pool", "0", "--vm", "qa-1", "--vm", "qa-1"], 1, "invalidSplit"),
-            (["--pool", "1", "--vm", "ghost"], 2, "notFound"),
-            (["--vm", "qa-1"], 2, "usage"),
-            (["--pool", "-1"], 2, "usage"),
-            (["--pool", "1", "--vm"], 2, "usage")
+        let refusals: [Refusal] = [
+            Refusal(["--pool", "2", "--vm", "qa-1"], 1, "invalidSplit"),
+            Refusal(["--pool", "0", "--vm", "qa-1", "--vm", "qa-1"], 1, "invalidSplit"),
+            Refusal(["--pool", "1", "--vm", "ghost"], 2, "notFound"),
+            Refusal(["--vm", "qa-1"], 2, "usage"),
+            Refusal(["--pool", "-1"], 2, "usage"),
+            Refusal(["--pool", "1", "--vm"], 2, "usage")
         ]
-        for (flags, exit, code) in refusals {
-            let reply = try await rig.run(["slots", "set"] + flags)
-            XCTAssertEqual(reply.exit, exit, flags.joined(separator: " "))
-            XCTAssertEqual(reply.code, code, flags.joined(separator: " "))
+        for refusal in refusals {
+            let reply = try await rig.run(["slots", "set"] + refusal.argv)
+            XCTAssertEqual(reply.exit, refusal.exit, refusal.name)
+            XCTAssertEqual(reply.code, refusal.code, refusal.name)
         }
         XCTAssertNil(rig.file(FileSlotStore.planFile), "no refused write saves a plan")
 
@@ -154,23 +155,23 @@ final class SlotCommandScenarioTests: XCTestCase {
         let reply6 = try await rig.run("slots", "switch", "pool", "off")
         XCTAssertEqual(reply6.code, "noPlan")
         try await rig.standardSetup()
-        let refusals: [([String], Int32, String)] = [
-            (["switch", "qa-1", "pool"], 1, "notInPlan"),
-            (["switch", "off", "pool"], 1, "invalidSplit"),
-            (["switch", "pool", "pool"], 2, "usage"),
-            (["switch", "pool", "ghost"], 2, "notFound"),
-            (["drain", "--seats", "3"], 1, "invalidSplit"),
-            (["use", "ghost"], 2, "notFound"),
-            (["preset", "save", "bad name"], 2, "invalidName"),
-            (["preset", "save", "big", "--pool", "2", "--vm", "qa-1"], 1, "invalidSplit"),
-            (["preset", "remove", "ghost"], 2, "notFound"),
-            (["role", "remove", "ghost"], 2, "notFound"),
-            (["bogus"], 2, "usage")
+        let refusals: [Refusal] = [
+            Refusal(["switch", "qa-1", "pool"], 1, "notInPlan"),
+            Refusal(["switch", "off", "pool"], 1, "invalidSplit"),
+            Refusal(["switch", "pool", "pool"], 2, "usage"),
+            Refusal(["switch", "pool", "ghost"], 2, "notFound"),
+            Refusal(["drain", "--seats", "3"], 1, "invalidSplit"),
+            Refusal(["use", "ghost"], 2, "notFound"),
+            Refusal(["preset", "save", "bad name"], 2, "invalidName"),
+            Refusal(["preset", "save", "big", "--pool", "2", "--vm", "qa-1"], 1, "invalidSplit"),
+            Refusal(["preset", "remove", "ghost"], 2, "notFound"),
+            Refusal(["role", "remove", "ghost"], 2, "notFound"),
+            Refusal(["bogus"], 2, "usage")
         ]
-        for (argv, exit, code) in refusals {
-            let reply = try await rig.run(["slots"] + argv)
-            XCTAssertEqual(reply.exit, exit, argv.joined(separator: " "))
-            XCTAssertEqual(reply.code, code, argv.joined(separator: " "))
+        for refusal in refusals {
+            let reply = try await rig.run(["slots"] + refusal.argv)
+            XCTAssertEqual(reply.exit, refusal.exit, refusal.name)
+            XCTAssertEqual(reply.code, refusal.code, refusal.name)
         }
         let reply7 = try await rig.run("slots", "switch", "pool", "qa-1")
         XCTAssertEqual(reply7.generation, 2)
@@ -201,5 +202,22 @@ final class SlotCommandScenarioTests: XCTestCase {
         }
         let reply13 = try await rig.run("slots", "use", "x", "--wait", "soon")
         XCTAssertEqual(reply13.exit, 2, "a bad --wait is a usage error, even with the app closed")
+    }
+}
+
+/// A command that must be refused, with the exit and code it must end with.
+private struct Refusal {
+    var argv: [String]
+    var exit: Int32
+    var code: String
+
+    init(_ argv: [String], _ exit: Int32, _ code: String) {
+        self.argv = argv
+        self.exit = exit
+        self.code = code
+    }
+
+    var name: String {
+        argv.joined(separator: " ")
     }
 }
