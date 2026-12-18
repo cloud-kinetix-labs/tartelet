@@ -22,11 +22,12 @@ final class VirtualMachineFleetAdmissionTests: XCTestCase {
     func testFailedCloneReleasesItsReservationBeforeRetrying() async throws {
         let host = FakeHost()
         host.failingClones = 1
+        let retryAtOnce: (Duration) async throws -> Void = { _ in }
         let fleet = VirtualMachineFleet(
             logger: SilentLogger(),
             admission: SpyAdmission(host: host),
             baseVirtualMachine: FakeVirtualMachine(name: "fleet", host: host),
-            sleep: { _ in }
+            sleep: retryAtOnce
         )
         fleet.start(numberOfMachines: 1)
         try await waitUntil { host.events.contains("clone fleet-1") }
@@ -39,7 +40,9 @@ final class VirtualMachineFleetAdmissionTests: XCTestCase {
     func testReplacementDuringMemoryPressureIsHeldWhileRunningJobContinues() async throws {
         let host = FakeHost()
         let provider = FakeSnapshotProvider(.dedicated())
-        let admission = HostCapacityAdmission(snapshotProvider: provider, logger: SilentLogger(), sleep: { _ in try await Task.sleep(for: .milliseconds(2)) })
+        let admission = HostCapacityAdmission(snapshotProvider: provider, logger: SilentLogger()) { _ in
+            try await Task.sleep(for: .milliseconds(2))
+        }
         let fleet = VirtualMachineFleet(logger: SilentLogger(), admission: admission, baseVirtualMachine: FakeVirtualMachine(name: "fleet", host: host))
         fleet.start(numberOfMachines: 2)
         try await waitUntil { host.running == ["fleet-1", "fleet-2"] }
@@ -64,7 +67,9 @@ final class VirtualMachineFleetAdmissionTests: XCTestCase {
         let host = FakeHost()
         var snapshot = HostSnapshot.dedicated()
         snapshot.physicalMemoryBytes = 16 * .gib
-        let admission = HostCapacityAdmission(snapshotProvider: FakeSnapshotProvider(snapshot), logger: SilentLogger(), sleep: { _ in try await Task.sleep(for: .milliseconds(2)) })
+        let admission = HostCapacityAdmission(snapshotProvider: FakeSnapshotProvider(snapshot), logger: SilentLogger()) { _ in
+            try await Task.sleep(for: .milliseconds(2))
+        }
         let fleet = VirtualMachineFleet(logger: SilentLogger(), admission: admission, baseVirtualMachine: FakeVirtualMachine(name: "fleet", host: host))
         fleet.start(numberOfMachines: 2)
         try await waitUntil { host.running.count == 1 && !fleet.heldStarts.isEmpty }

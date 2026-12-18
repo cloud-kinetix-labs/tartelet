@@ -145,16 +145,15 @@ private extension TartHostSnapshotProvider {
                 return .unknown(reason(error, otherwise: "Tart process \(pid) could not be matched to a virtual machine"))
             }
         }
-        var virtualizationProcesses = processes.virtualizationProcessIDs.map { pid in
-            HostProbeParsing.VirtualizationProcess(pid: pid, directory: nil, spec: nil)
-        }
-        // Only when Tart cannot account for every Virtualization process is each one tied to its guest's folder.
-        if virtualizationProcesses.count > guests.count {
-            do {
-                virtualizationProcesses = try await identify(virtualizationProcesses)
-            } catch {
-                return .unknown(reason(error, otherwise: "the Virtualization processes could not be read"))
-            }
+        let virtualizationProcesses: [HostProbeParsing.VirtualizationProcess]
+        // Every process is tied to its guest's folder: a Tart guest still starting has no process yet,
+        // so equal counts do not mean Tart accounts for them all.
+        do {
+            virtualizationProcesses = try await identify(processes.virtualizationProcessIDs.map { pid in
+                HostProbeParsing.VirtualizationProcess(pid: pid, directory: nil, spec: nil)
+            })
+        } catch {
+            return .unknown(reason(error, otherwise: "the Virtualization processes could not be read"))
         }
         return HostProbeParsing.inventory(
             tartGuests: guests,

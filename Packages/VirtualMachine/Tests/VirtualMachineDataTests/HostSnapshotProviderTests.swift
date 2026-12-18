@@ -83,6 +83,33 @@ final class HostSnapshotProviderTests: XCTestCase {
         XCTAssertTrue(reason.contains("unsized"), reason)
     }
 
+    // A Tart guest whose Virtualization process has not appeared yet must not hide a Lume guest that is running.
+    func testCountsALumeGuestBesideATartGuestStillStarting() async throws {
+        let lume = root.appending(path: "lume-vms/guest-1")
+        try FileManager.default.createDirectory(at: lume, withIntermediateDirectories: true)
+        let config = #"{"cpuCount":4,"memorySize":8589934592,"os":"macOS","diskSize":161061273600}"#
+        try Data(config.utf8).write(to: lume.appending(component: "config.json"))
+        let lumeDirectory = lume.path(percentEncoded: false)
+        let tartDirectory = root.appending(path: "tart-home/vms/fleet-1").path(percentEncoded: false)
+        let shell = ScriptedShell { executable, arguments in
+            switch executable {
+            case "ps":
+                return " 400     1 /usr/local/bin/tart run fleet-1\n 500     1 \(Self.virtualizationExecutable)\n"
+            case "lsof" where arguments.contains("400"):
+                return "p400\nf8\nn\(tartDirectory)/config.json\n"
+            case "lsof" where arguments.contains("500"):
+                return "p500\nf9\ns\(8 << 30)\nn\(lumeDirectory)/disk.img\n"
+            default:
+                return try Self.answer(executable)
+            }
+        }
+        let snapshot = try await provider(shell).hostSnapshot()
+        guard case let .known(guests) = snapshot.guests else {
+            return XCTFail("Expected known guests, got \(snapshot.guests)")
+        }
+        XCTAssertEqual(guests.map(\.vmDirectory), [tartDirectory, lumeDirectory])
+    }
+
     func testBlockedTemplateReadTimesOutNamingTheStep() async throws {
         let shell = ScriptedShell { executable, _ in
             executable == "tart" ? try await Self.hang() : try Self.answer(executable)

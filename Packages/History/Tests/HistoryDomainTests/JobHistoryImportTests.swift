@@ -50,7 +50,8 @@ final class JobHistoryImportTests: XCTestCase {
         let client = FakeHistoryClient()
         let now = date("2031-05-06T12:00:00Z")
         client.runs["example-org/app"] = [1: [
-            job(1, status: "completed", conclusion: "failure", created: "2031-05-06T10:00:00Z", started: "2031-05-06T10:01:00Z", completed: "2031-05-06T10:11:00Z"),
+            job(1, status: "completed", conclusion: "failure", created: "2031-05-06T10:00:00Z",
+                started: "2031-05-06T10:01:00Z", completed: "2031-05-06T10:11:00Z"),
             job(2, status: "queued", conclusion: nil, created: "2031-05-06T11:55:00Z", started: "2031-05-06T11:55:00Z", runner: nil)
         ]]
         var ledger = JobHistoryLedger(host: "test-host", recordingSince: now)
@@ -61,9 +62,12 @@ final class JobHistoryImportTests: XCTestCase {
         // The queued job ran, and the failed one was re-run as a second attempt with its own job ID.
         let later = date("2031-05-06T13:00:00Z")
         client.runs["example-org/app"] = [1: [
-            job(1, status: "completed", conclusion: "failure", created: "2031-05-06T10:00:00Z", started: "2031-05-06T10:01:00Z", completed: "2031-05-06T10:11:00Z"),
-            job(2, status: "completed", conclusion: "success", created: "2031-05-06T11:55:00Z", started: "2031-05-06T11:58:00Z", completed: "2031-05-06T12:10:00Z"),
-            job(3, attempt: 2, status: "completed", conclusion: "success", created: "2031-05-06T12:20:00Z", started: "2031-05-06T12:21:00Z", completed: "2031-05-06T12:31:00Z")
+            job(1, status: "completed", conclusion: "failure", created: "2031-05-06T10:00:00Z",
+                started: "2031-05-06T10:01:00Z", completed: "2031-05-06T10:11:00Z"),
+            job(2, status: "completed", conclusion: "success", created: "2031-05-06T11:55:00Z",
+                started: "2031-05-06T11:58:00Z", completed: "2031-05-06T12:10:00Z"),
+            job(3, attempt: 2, status: "completed", conclusion: "success", created: "2031-05-06T12:20:00Z",
+                started: "2031-05-06T12:21:00Z", completed: "2031-05-06T12:31:00Z")
         ]]
         await importer.importJobs(into: &ledger, runnerScope: .organization, routing: routing, now: later)
         await importer.importJobs(into: &ledger, runnerScope: .organization, routing: routing, now: later)
@@ -81,8 +85,12 @@ final class JobHistoryImportTests: XCTestCase {
         let client = FakeHistoryClient()
         let now = date("2031-05-06T12:00:00Z")
         client.repositories = ["example-org/a", "example-org/b"]
-        client.runs["example-org/a"] = [1: (1 ... 3).map { job($0, created: "2031-05-06T10:00:00Z", started: "2031-05-06T10:01:00Z", completed: "2031-05-06T10:02:00Z") }]
-        client.runs["example-org/b"] = [5: [job(9, run: 5, created: "2031-05-06T10:00:00Z", started: "2031-05-06T10:03:00Z", completed: "2031-05-06T10:04:00Z")]]
+        client.runs["example-org/a"] = [1: (1 ... 3).map { id in
+            job(id, created: "2031-05-06T10:00:00Z", started: "2031-05-06T10:01:00Z", completed: "2031-05-06T10:02:00Z")
+        }]
+        client.runs["example-org/b"] = [5: [
+            job(9, run: 5, created: "2031-05-06T10:00:00Z", started: "2031-05-06T10:03:00Z", completed: "2031-05-06T10:04:00Z")
+        ]]
         client.jobPageFailures["example-org/a#1#2"] = 2
         var ledger = JobHistoryLedger(host: "test-host", recordingSince: now)
         let importer = JobHistoryImporter(client: client)
@@ -129,7 +137,8 @@ final class JobHistoryImportTests: XCTestCase {
         let now = date("2031-05-06T12:00:00Z")
         let client = FakeHistoryClient()
         client.runs["example-org/app"] = [1: [
-            job(1, created: "2031-05-06T10:00:00Z", started: "2031-05-06T10:01:00Z", completed: "2031-05-06T10:02:00Z", labels: ["mac-label"], runner: "linux-template-2"),
+            job(1, created: "2031-05-06T10:00:00Z", started: "2031-05-06T10:01:00Z", completed: "2031-05-06T10:02:00Z",
+                labels: ["mac-label"], runner: "linux-template-2"),
             job(2, created: "2031-05-06T10:00:00Z", started: "2031-05-06T10:01:00Z", completed: "2031-05-06T10:02:00Z", labels: ["Self-Hosted", "Shared"]),
             job(3, created: "2031-05-06T10:00:00Z", started: "2031-05-06T10:01:00Z", completed: "2031-05-06T10:02:00Z", labels: ["ubuntu-latest"])
         ]]

@@ -69,7 +69,7 @@ public struct JobHistoryLedger: Codable, Equatable, Sendable {
 
     /// Replaces stored attempts that share a repository and job ID, so re-imports never duplicate.
     public mutating func upsert(_ records: [JobRecord]) {
-        var byKey = Dictionary(jobs.map { (JobKey($0), $0) }, uniquingKeysWith: { _, new in new })
+        var byKey = Dictionary(jobs.map { (JobKey($0), $0) }) { _, new in new }
         for record in records {
             byKey[JobKey(record)] = record
         }
@@ -81,6 +81,16 @@ public struct JobHistoryLedger: Codable, Equatable, Sendable {
 
     public mutating func apply(_ result: JobImport) {
         upsert(result.jobs)
+        // A complete or partial import read the repository listing: every listed repository is either covered
+        // or named in a problem. Coverage of a repository it no longer lists would hold back the common period.
+        let listed: Set<String>? = switch result.outcome {
+        case .complete: Set(result.covered.keys)
+        case let .partial(problems): Set(result.covered.keys).union(problems.map(\.repository))
+        case .permissionNotGranted, .failed: nil
+        }
+        if let listed {
+            coverage = coverage.filter { listed.contains($0.key) }
+        }
         for (repository, interval) in result.covered {
             if let existing = coverage[repository], interval.start <= existing.end {
                 coverage[repository] = DateInterval(start: min(existing.start, interval.start), end: max(existing.end, interval.end))

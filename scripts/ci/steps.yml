@@ -1,9 +1,17 @@
-# Every check a pull request gets, in order. The single source for both places they run:
-# GitHub's workflows call `scripts/ci/run --only <step>`, and `scripts/ci/pr` runs the whole list on a Mac
-# against a PR's head merged onto its base. The `parity` step fails when the workflows and this file drift.
+# Every check a pull request gets, in order. GitHub's workflows run them with `scripts/ci/run --only <step>`, and the
+# `parity` step fails when the workflows and this file drift.
 
-# Tools the steps need. `pinned` is asserted before any step runs, by name; `install` makes the runner fetch that
-# exact build (checksum-verified) in CI and locally alike. `unpinned` says why a version is only reported.
+# The GitHub image PR jobs run on (`pool` below names the ones a `ci:local` label moves). It carries the pinned Xcode
+# beside its own default, so a job needs no setup step: the runner selects that Xcode itself. A pool Mac needs that
+# Xcode at the same path or selected; the toolchain check fails a job by name otherwise.
+runs_on: xcode-27
+
+# Tools the steps need. `pinned` is asserted before any step runs, and a mismatch fails the job by name;
+# `install` makes the runner fetch that exact build (checksum-verified) in CI and locally alike; a tool without `pinned`
+# is only reported. `developer_dir` is exported as DEVELOPER_DIR when it exists (the image keeps each Xcode
+# there); a Mac without it uses its selected Xcode, and the version check decides whether that is the pinned one.
+#
+# The xcode-27 image carries Xcode 27.2 (27B52) beside its default, 27.1.
 toolchain:
   - name: swiftlint
     pinned: 0.65.1
@@ -12,26 +20,27 @@ toolchain:
       url: https://github.com/realm/SwiftLint/releases/download/0.65.1/portable_swiftlint.zip
       sha256: c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0
   - name: xcode
-    version_command: xcodebuild -version
-    unpinned: the workflows run on macos-15 and select no Xcode, so GitHub uses that image's default
+    pinned: Xcode 27.2 Build version 27B52
+    developer_dir: /Applications/Xcode_27.2.app/Contents/Developer
+    version_command: xcodebuild -version | paste -sd' ' -
   - name: swift
-    version_command: swift --version
-    unpinned: follows the Xcode in use
+    pinned: Apple Swift version 6.4.2
+    version_command: swift --version 2>&1 | grep -o 'Apple Swift version [0-9.]*'
   - name: xcodegen
+    # Not pinned: CI installs the current Homebrew xcodegen.
     version_command: xcodegen --version
-    unpinned: CI installs the current Homebrew xcodegen
 
 steps:
   - name: parity
     run: scripts/ci/run --parity
     timeout_minutes: 2
   - name: ci-tests
-    run: ruby scripts/ci/test/ci_test.rb
+    run: ruby -e 'Dir["scripts/ci/test/*_test.rb"].sort.each { |f| require File.expand_path(f) }'
     timeout_minutes: 3
   - name: swiftlint
     run: swiftlint --quiet --reporter github-actions-logging
     timeout_minutes: 10
-    tools: [swiftlint]
+    tools: [swiftlint, xcode]
   - name: package-tests
     run: scripts/test-packages.sh
     timeout_minutes: 45
@@ -39,17 +48,26 @@ steps:
   - name: signed-app-build
     run: scripts/build-app.sh "$CI_WORK/tartelet-build"
     timeout_minutes: 30
-    tools: [xcode, xcodegen]
+    tools: [xcode, swift, xcodegen]
 
 # Workflow `run:` steps that are deliberately not part of the list. `parity` fails on any other workflow command,
 # and on a declaration whose workflow step no longer exists.
 not_mirrored:
   - step: tests.yml › SignedAppBuild › Install XcodeGen
-    reason: provisioning only; a local Mac must already have xcodegen, and the toolchain check names it when missing
+    reason: provisioning only; outside CI xcodegen must already be installed, and the toolchain check names it when missing
 
-# Every job of a pull_request workflow must carry exactly this `if:`. It is the `ci:local` switch: with the label,
-# PR jobs skip instead of queueing; a label event other than adding or removing `ci:local` runs no job.
+# PR jobs that run on the self-hosted pool when their PR carries the `ci:local` label. Each must carry exactly the
+# `runs-on` that scripts/ci/lib.rb builds from these labels and `runs_on` (CI.routed_runs_on): the pool only for a
+# labelled pull_request whose head branch lives in this repository, never for a fork's; the image otherwise. Every
+# other PR job must run on `runs_on`, and `parity` fails on any other `runs-on`. SignedAppBuild stays on the image.
+pool:
+  labels: [self-hosted, local-pool, macos]
+  jobs: [SwiftLint, PackageTests]
+
+# Every job of a pull_request workflow must carry exactly this `if:`. A label event other than adding or removing
+# `ci:local` runs no job, so an unrelated label never restarts a run; adding or removing it reruns the routed jobs on
+# their new runner.
 pr_gate: >-
   github.event_name != 'pull_request' ||
-  (!contains(github.event.pull_request.labels.*.name, 'ci:local') &&
-  ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'ci:local'))
+  (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+  github.event.label.name == 'ci:local'

@@ -94,13 +94,21 @@ private extension ControlServer {
                 return .failed("\(socketPath) exists and is not a socket")
             }
             let probe = UnixSocket.make()
+            guard probe >= 0 else {
+                return .failed("no socket could be created to probe \(socketPath) (\(String(cString: strerror(errno))))")
+            }
             let error = UnixSocket.connect(probe, to: socketPath)
             close(probe)
-            if error == nil {
+            switch error {
+            case nil:
                 return .anotherInstanceAnswers
+            case ECONNREFUSED, ENOENT:
+                // Nothing answers: a copy of the app that quit without cleaning up left it behind.
+                unlink(socketPath)
+            case let error?:
+                // Any other failure says nothing about whether a copy of the app listens, so its socket stays.
+                return .failed("\(socketPath) could not be probed (\(String(cString: strerror(error))))")
             }
-            // Nothing answers: a copy of the app that quit without cleaning up left it behind.
-            unlink(socketPath)
         }
         let fd = UnixSocket.make()
         guard fd >= 0 else {
@@ -140,7 +148,10 @@ private extension ControlServer {
         setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         guard peerUID(connection) == getuid() else {
             logger.error("Control socket refused a connection from another user")
-            _ = UnixSocket.writeAll(connection, ControlJSON.failure(.forbidden, code: "forbidden", message: "Only the user Tartelet runs as may use its control socket"))
+            _ = UnixSocket.writeAll(
+                connection,
+                ControlJSON.failure(.forbidden, code: "forbidden", message: "Only the user Tartelet runs as may use its control socket")
+            )
             close(connection)
             return
         }
@@ -155,14 +166,19 @@ private extension ControlServer {
             _ = UnixSocket.writeAll(connection, data)
             close(connection)
         }
-        switch UnixSocket.read(connection, until: deadline, limit: ControlRequest.maximumBytes, stop: { $0.contains(UInt8(ascii: "\n")) }) {
+        let end = UnixSocket.read(connection, until: deadline, limit: ControlRequest.maximumBytes) { $0.contains(UInt8(ascii: "\n")) }
+        switch end {
         case let .complete(data):
             let line = data.split(separator: UInt8(ascii: "\n"), maxSplits: 1, omittingEmptySubsequences: false).first ?? Data()
             guard let request = try? JSONDecoder().decode(ControlRequest.self, from: line) else {
                 return reply(ControlJSON.failure(.usage, code: "usage", message: "The request is not a control request line"))
             }
             guard request.protocol == ControlRequest.currentProtocol else {
-                return reply(ControlJSON.failure(.usage, code: "protocol", message: "This app speaks control protocol \(ControlRequest.currentProtocol), not \(request.protocol)"))
+                return reply(ControlJSON.failure(
+                    .usage,
+                    code: "protocol",
+                    message: "This app speaks control protocol \(ControlRequest.currentProtocol), not \(request.protocol)"
+                ))
             }
             let handle = handle
             Task {

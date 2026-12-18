@@ -111,7 +111,6 @@ public struct CapacityEstimate: Equatable, Sendable {
         let gib = UInt64(1) << 30
         return MemoryEstimate(
             physicalBytes: snapshot.physicalMemoryBytes,
-            reserveBytes: policy.hostMemoryReserveBytes,
             guestBytes: usage.first { $0.resource == .memory }?.guests,
             conservativeBudgetBytes: conservative,
             swapUsedBytes: snapshot.swapUsedBytes,
@@ -176,7 +175,6 @@ public struct OvercommitScenario: Equatable, Sendable {
 
 public struct MemoryEstimate: Equatable, Sendable {
     public var physicalBytes: UInt64
-    public var reserveBytes: UInt64
     /// Memory of every guest, external and managed; nil while the inventory is unknown.
     public var guestBytes: UInt64?
     /// Physical memory minus the host reserve: the only budget that admits guests.

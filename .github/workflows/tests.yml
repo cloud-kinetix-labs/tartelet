@@ -1,5 +1,6 @@
 # Runs list steps from scripts/ci/steps.yml; `scripts/ci/run --parity` fails when this file and the list drift.
-# The `if:` is the ci:local switch: label a PR `ci:local` to skip these jobs and sign off locally (scripts/ci/pr).
+# Label a PR `ci:local` to run its lint and test jobs on the self-hosted pool (never for a fork's PR); the `if:` makes
+# any other label event run nothing. `parity` fails when a job's `if:` or `runs-on` differs from the list.
 name: Tests
 permissions:
   contents: read
@@ -13,9 +14,13 @@ jobs:
   PackageTests:
     if: >-
       github.event_name != 'pull_request' ||
-      (!contains(github.event.pull_request.labels.*.name, 'ci:local') &&
-      ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'ci:local'))
-    runs-on: macos-15
+      (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+      github.event.label.name == 'ci:local'
+    runs-on: >-
+      ${{ fromJSON(github.event_name == 'pull_request' &&
+      contains(github.event.pull_request.labels.*.name, 'ci:local') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      '["self-hosted","local-pool","macos"]' || '"xcode-27"') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,9 +31,9 @@ jobs:
   SignedAppBuild:
     if: >-
       github.event_name != 'pull_request' ||
-      (!contains(github.event.pull_request.labels.*.name, 'ci:local') &&
-      ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'ci:local'))
-    runs-on: macos-15
+      (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+      github.event.label.name == 'ci:local'
+    runs-on: xcode-27
     steps:
       - name: Checkout
         uses: actions/checkout@v4

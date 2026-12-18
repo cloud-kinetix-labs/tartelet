@@ -26,7 +26,8 @@ enum SyntheticHistory {
         var ledger = JobHistoryLedger(host: "example-host", recordingSince: recordAvailability ? start.addingTimeInterval(-86_400) : end)
         if recordAvailability {
             for pool in RunnerPool.allCases {
-                ledger.record(LifecycleRecord(date: start.addingTimeInterval(-3_600), pool: pool, event: VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")))
+                let started = VirtualMachineLifecycleEvent(kind: .fleetStarted, slot: nil, template: "template")
+                ledger.record(LifecycleRecord(date: start.addingTimeInterval(-3_600), pool: pool, event: started))
             }
         }
         var jobs: [JobRecord] = []
