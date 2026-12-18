@@ -233,7 +233,7 @@ module CI
     def tools_dir
       return File.join(ENV['RUNNER_TEMP'], 'ci-tools') if ENV['RUNNER_TEMP']
 
-      ENV['CI_TOOLS_DIR'] || File.join(Dir.home, 'Library', 'Caches', 'tartelet-ci')
+      File.join(Dir.home, 'Library', 'Caches', 'tartelet-ci')
     end
 
     # Installs every needed tool that has an `install` source; returns the directories to put first on PATH.

@@ -4,15 +4,14 @@
 # Runs the PR checks of scripts/ci/steps.yml in the current directory, every step even after a failure.
 # GitHub's workflows call it with --only.
 #
-# Usage: scripts/ci/run [--only step,...] [--list] [--parity] [--toolchain]
+# Usage: scripts/ci/run [--only step,...] [--parity] [--toolchain]
 require 'optparse'
 require_relative 'lib'
 
 options = {}
 OptionParser.new do |o|
-  o.banner = 'Usage: scripts/ci/run [--only step,...] [--list] [--parity] [--toolchain]'
+  o.banner = 'Usage: scripts/ci/run [--only step,...] [--parity] [--toolchain]'
   o.on('--only STEPS', Array, 'Run only these steps, in list order') { |v| options[:only] = v }
-  o.on('--list', 'Print the steps and exit') { options[:list] = true }
   o.on('--parity', 'Check the workflows against the list and exit') { options[:parity] = true }
   o.on('--toolchain', 'Check the pinned tools and exit; runs no step') { options[:toolchain] = true }
 end.parse!
@@ -21,13 +20,6 @@ abort "unexpected argument(s): #{ARGV.join(' ')}" unless ARGV.empty?
 begin
   root = Dir.pwd
   list = CI::List.load(File.join(root, CI::LIST_PATH))
-  if options[:list]
-    list.steps.each do |s|
-      tools = s.tools.empty? ? '' : "  [#{s.tools.join(', ')}]"
-      puts "#{s.name.ljust(18)} #{CI.format_duration(s.timeout_minutes * 60).rjust(7)}  #{s.run}#{tools}"
-    end
-    exit 0
-  end
   if options[:parity]
     problems = CI::Parity.check(root, list)
     if problems.empty?
