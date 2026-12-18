@@ -299,10 +299,13 @@ private extension HostSnapshotProviderTests {
     }
 
     /// Ignores cancellation, like a process stuck behind a permission prompt.
+    /// A process that ignores the stop for ten seconds. It waits off the concurrency pool: a loop over `try? Task.sleep`
+    /// spins once cancelled and holds a pool thread, which on a runner with few cores starves the next read's timer.
     static func hang() async throws -> String {
-        let end = Date().addingTimeInterval(10)
-        while Date() < end {
-            try? await Task.sleep(for: .milliseconds(20))
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 10) {
+                continuation.resume()
+            }
         }
         return ""
     }
