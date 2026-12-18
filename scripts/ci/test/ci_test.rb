@@ -191,6 +191,16 @@ class ParityTest < CITestCase
     assert_equal [], CI::Parity.check(@root, list(steps: [step('lint')]))
   end
 
+  def test_a_pull_request_target_workflow_is_checked_like_a_pull_request_one
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']]] })
+    workflow('target.yml', { 'Sneak' => [nil, [['Sneak', 'make extra-check']]] }, trigger: 'pull_request_target: {}')
+    workflow('list.yml', { 'Other' => [nil, [['Other', 'scripts/ci/run --only lint']]] }, trigger: '[pull_request_target]')
+    assert_equal ['list.yml › Other: its `if:` is not the ci:local label-event gate (pr_gate in scripts/ci/steps.yml)',
+                  'target.yml › Sneak: its `if:` is not the ci:local label-event gate (pr_gate in scripts/ci/steps.yml)',
+                  'target.yml › Sneak › Sneak: workflow step is neither a `scripts/ci/run` call nor declared in not_mirrored'],
+                 CI::Parity.check(@root, list(steps: [step('lint')]))
+  end
+
   def test_the_repository_workflows_match_the_repository_list
     root = File.expand_path('../../..', __dir__)
     assert_equal [], CI::Parity.check(root, CI::List.load(File.join(root, CI::LIST_PATH)))

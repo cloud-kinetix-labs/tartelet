@@ -174,12 +174,15 @@ module CI
       node.key?('continue-on-error') && node['continue-on-error'] != false
     end
 
+    # pull_request_target runs with the base repository's secrets, so it needs the same gates.
+    PR_TRIGGERS = %w[pull_request pull_request_target].freeze
+
     # YAML 1.1 reads the bare key `on` as true.
     def self.pull_request_trigger?(workflow)
       triggers = workflow.key?('on') ? workflow['on'] : workflow[true]
       case triggers
-      when Hash then triggers.key?('pull_request')
-      else Array(triggers).include?('pull_request')
+      when Hash then PR_TRIGGERS.any? { |t| triggers.key?(t) }
+      else (Array(triggers) & PR_TRIGGERS).any?
       end
     end
 
