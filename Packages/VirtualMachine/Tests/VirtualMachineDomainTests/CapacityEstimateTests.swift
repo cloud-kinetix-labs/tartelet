@@ -201,6 +201,21 @@ final class CapacityEstimateTests: XCTestCase {
         XCTAssertEqual(reading.templates, [.linux: .linux])
     }
 
+    // A template read that never finished is a reason to show, not a template that does not exist.
+    func testReadingReportsATemplateReadThatTimedOut() async throws {
+        let provider = FakeSnapshotProvider(.dedicated())
+        await provider.setTemplates(["linux-template": .linux])
+        await provider.setTimedOut(["mac-template"])
+        let admission = HostCapacityAdmission(snapshotProvider: provider, logger: SilentLogger(), sleep: { _ in })
+        do {
+            _ = try await admission.read(templates: [.macOS: "mac-template", .linux: "linux-template"])
+            XCTFail("A timed-out template read must not read as a missing template")
+        } catch let error as HostReadTimedOut {
+            XCTAssertEqual(error.step, "tart get mac-template")
+            XCTAssertTrue(error.localizedDescription.contains("removable volume"), error.localizedDescription)
+        }
+    }
+
     func testReadingWithoutAnyTemplateReturnsTheHostInsteadOfThrowing() async throws {
         let provider = FakeSnapshotProvider(.dedicated(guests: [.external("qa-1", .qaMac)]))
         await provider.setUnreadable(["missing"])
