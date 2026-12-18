@@ -95,12 +95,12 @@ private extension TartHostSnapshotProvider {
         )
     }
 
-    /// A file system call can block on a volume behind a macOS prompt; it runs off the concurrency pool so a stuck call
-    /// cannot starve it, and is bounded like any other read.
+    /// A file system call can block on a volume behind a macOS prompt. It runs on one serial queue, off the concurrency
+    /// pool, so a stuck call holds one thread however often the host is re-read; later calls wait and time out by name.
     func fileRead<Value>(_ step: String, _ body: @escaping () -> Value) async throws -> Value {
         try await bounded(step, mayAwaitPermission: true) {
             await withCheckedContinuation { continuation in
-                DispatchQueue.global(qos: .utility).async {
+                fileReadQueue.async {
                     continuation.resume(returning: body())
                 }
             }
@@ -169,7 +169,14 @@ private extension TartHostSnapshotProvider {
     func identify(_ processes: [HostProbeParsing.VirtualizationProcess]) async throws -> [HostProbeParsing.VirtualizationProcess] {
         var identified: [HostProbeParsing.VirtualizationProcess] = []
         for var process in processes {
-            let openFiles = try? await run("lsof for Virtualization process \(process.pid)", "/usr/sbin/lsof", ["-a", "-p", "\(process.pid)", "-Fn"])
+            let openFiles: String?
+            do {
+                openFiles = try await run("lsof for Virtualization process \(process.pid)", "/usr/sbin/lsof", ["-a", "-p", "\(process.pid)", "-Fn"])
+            } catch let timedOut as HostReadTimedOut {
+                throw timedOut
+            } catch {
+                openFiles = nil
+            }
             process.directory = openFiles.flatMap(HostProbeParsing.virtualizationDirectory(fromLsof:))
             if let directory = process.directory {
                 let config = (directory as NSString).appendingPathComponent("config.json")
@@ -246,6 +253,8 @@ private extension TartHostSnapshotProvider {
         return value
     }
 }
+
+private let fileReadQueue = DispatchQueue(label: "TartHostSnapshotProvider.fileReads", qos: .utility)
 
 /// One machine in `tart get --format json`.
 private struct TartGet: Decodable {

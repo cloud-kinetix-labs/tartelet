@@ -78,6 +78,35 @@ final class HostSnapshotProviderTests: XCTestCase {
         }
     }
 
+    // Pool starts read the host at once, one per slot. Stuck processes must not take the threads their timeouts run on.
+    func testMoreStuckReadsThanThreadsAllTimeOut() throws {
+        let marker = "62.\(Int.random(in: 1_000 ... 9_999))"
+        let stub = root.appending(component: "tart")
+        try Data("#!/bin/sh\nexec /bin/sleep \(marker)\n".utf8).write(to: stub)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path(percentEncoded: false))
+        defer { _ = try? Process.run(URL(filePath: "/usr/bin/pkill"), arguments: ["-f", "sleep \(marker)"]).waitUntilExit() }
+        let provider = TartHostSnapshotProvider(
+            homeProvider: FixedHome(url: root.appending(component: "tart-home")),
+            shell: ProcessShell(),
+            tartPath: stub.path(percentEncoded: false),
+            readTimeout: .milliseconds(500)
+        )
+        let reads = ProcessInfo.processInfo.activeProcessorCount * 2
+        let timedOut = expectation(description: "every stuck read times out")
+        timedOut.expectedFulfillmentCount = reads
+        for _ in 0 ..< reads {
+            _ = Task.detached {
+                do {
+                    _ = try await provider.guestSpec(template: "linux-template")
+                } catch is HostReadTimedOut {
+                    timedOut.fulfill()
+                }
+            }
+        }
+        // Waits on the main thread, so a starved concurrency pool fails here instead of hanging the run.
+        wait(for: [timedOut], timeout: 15)
+    }
+
     // A real process that never answers is stopped, so a stuck tart does not outlive the read.
     func testTimedOutProcessIsTerminated() async throws {
         let marker = "61.\(Int.random(in: 1_000 ... 9_999))"
