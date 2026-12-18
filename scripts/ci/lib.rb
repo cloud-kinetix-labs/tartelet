@@ -17,11 +17,23 @@ module CI
 
   class Error < StandardError; end
 
+  LABEL = 'ci:local'
+
+  # The `runs-on` of a PR job that may use the self-hosted pool. A `pull_request` run uses the workflow file from the
+  # PR itself, so this guard only keeps maintainers' own workflows honest; what stops a fork PR from naming the pool
+  # outright is the repository's setting that makes outside contributors' runs wait for approval.
+  def self.routed_runs_on(pool_labels, image)
+    "${{ fromJSON(github.event_name == 'pull_request' && " \
+      "contains(github.event.pull_request.labels.*.name, '#{LABEL}') && " \
+      'github.event.pull_request.head.repo.full_name == github.repository && ' \
+      "'#{JSON.generate(pool_labels)}' || '#{JSON.generate(image)}') }}"
+  end
+
   Step = Struct.new(:name, :run, :timeout_minutes, :tools)
   Tool = Struct.new(:name, :pinned, :version_command, :install, :unpinned, :developer_dir)
 
   class List
-    attr_reader :path, :steps, :tools, :not_mirrored, :pr_gate, :runs_on
+    attr_reader :path, :steps, :tools, :not_mirrored, :pr_gate, :runs_on, :pool_labels, :pool_jobs
 
     def self.load(path)
       raise Error, "no step list at #{path}" unless File.file?(path)
@@ -41,6 +53,8 @@ module CI
       end
       @not_mirrored = Array(data['not_mirrored']).map { |d| { 'step' => d.fetch('step'), 'reason' => d['reason'].to_s } }
       @pr_gate = data['pr_gate']
+      @pool_labels = Array(data.dig('pool', 'labels')).map(&:to_s)
+      @pool_jobs = Array(data.dig('pool', 'jobs')).map(&:to_s)
       validate
     end
 
@@ -55,6 +69,13 @@ module CI
 
     def tool(name)
       tools.find { |t| t.name == name }
+    end
+
+    # What a PR job's `runs-on` must be, or nil when the list sets no image.
+    def runs_on_for(job_id)
+      return CI.routed_runs_on(pool_labels, runs_on) if pool_jobs.include?(job_id)
+
+      runs_on
     end
 
     private
@@ -72,6 +93,10 @@ module CI
       not_mirrored.each do |d|
         raise Error, "#{path}: not_mirrored #{d['step']} has no reason" if d['reason'].strip.empty?
       end
+      return if pool_jobs.empty?
+
+      raise Error, "#{path}: pool.jobs needs pool.labels and runs_on" if pool_labels.empty? || runs_on.nil?
+      raise Error, "#{path}: SignedAppBuild must never run on the pool" if pool_jobs.include?('SignedAppBuild')
     end
   end
 
@@ -82,6 +107,7 @@ module CI
     def self.check(root, list)
       problems = []
       covered = Set.new
+      pr_jobs = []
       run_steps = []
       Dir.glob(File.join(root, WORKFLOWS_GLOB)).sort.each do |file|
         workflow = YAML.safe_load(File.read(file)) || {}
@@ -89,12 +115,19 @@ module CI
 
         base = File.basename(file)
         (workflow['jobs'] || {}).each do |job_id, job|
+          pr_jobs << job_id
           if list.pr_gate && squash(job['if']) != squash(list.pr_gate)
-            problems << "#{base} › #{job_id}: its `if:` is not the ci:local switch (pr_gate in #{LIST_PATH})"
+            problems << "#{base} › #{job_id}: its `if:` is not the ci:local label-event gate (pr_gate in #{LIST_PATH})"
           end
-          if list.runs_on && job['runs-on'] != list.runs_on
-            problems << "#{base} › #{job_id}: runs-on is #{job['runs-on'].inspect}, " \
-                        "the image carrying the pinned toolchain is #{list.runs_on.inspect} (runs_on in #{LIST_PATH})"
+          expected = list.runs_on_for(job_id)
+          if expected && !(job['runs-on'].is_a?(String) && squash(job['runs-on']) == squash(expected))
+            problems << if list.pool_jobs.include?(job_id)
+                          "#{base} › #{job_id}: runs-on is not the ci:local pool routing (pool in #{LIST_PATH}): " \
+                            "want #{expected}"
+                        else
+                          "#{base} › #{job_id}: runs-on is #{job['runs-on'].inspect}, the image carrying the pinned " \
+                            "toolchain is #{list.runs_on.inspect} (runs_on in #{LIST_PATH})"
+                        end
           end
           Array(job['steps']).each_with_index do |step, index|
             next unless step['run']
@@ -119,6 +152,9 @@ module CI
       end
       (declared - run_steps).each do |key|
         problems << "not_mirrored names #{key}, which is not a run: step of any pull_request workflow"
+      end
+      (list.pool_jobs - pr_jobs).each do |job_id|
+        problems << "pool job #{job_id} is no job of any pull_request workflow"
       end
       (list.steps.map(&:name) - covered.to_a).each do |name|
         problems << "list step #{name} runs in no pull_request workflow"
@@ -183,7 +219,7 @@ module CI
     end
 
     # Returns the process exit status: 0 all passed, 1 a step failed, 3 the toolchain check failed.
-    # toolchain_only stops after that check, so a signoff can refuse before it changes anything on the PR.
+    # toolchain_only stops after that check (`scripts/ci/run --toolchain`).
     def run(toolchain_only: false)
       work = ENV['RUNNER_TEMP'] ? Dir.mktmpdir('ci-work-', ENV['RUNNER_TEMP']) : Dir.mktmpdir('tartelet-ci-')
       env = { 'CI_WORK' => work, 'PATH' => provision.map { |dir| "#{dir}:" }.join + ENV.fetch('PATH') }
@@ -362,7 +398,6 @@ module CI
   # The PR comment and commit statuses scripts/ci/pr posts for a full local run.
   module Signoff
     MARKER = '<!-- tartelet-ci-local-signoff -->'
-    LABEL = 'ci:local'
     ICON = { 'pass' => '✅', 'fail' => '❌', 'timeout' => '⏱️' }.freeze
     VERB = { 'pass' => 'passed', 'fail' => 'FAILED', 'timeout' => 'TIMED OUT' }.freeze
 
@@ -418,7 +453,8 @@ module CI
       lines += ['', '---',
                 '<sub>Honour-based: these results come from the poster’s own Mac, and GitHub Free enforces no required ' \
                 'check, so this signoff neither blocks nor permits a merge by itself. Rerunning `scripts/ci/pr` updates ' \
-                "this comment; removing the `#{LABEL}` label brings the remote PR jobs back.</sub>"]
+                "this comment. The `#{LABEL}` label is separate: it moves the lint and test jobs to the self-hosted " \
+                'pool, and the signoff neither needs nor sets it.</sub>']
       lines.join("\n")
     end
   end
