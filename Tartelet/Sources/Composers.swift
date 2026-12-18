@@ -27,6 +27,7 @@ enum Composers {
             homeProvider: SettingsTartHomeProvider(settingsStore: settingsStore),
             shell: ProcessShell()
         ),
+        highestStartPressure: { settingsStore.highestStartPressure },
         logger: logger(subsystem: "HostCapacityAdmission"),
         // History keeps the peaks of the snapshots admission reads anyway; nothing extra is measured.
         observeSnapshot: { snapshot in

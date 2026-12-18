@@ -49,6 +49,7 @@ struct StatusProjection: Encodable {
     var tartHome: String?
     var selectedLibrary: String
     var startPoolsAtLaunch: Bool
+    var highestStartPressure: String
     var pools: [String: Pool]
     var gitHub: GitHub
 }
@@ -118,6 +119,8 @@ struct CapacityProjection: Encodable {
         var cpus: Int
         var memoryBytes: UInt64
         var memoryPressure: String
+        /// The highest pressure at which a start is still admitted; critical always holds one.
+        var highestStartPressure: String
         var swapUsedBytes: UInt64?
         var managedDirectory: String
         var guestsKnown: Bool
@@ -180,6 +183,7 @@ struct CapacityProjection: Encodable {
             cpus: snapshot.physicalCPUCount,
             memoryBytes: snapshot.physicalMemoryBytes,
             memoryPressure: snapshot.memoryPressure.rawValue,
+            highestStartPressure: reading.policy.highestStartPressure.rawValue,
             swapUsedBytes: snapshot.swapUsedBytes,
             managedDirectory: snapshot.managedVirtualMachinesDirectory,
             guestsKnown: guestsUnknownReason == nil,
@@ -251,7 +255,8 @@ struct ManualMachinesProjection: Encodable {
         var ownership: String
         var state: String
         var stateDetail: String?
-        var inSelectedLibrary: Bool?
+        /// False for a VM another tool runs, which has no Tart library.
+        var inSelectedLibrary: Bool
         var spec: SpecProjection?
         /// Actions the Settings window would offer now.
         var available: [String]
@@ -282,7 +287,7 @@ struct ManualMachinesProjection: Encodable {
                 ownership: machine.ownership.rawValue,
                 state: state,
                 stateDetail: detail,
-                inSelectedLibrary: machine.id.isLauncher ? nil : machine.isInSelectedLibrary,
+                inSelectedLibrary: !machine.id.isLauncher && machine.isInSelectedLibrary,
                 spec: machine.spec.map(SpecProjection.init),
                 available: actions.filter { machine.unavailableReason($0.1) == nil }.map(\.0),
                 unavailable: Dictionary(uniqueKeysWithValues: actions.compactMap { name, action in machine.unavailableReason(action).map { (name, $0) } })

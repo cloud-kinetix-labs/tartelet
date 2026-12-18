@@ -125,7 +125,7 @@ struct AddManualMachineSheet: View {
         case .copy:
             template.isEmpty || name.isEmpty
         case .launcher:
-            [name, startCommand, stopCommand, statusCommand].contains { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+            [name, startCommand, stopCommand, statusCommand].contains { $0.allSatisfy(\.isWhitespace) }
         }
     }
 
@@ -138,7 +138,7 @@ struct AddManualMachineSheet: View {
         Stepper(value: $cpuCount, in: 1 ... 128) {
             LabeledContent(L10n.Settings.Manual.launcherCPUs, value: "\(cpuCount)")
         }
-        Stepper(value: $memoryGiB, in: 1 ... 1024) {
+        Stepper(value: $memoryGiB, in: 1 ... 1_024) {
             LabeledContent(L10n.Settings.Manual.launcherMemory, value: "\(memoryGiB)")
         }
         Text(L10n.Settings.Manual.launcherFooter)

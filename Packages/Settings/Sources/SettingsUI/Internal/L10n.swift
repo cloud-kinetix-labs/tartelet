@@ -570,6 +570,14 @@ internal enum L10n {
       internal static let startVirtualMachinesOnAppLaunch = L10n.tr("Localizable", "settings.virtual_machine.start_virtual_machines_on_app_launch", fallback: "Start Runner Pools on App Launch")
       /// Manual VMs are never started automatically.
       internal static let startOnLaunchFooter = L10n.tr("Localizable", "settings.virtual_machine.start_on_launch_footer", fallback: "Manual VMs are never started automatically.")
+      /// Start VMs at Memory Pressure
+      internal static let pressureTitle = L10n.tr("Localizable", "settings.virtual_machine.pressure.title", fallback: "Start VMs at Memory Pressure")
+      /// Normal only
+      internal static let pressureNormal = L10n.tr("Localizable", "settings.virtual_machine.pressure.normal", fallback: "Normal only")
+      /// Normal or warning
+      internal static let pressureWarning = L10n.tr("Localizable", "settings.virtual_machine.pressure.warning", fallback: "Normal or warning")
+      /// Critical memory pressure always holds a start. At warning, running VMs still count against the host's memory and CPUs.
+      internal static let pressureFooter = L10n.tr("Localizable", "settings.virtual_machine.pressure.footer", fallback: "Critical memory pressure always holds a start. At warning, running VMs still count against the host's memory and CPUs.")
       /// Tart Home
       internal static let tartHome = L10n.tr("Localizable", "settings.virtual_machine.tart_home", fallback: "Tart Home")
       /// Unknown

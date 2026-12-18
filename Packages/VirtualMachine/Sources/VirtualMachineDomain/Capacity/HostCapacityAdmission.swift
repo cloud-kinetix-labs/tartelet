@@ -26,12 +26,21 @@ public protocol VirtualMachineStartAdmission: AnyObject, Sendable {
 
 public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineAdmission {
     private let snapshotProvider: HostSnapshotProvider
-    nonisolated public let policy: CapacityPolicy
+    private let basePolicy: CapacityPolicy
+    private let highestStartPressure: @Sendable () -> MemoryPressure
     private let logger: Logger
     private let sleep: @Sendable (Duration) async throws -> Void
     private let recheckInterval: Duration
     private let observeSnapshot: @Sendable (HostSnapshot) -> Void
     private var reservations: [String: (claim: AdmissionClaim, guest: ManagedGuest)] = [:]
+
+    /// The policy as it stands now: the highest start pressure is read again for every decision, so a changed setting
+    /// applies to the next start without a restart.
+    nonisolated public var policy: CapacityPolicy {
+        var policy = basePolicy
+        policy.highestStartPressure = highestStartPressure()
+        return policy
+    }
 
     var reservedSlots: [String] {
         reservations.keys.sorted()
@@ -40,6 +49,7 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
     public init(
         snapshotProvider: HostSnapshotProvider,
         policy: CapacityPolicy = CapacityPolicy(),
+        highestStartPressure: (@Sendable () -> MemoryPressure)? = nil,
         logger: Logger,
         recheckInterval: Duration = .seconds(30),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -47,7 +57,8 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
     ) {
         self.observeSnapshot = observeSnapshot
         self.snapshotProvider = snapshotProvider
-        self.policy = policy
+        self.basePolicy = policy
+        self.highestStartPressure = highestStartPressure ?? { policy.highestStartPressure }
         self.logger = logger
         self.recheckInterval = recheckInterval
         self.sleep = sleep

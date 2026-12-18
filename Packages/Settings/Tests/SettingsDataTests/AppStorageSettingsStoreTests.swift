@@ -18,6 +18,21 @@ final class AppStorageSettingsStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testHighestStartPressureDefaultsToNormalAndKeepsWarningButNeverCritical() {
+        let store = AppStorageSettingsStore(userDefaults: defaults)
+        XCTAssertEqual(store.highestStartPressure, .normal)
+        store.highestStartPressure = .warning
+        XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults).highestStartPressure, .warning)
+        store.highestStartPressure = .critical
+        XCTAssertEqual(store.highestStartPressure, .warning, "critical always holds a start, so it is never a choice")
+        defaults.set("critical", forKey: "highestStartPressure")
+        XCTAssertEqual(store.highestStartPressure, .normal)
+        defaults.set("loud", forKey: "highestStartPressure")
+        XCTAssertEqual(store.highestStartPressure, .normal)
+        store.highestStartPressure = .normal
+        XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults).highestStartPressure, .normal)
+    }
+
     func testUsingSuggestedCountsChangesOnlyBothCountsForTheNextStart() {
         let store = AppStorageSettingsStore(userDefaults: defaults)
         store[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")

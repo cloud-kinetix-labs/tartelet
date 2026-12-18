@@ -153,9 +153,12 @@ private struct ManualMachineRow: View {
     /// The reason behind the action the operator most likely wants, so a disabled button is never unexplained.
     private var primaryReason: String? {
         let action: ManualMachineAction = switch machine.ownership {
-        case .persistentCopy: machine.state == .stopped ? .start : .open
-        case .launcher: machine.state == .stopped ? .start : .shutDown
-        case .external: .open
+        case .persistentCopy:
+            machine.state == .stopped ? .start : .open
+        case .launcher:
+            machine.state == .stopped ? .start : .shutDown
+        case .external:
+            .open
         }
         return machine.unavailableReason(action)
     }

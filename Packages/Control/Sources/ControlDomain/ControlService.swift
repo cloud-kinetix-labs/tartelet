@@ -88,6 +88,7 @@ private extension ControlService {
             tartHome: settingsStore.tartHomeFolderURL?.path(percentEncoded: false),
             selectedLibrary: ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library,
             startPoolsAtLaunch: settingsStore.startVirtualMachinesOnLaunch,
+            highestStartPressure: settingsStore.highestStartPressure.rawValue,
             pools: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { pool in
                 let fleet = pools.fleet(pool)
                 let sshCredentials = sshCredentialsStores[pool]
@@ -137,7 +138,8 @@ private extension ControlService {
             let message = matches.isEmpty
                 ? "No manual VM is named \(name). `tartelet vm list` shows them."
                 : "More than one manual VM is named \(name), so none was changed."
-            return ControlJSON.failure(.usage, code: matches.isEmpty ? "notFound" : "ambiguous", message: message, app: app)
+            let code = matches.isEmpty ? "notFound" : "ambiguous"
+            return ControlJSON.failure(.usage, code: code, message: message, app: app)
         }
         do {
             if starting {
@@ -145,19 +147,24 @@ private extension ControlService {
             } else if try await manualMachines.requestShutdown(machine.id) == .stillRunning {
                 return ControlJSON.failure(
                     .refused, code: "stillRunning",
-                    message: "\(name) is still running: the stop request was delivered but it has not stopped in time. Nothing was forced.",
+                    message: "\(name) is still running: the stop request was delivered but it has not stopped in time. "
+                        + "Nothing was forced.",
                     app: app
                 )
             }
         } catch let refusal as CapacityRefusal {
-            return ControlJSON.failure(.refused, code: "capacity", message: refusal.localizedDescription, reasons: refusal.reasons.map(\.description), app: app)
+            return ControlJSON.failure(
+                .refused, code: "capacity", message: refusal.localizedDescription,
+                reasons: refusal.reasons.map(\.description), app: app
+            )
         } catch ManualMachineError.commandTimedOut(let message) {
             return ControlJSON.failure(.timedOut, code: "timedOut", message: message, app: app)
         } catch {
             return ControlJSON.failure(.refused, code: "refused", message: error.localizedDescription, app: app)
         }
         let state = manualMachines.machine(machine.id).map { ManualMachinesProjection.state($0.state) }
-        return reply(MachineChangeProjection(name: name, action: starting ? "start" : "stop", state: state?.0 ?? "unknown"))
+        let action = starting ? "start" : "stop"
+        return reply(MachineChangeProjection(name: name, action: action, state: state?.0 ?? "unknown"))
     }
 
     func capacity(_ flags: [String: Int]) async -> Data {

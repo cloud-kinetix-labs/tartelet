@@ -158,7 +158,8 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertEqual((extra["error"] as? [String: Any])?["message"] as? String, "status does not take --verbose. Usage: tartelet status")
         let nameless = try await world.run("vm", "start")
         XCTAssertEqual(nameless["exit"] as? Int, 2)
-        XCTAssertEqual((nameless["error"] as? [String: Any])?["message"] as? String, "vm start needs NAME. Usage: tartelet vm start <NAME>")
+        let missingName = (nameless["error"] as? [String: Any])?["message"] as? String
+        XCTAssertEqual(missingName, "vm start needs NAME. Usage: tartelet vm start <NAME>")
         let unlisted = try await world.run("vm", "start", "nobody")
         XCTAssertEqual(unlisted["exit"] as? Int, 2)
         XCTAssertEqual((unlisted["error"] as? [String: Any])?["code"] as? String, "notFound")
@@ -176,7 +177,7 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertEqual(machine["ownership"] as? String, "launcher")
         XCTAssertEqual(machine["state"] as? String, "stopped")
         XCTAssertNil(machine["library"])
-        XCTAssertNil(machine["inSelectedLibrary"])
+        XCTAssertEqual(machine["inSelectedLibrary"] as? Bool, false)
         XCTAssertEqual(machine["available"] as? [String], ["start"])
         XCTAssertEqual((machine["spec"] as? [String: Any])?["cpus"] as? Int, 2)
         vm.status = "running (pid 7)"
@@ -195,7 +196,8 @@ final class ControlServiceTests: XCTestCase {
         let error = try XCTUnwrap(refused["error"] as? [String: Any])
         XCTAssertEqual(error["code"] as? String, "capacity")
         XCTAssertEqual(error["reasons"] as? [String], ["Memory pressure is critical"])
-        XCTAssertFalse(world.launcher.ran.contains(LauncherMachine.example().startCommand), "a refused start runs nothing")
+        let startCommand = LauncherMachine.example().startCommand
+        XCTAssertFalse(world.launcher.ran.contains(startCommand), "a refused start runs nothing")
 
         world.manualAdmission.refusal = nil
         let started = try await world.result("vm", "start", "example-vm")
@@ -218,13 +220,15 @@ final class ControlServiceTests: XCTestCase {
         let stuck = try await world.run("vm", "stop", "example-vm")
         XCTAssertEqual(stuck["exit"] as? Int, 1)
         XCTAssertEqual((stuck["error"] as? [String: Any])?["code"] as? String, "stillRunning")
-        XCTAssertTrue(((stuck["error"] as? [String: Any])?["message"] as? String ?? "").hasPrefix("example-vm is still running"))
+        let stuckMessage = (stuck["error"] as? [String: Any])?["message"] as? String ?? ""
+        XCTAssertTrue(stuckMessage.hasPrefix("example-vm is still running"))
 
         vm.stopTimesOut = true
         let hung = try await world.run("vm", "stop", "example-vm")
         XCTAssertEqual(hung["exit"] as? Int, 75)
         XCTAssertEqual((hung["error"] as? [String: Any])?["code"] as? String, "timedOut")
-        XCTAssertTrue(((hung["error"] as? [String: Any])?["message"] as? String ?? "").contains("stop command of example-vm"))
+        let hungMessage = (hung["error"] as? [String: Any])?["message"] as? String ?? ""
+        XCTAssertTrue(hungMessage.contains("stop command of example-vm"))
 
         vm.stopTimesOut = false
         vm.stopExit = 3

@@ -63,6 +63,16 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
                     .foregroundStyle(.secondary)
             }
             Section {
+                Picker(L10n.Settings.VirtualMachine.pressureTitle, selection: $settingsStore.highestStartPressure) {
+                    Text(L10n.Settings.VirtualMachine.pressureNormal).tag(MemoryPressure.normal)
+                    Text(L10n.Settings.VirtualMachine.pressureWarning).tag(MemoryPressure.warning)
+                }
+            } footer: {
+                Text(L10n.Settings.VirtualMachine.pressureFooter)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 TartHomeFolderPicker(
                     folderURL: $settingsStore.tartHomeFolderURL,
                     isEnabled: isSettingsEnabled

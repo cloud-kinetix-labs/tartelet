@@ -1,6 +1,7 @@
 import GitHubDomain
 import SettingsDomain
 import SwiftUI
+import VirtualMachineDomain
 
 @Observable
 public final class AppStorageSettingsStore: SettingsStore {
@@ -12,6 +13,7 @@ public final class AppStorageSettingsStore: SettingsStore {
         // The previous release only offers one or two Macs, so a disabled Mac pool is kept apart from the count it reads.
         static let macOSPoolDisabled = "macOS.disabled"
         static let startVirtualMachinesOnLaunch = "startVirtualMachinesOnLaunch"
+        static let highestStartPressure = "highestStartPressure"
         static let gitHubPrivateKeyName = "gitHubPrivateKeyName"
         static let gitHubRunnerDisableUpdates = "gitHubRunnerDisableUpdates"
         static let gitHubRunnerLabels = "gitHubRunnerLabels"
@@ -54,7 +56,7 @@ public final class AppStorageSettingsStore: SettingsStore {
             }
         }
     }
-    public var virtualMachine: VirtualMachine {
+    public var virtualMachine: SettingsDomain.VirtualMachine {
         get {
             access(keyPath: \.virtualMachine)
             return userDefaults.getRawRepresentable(
@@ -98,6 +100,19 @@ public final class AppStorageSettingsStore: SettingsStore {
         set {
             withMutation(keyPath: \.startVirtualMachinesOnLaunch) {
                 userDefaults.setValue(newValue, forKey: AppStorageKey.startVirtualMachinesOnLaunch)
+            }
+        }
+    }
+    public var highestStartPressure: MemoryPressure {
+        get {
+            access(keyPath: \.highestStartPressure)
+            // Critical is never stored as a choice; a value that is not normal or warning reads as the default.
+            let key = AppStorageKey.highestStartPressure
+            return userDefaults.getRawRepresentable(MemoryPressure.self, forKey: key) == .warning ? .warning : .normal
+        }
+        set {
+            withMutation(keyPath: \.highestStartPressure) {
+                userDefaults.setRawRepresentable(min(newValue, .warning), forKey: AppStorageKey.highestStartPressure)
             }
         }
     }
@@ -181,7 +196,7 @@ public final class AppStorageSettingsStore: SettingsStore {
             }
         }
     }
-    public var linuxVirtualMachine: VirtualMachine {
+    public var linuxVirtualMachine: SettingsDomain.VirtualMachine {
         get {
             access(keyPath: \.linuxVirtualMachine)
             return userDefaults.getRawRepresentable(
