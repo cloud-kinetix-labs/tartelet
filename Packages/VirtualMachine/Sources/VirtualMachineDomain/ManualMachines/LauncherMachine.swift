@@ -1,0 +1,118 @@
+import Foundation
+
+/// A VM that another tool starts and stops, driven through three commands the user set up for it.
+/// Tartelet runs each command to completion and never touches the VM's process.
+public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
+    public var name: String
+    public var startCommand: String
+    public var stopCommand: String
+    /// Prints `running` or `stopped` as its first word and exits 0; see `LauncherStatus`.
+    public var statusCommand: String
+    /// The size the capacity check counts before the VM runs; once it runs, its own processes are counted.
+    public var cpuCount: Int
+    public var memoryBytes: UInt64
+
+    public init(name: String, startCommand: String, stopCommand: String, statusCommand: String, cpuCount: Int, memoryBytes: UInt64) {
+        self.name = name
+        self.startCommand = startCommand
+        self.stopCommand = stopCommand
+        self.statusCommand = statusCommand
+        self.cpuCount = cpuCount
+        self.memoryBytes = memoryBytes
+    }
+
+    public var id: ManualMachineID {
+        ManualMachineID(launcher: name)
+    }
+
+    public var spec: GuestSpec {
+        GuestSpec(os: .other, cpuCount: cpuCount, memoryBytes: memoryBytes)
+    }
+
+    /// The reservation's slot, kept apart from runner slots and from a Tart machine of the same name.
+    var slot: String {
+        "launcher:\(name)"
+    }
+
+    /// Nil when the entry is complete; otherwise what the operator has to fix.
+    public func problem(existing: Set<String>, reserved: Set<String>) -> String? {
+        if let problem = ManualMachineName.problem(name, existing: existing, reserved: reserved) {
+            return problem
+        }
+        guard [startCommand, stopCommand, statusCommand].allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            return "Enter a start, a stop and a status command"
+        }
+        guard cpuCount > 0, memoryBytes > 0 else {
+            return "Enter how many CPUs and how much memory the VM uses, so a start can be checked against the host"
+        }
+        return nil
+    }
+}
+
+public struct LauncherResult: Equatable, Sendable {
+    public var exitStatus: Int32
+    /// Standard output and error together, as the command printed them.
+    public var output: String
+
+    public init(exitStatus: Int32, output: String) {
+        self.exitStatus = exitStatus
+        self.output = output
+    }
+
+    /// The last line the command printed, for a message; a launcher's own explanation is usually its last line.
+    public var lastLine: String? {
+        output.split(whereSeparator: \.isNewline).last
+            .map { String($0.trimmingCharacters(in: .whitespaces).prefix(200)) }
+    }
+}
+
+public enum LauncherCommandError: Error, Equatable, LocalizedError {
+    case timedOut
+    case couldNotRun(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .timedOut:
+            "The command did not finish in time"
+        case let .couldNotRun(reason):
+            "The command could not be run: \(reason)"
+        }
+    }
+}
+
+public protocol LauncherHost: AnyObject, Sendable {
+    /// Runs one configured command to completion and returns its exit status and output.
+    /// Throws `LauncherCommandError.timedOut` when it outlasts `timeout`, after ending that command.
+    func run(_ command: String, timeout: Duration) async throws -> LauncherResult
+}
+
+public protocol LauncherMachineStore: Sendable {
+    func load() throws -> [LauncherMachine]
+    func save(_ machines: [LauncherMachine]) throws
+}
+
+/// What a launcher's status command says, read from its first line so a launcher may append details after it.
+public enum LauncherStatus {
+    public static func state(exitStatus: Int32, output: String) -> ManualMachineState {
+        guard exitStatus == 0 else {
+            return .unknown("its status command exited with status \(exitStatus)")
+        }
+        let line = output.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        let words = line.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+        switch words.first {
+        case "running":
+            return .running
+        case "stopped":
+            return .stopped
+        case "not" where words.dropFirst().first == "running":
+            return .stopped
+        case "starting":
+            return .starting
+        case "stopping":
+            return .stopping
+        default:
+            let shown = line.isEmpty ? "nothing" : "\"\(line.prefix(80))\""
+            return .unknown("its status command printed \(shown), not running or stopped")
+        }
+    }
+}

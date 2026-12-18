@@ -74,7 +74,8 @@ enum Composers {
     )
 
     /// Persistent VMs beside the pools. They share the admission, so a manual start and a runner start are counted once,
-    /// and they need no GitHub setup. Only references are stored; removing one never touches the VM.
+    /// and they need no GitHub setup. Only references are stored; removing one never touches the VM. VMs another tool
+    /// runs are started and stopped only through the commands saved for them, in their own file.
     @MainActor static let manualMachines: ManualMachines = ManualMachines(
         host: TartManualMachineHost(shell: ProcessShell()),
         store: FileManualMachineStore(
@@ -92,7 +93,11 @@ enum Composers {
                 }
                 return nil
             })
-        }
+        },
+        launcherHost: ProcessLauncherHost(),
+        launcherStore: FileLauncherMachineStore(
+            fileURL: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "ManualMachines/launchers.json")
+        )
     )
 
     static let editor = VirtualMachineEditor(

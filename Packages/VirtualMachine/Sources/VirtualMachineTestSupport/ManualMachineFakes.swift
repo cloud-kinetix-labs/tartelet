@@ -112,15 +112,124 @@ public final class FakeManualStore: ManualMachineStore, @unchecked Sendable {
     }
 }
 
+/// Simulated launcher VMs: each one answers its three configured commands from a few settings a test changes.
+@MainActor
+public final class FakeLauncherHost: LauncherHost {
+    public final class VM {
+        /// The first line the status command prints; `running` and `stopped` are the ones the app understands.
+        public var status = "stopped"
+        public var statusExit: Int32 = 0
+        public var startExit: Int32 = 0
+        public var stopExit: Int32 = 0
+        public var startOutput = ""
+        public var stopOutput = ""
+        /// What a successful command leaves behind; false models a launcher that exits 0 and changes nothing.
+        public var startRuns = true
+        public var stopStops = true
+        public var startTimesOut = false
+        public var stopTimesOut = false
+        public var statusTimesOut = false
+        public var statusReads = 0
+    }
+
+    private var vms: [String: (vm: VM, role: String)] = [:]
+    public private(set) var ran: [String] = []
+
+    public init() {}
+
+    @discardableResult
+    public func add(_ machine: LauncherMachine, status: String = "stopped") -> VM {
+        let vm = VM()
+        vm.status = status
+        vms[machine.startCommand] = (vm, "start")
+        vms[machine.stopCommand] = (vm, "stop")
+        vms[machine.statusCommand] = (vm, "status")
+        return vm
+    }
+
+    public func run(_ command: String, timeout: Duration) async throws -> LauncherResult {
+        ran.append(command)
+        guard let (vm, role) = vms[command] else {
+            return LauncherResult(exitStatus: 127, output: "command not found")
+        }
+        switch role {
+        case "start":
+            if vm.startTimesOut {
+                throw LauncherCommandError.timedOut
+            }
+            if vm.startExit == 0, vm.startRuns {
+                vm.status = "running (pid 1)"
+            }
+            return LauncherResult(exitStatus: vm.startExit, output: vm.startOutput)
+        case "stop":
+            if vm.stopTimesOut {
+                throw LauncherCommandError.timedOut
+            }
+            if vm.stopExit == 0, vm.stopStops {
+                vm.status = "stopped"
+            }
+            return LauncherResult(exitStatus: vm.stopExit, output: vm.stopOutput)
+        default:
+            vm.statusReads += 1
+            if vm.statusTimesOut {
+                throw LauncherCommandError.timedOut
+            }
+            return LauncherResult(exitStatus: vm.statusExit, output: vm.status + "\n{\"event\":\"ready\"}\n")
+        }
+    }
+}
+
+public final class FakeLauncherStore: LauncherMachineStore, @unchecked Sendable {
+    public var saved: [LauncherMachine]
+    public var loadFailure: String?
+    public private(set) var saves = 0
+
+    public init(saved: [LauncherMachine] = []) {
+        self.saved = saved
+    }
+
+    public func load() throws -> [LauncherMachine] {
+        if let loadFailure {
+            throw FakeHostError(message: loadFailure)
+        }
+        return saved
+    }
+
+    public func save(_ machines: [LauncherMachine]) throws {
+        saves += 1
+        saved = machines
+    }
+}
+
+public extension LauncherMachine {
+    /// A launcher VM as a test writes it: three commands of an example launcher and a size of 2 CPUs and 8 GiB.
+    static func example(_ name: String = "example-vm", cpuCount: Int = 2, memoryBytes: UInt64 = 8 << 30) -> LauncherMachine {
+        LauncherMachine(
+            name: name,
+            startCommand: "vm-launcher --vm \(name) up",
+            stopCommand: "vm-launcher --vm \(name) down",
+            statusCommand: "vm-launcher --vm \(name) status",
+            cpuCount: cpuCount,
+            memoryBytes: memoryBytes
+        )
+    }
+}
+
 @MainActor
 public final class FakeManualAdmission: ManualMachineAdmission {
     public var refusal: [CapacityHoldReason]?
     public private(set) var checks = 0
     public private(set) var held: [String] = []
+    public private(set) var admittedSpecs: [GuestSpec] = []
     public var delay: Duration?
 
     public init(refusal: [CapacityHoldReason]? = nil) {
         self.refusal = refusal
+    }
+
+    public func admitNow(slot: String, spec: GuestSpec) async throws -> AdmissionClaim {
+        admittedSpecs.append(spec)
+        return try await admitNow(slot: slot, template: slot)
     }
 
     public func admitNow(slot: String, template: String) async throws -> AdmissionClaim {

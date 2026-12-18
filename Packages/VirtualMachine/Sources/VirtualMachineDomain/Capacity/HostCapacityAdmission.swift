@@ -111,12 +111,27 @@ public actor HostCapacityAdmission: VirtualMachineStartAdmission, ManualMachineA
         } catch {
             throw CapacityRefusal(reasons: [.snapshotUnavailable(error.localizedDescription)])
         }
+        return try admit(slot: slot, host: start.host, spec: start.template)
+    }
+
+    /// The same check for a guest whose size is given, such as a QEMU guest another tool starts.
+    public func admitNow(slot: String, spec: GuestSpec) async throws -> AdmissionClaim {
+        let host: HostSnapshot
+        do {
+            host = try await snapshotProvider.hostSnapshot()
+        } catch {
+            throw CapacityRefusal(reasons: [.snapshotUnavailable(error.localizedDescription)])
+        }
+        return try admit(slot: slot, host: host, spec: spec)
+    }
+
+    private func admit(slot: String, host: HostSnapshot, spec: GuestSpec) throws -> AdmissionClaim {
         let committed = reservations.filter { $0.key != slot }.map(\.value.guest)
-        if case let .hold(reasons) = policy.evaluate(start.host, committed: committed, proposed: [start.template]) {
+        if case let .hold(reasons) = policy.evaluate(host, committed: committed, proposed: [spec]) {
             throw CapacityRefusal(reasons: reasons)
         }
         let claim = AdmissionClaim(slot: slot)
-        reservations[slot] = (claim, ManagedGuest(name: slot, spec: start.template))
+        reservations[slot] = (claim, ManagedGuest(name: slot, spec: spec))
         logger.info("Admitted manual start of \(slot)")
         return claim
     }

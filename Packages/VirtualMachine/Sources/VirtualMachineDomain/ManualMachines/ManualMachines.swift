@@ -31,7 +31,15 @@ public protocol ManualMachineStore: Sendable {
 public protocol ManualMachineAdmission: AnyObject, Sendable {
     /// One fresh capacity check: a claim when the guest fits now, otherwise `CapacityRefusal`. Never waits.
     func admitNow(slot: String, template: String) async throws -> AdmissionClaim
+    /// The same check for a guest outside Tart, whose size is given instead of read from a template.
+    func admitNow(slot: String, spec: GuestSpec) async throws -> AdmissionClaim
     func release(_ claim: AdmissionClaim) async
+}
+
+private struct LauncherClaim {
+    var claim: AdmissionClaim
+    var guestsBefore: Int
+    var releaseAfter: ContinuousClock.Instant
 }
 
 public enum ManualShutdownOutcome: Equatable, Sendable {
@@ -79,6 +87,14 @@ public final class ManualMachines {
     private let shutdownTimeout: Duration
     private let startTimeout: Duration
     private let pollInterval: Duration
+    private let launcherHost: LauncherHost?
+    private let launcherStore: LauncherMachineStore?
+    private let statusTimeout: Duration
+    private let launcherSettle: Duration
+    private var launchers: [LauncherMachine] = []
+    /// A launcher start's reservation outlives the start until its guest shows in the host's inventory, so the
+    /// seconds between "running" and a visible QEMU process are not counted as free.
+    private var launcherClaims: [ManualMachineID: LauncherClaim] = [:]
     private var list: ManualMachineList
     private var transitions: [ManualMachineID: ManualMachineState] = [:]
     /// Launches that outlived the start's wait: their reservation is kept until Tart reports them running or they exit.
@@ -93,7 +109,11 @@ public final class ManualMachines {
         reservedNames: @escaping () -> Set<String>,
         shutdownTimeout: Duration = .seconds(120),
         startTimeout: Duration = .seconds(60),
-        pollInterval: Duration = .seconds(2)
+        pollInterval: Duration = .seconds(2),
+        launcherHost: LauncherHost? = nil,
+        launcherStore: LauncherMachineStore? = nil,
+        statusTimeout: Duration = .seconds(15),
+        launcherSettle: Duration = .seconds(30)
     ) {
         self.host = host
         self.store = store
@@ -103,11 +123,20 @@ public final class ManualMachines {
         self.shutdownTimeout = shutdownTimeout
         self.startTimeout = startTimeout
         self.pollInterval = pollInterval
+        self.launcherHost = launcherHost
+        self.launcherStore = launcherStore
+        self.statusTimeout = statusTimeout
+        self.launcherSettle = launcherSettle
         do {
             list = try store.load()
         } catch {
             list = ManualMachineList()
             storeProblem = "The saved list of manual VMs could not be read (\(error.localizedDescription)). It is left as it is and nothing is saved until it is fixed."
+        }
+        do {
+            launchers = try launcherStore?.load() ?? []
+        } catch {
+            storeProblem = "The saved launcher VMs could not be read (\(error.localizedDescription)). They are left as they are and nothing is saved until they are fixed."
         }
     }
 
@@ -181,6 +210,9 @@ public final class ManualMachines {
     /// A launch that exits first, or never runs, ends as a failure with its reservation released.
     public func start(_ id: ManualMachineID) async throws {
         try requireAvailable(.start, id)
+        if let launcher = launcher(id) {
+            return try await startLauncher(launcher)
+        }
         // Marked before the first suspension, so a second Start cannot pass the check while this one awaits.
         transitions[id] = .starting
         update(id) { $0.state = .starting }
@@ -233,6 +265,9 @@ public final class ManualMachines {
     @discardableResult
     public func requestShutdown(_ id: ManualMachineID) async throws -> ManualShutdownOutcome {
         try requireAvailable(.shutDown, id)
+        if let launcher = launcher(id) {
+            return try await stopLauncher(launcher)
+        }
         do {
             try await host.requestShutdown(id, os: machine(id)?.spec?.os)
         } catch {
@@ -252,8 +287,28 @@ public final class ManualMachines {
         return machine(id)?.state == .stopped ? .stopped : .stillRunning
     }
 
+    /// Adds a VM that another tool starts and stops. Nothing is run: the commands are only saved.
+    public func addLauncher(_ machine: LauncherMachine) async throws {
+        try requireWritableStore()
+        guard launcherHost != nil, launcherStore != nil else {
+            throw ManualMachineError.unavailable("This build cannot run launcher commands")
+        }
+        if let problem = machine.problem(existing: Set(launchers.map(\.name)), reserved: reservedNames()) {
+            throw ManualMachineError.invalidName(problem)
+        }
+        launchers.append(machine)
+        persistLaunchers()
+        await readStates()
+    }
+
     /// Forgets the reference. The machine, its disk and its controller are left exactly as they are.
     public func remove(_ id: ManualMachineID) {
+        if id.isLauncher {
+            launchers.removeAll { $0.id == id }
+            machines.removeAll { $0.id == id }
+            persistLaunchers()
+            return
+        }
         list.references.removeAll { $0.id == id }
         if !list.dismissed.contains(id) {
             list.dismissed.append(id)
@@ -309,7 +364,172 @@ private extension ManualMachines {
                 isInSelectedLibrary: ManualMachineID.isSameLibrary(id.library, selected)
             ))
         }
+        let launcherStates = await readLauncherStates()
+        await settleLauncherClaims(launcherStates)
+        for launcher in launchers {
+            result.append(ManualMachine(
+                id: launcher.id, ownership: .launcher, state: transitions[launcher.id] ?? launcherStates[launcher.id] ?? .unknown("not read yet"),
+                spec: launcher.spec, isInSelectedLibrary: true
+            ))
+        }
         machines = result.sorted { $0.id < $1.id }
+    }
+
+    func launcher(_ id: ManualMachineID) -> LauncherMachine? {
+        id.isLauncher ? launchers.first { $0.id == id } : nil
+    }
+
+    func launcherState(_ launcher: LauncherMachine) async -> ManualMachineState {
+        guard let launcherHost else {
+            return .unknown("this build cannot run launcher commands")
+        }
+        return await Self.readState(of: launcher, host: launcherHost, timeout: statusTimeout)
+    }
+
+    nonisolated static func readState(of launcher: LauncherMachine, host: LauncherHost, timeout: Duration) async -> ManualMachineState {
+        do {
+            let result = try await host.run(launcher.statusCommand, timeout: timeout)
+            return LauncherStatus.state(exitStatus: result.exitStatus, output: result.output)
+        } catch LauncherCommandError.timedOut {
+            return .unknown("its status command did not answer within \(timeout.components.seconds) s")
+        } catch {
+            return .unknown(error.localizedDescription)
+        }
+    }
+
+    func readLauncherStates() async -> [ManualMachineID: ManualMachineState] {
+        guard let launcherHost else {
+            return [:]
+        }
+        let timeout = statusTimeout
+        return await withTaskGroup(of: (ManualMachineID, ManualMachineState).self) { group in
+            for launcher in launchers {
+                group.addTask { (launcher.id, await Self.readState(of: launcher, host: launcherHost, timeout: timeout)) }
+            }
+            var states: [ManualMachineID: ManualMachineState] = [:]
+            for await (id, state) in group {
+                states[id] = state
+            }
+            return states
+        }
+    }
+
+    /// Frees a launcher start's reservation once its guest is counted by the host's own inventory, or once it has
+    /// had time to appear there.
+    func settleLauncherClaims(_ states: [ManualMachineID: ManualMachineState]) async {
+        guard !launcherClaims.isEmpty else {
+            return
+        }
+        let visible = await host.runningGuests().other.count
+        for (id, entry) in launcherClaims where (states[id] == .running && visible > entry.guestsBefore) || ContinuousClock.now >= entry.releaseAfter {
+            launcherClaims[id] = nil
+            await admission.release(entry.claim)
+        }
+    }
+
+    /// Reserves capacity for the configured size, runs the start command, and waits, bounded, for the status command to
+    /// say running. A refusal or a failed command ends with nothing reserved and nothing started by Tartelet.
+    func startLauncher(_ launcher: LauncherMachine) async throws {
+        let id = launcher.id
+        transitions[id] = .starting
+        update(id) { $0.state = .starting }
+        let claim: AdmissionClaim
+        do {
+            claim = try await admission.admitNow(slot: launcher.slot, spec: launcher.spec)
+        } catch {
+            transitions[id] = nil
+            await readStates()
+            throw error
+        }
+        let guestsBefore = await host.runningGuests().other.count
+        let deadline = ContinuousClock.now + startTimeout
+        do {
+            let result = try await runLauncherCommand(launcher.startCommand, as: "start", for: launcher, timeout: startTimeout)
+            guard result.exitStatus == 0 else {
+                throw ManualMachineError.startFailed(
+                    "The start command of \(launcher.name) exited with status \(result.exitStatus)\(result.lastLine.map { ": \($0)" } ?? ""). "
+                        + "Nothing was started by Tartelet; Start checks capacity again."
+                )
+            }
+        } catch {
+            await admission.release(claim)
+            transitions[id] = nil
+            await readStates()
+            throw error
+        }
+        launcherClaims[id] = LauncherClaim(claim: claim, guestsBefore: guestsBefore, releaseAfter: deadline + launcherSettle)
+        while true {
+            if await launcherState(launcher) == .running {
+                transitions[id] = nil
+                await readStates()
+                return
+            }
+            guard ContinuousClock.now < deadline else {
+                transitions[id] = nil
+                await readStates()
+                throw ManualMachineError.commandTimedOut(
+                    "The start command of \(launcher.name) finished, but its status command has not said running within \(startTimeout.components.seconds) s. "
+                        + "Its capacity stays reserved briefly."
+                )
+            }
+            try? await Task.sleep(for: pollInterval)
+        }
+    }
+
+    /// Runs the stop command and waits until the status command says stopped. The VM's process is never signalled:
+    /// when the command fails or the wait ends, the VM keeps running exactly as it was.
+    func stopLauncher(_ launcher: LauncherMachine) async throws -> ManualShutdownOutcome {
+        let id = launcher.id
+        transitions[id] = .stopping
+        update(id) { $0.state = .stopping }
+        let deadline = ContinuousClock.now + shutdownTimeout
+        do {
+            let result = try await runLauncherCommand(launcher.stopCommand, as: "stop", for: launcher, timeout: shutdownTimeout)
+            guard result.exitStatus == 0 else {
+                throw ManualMachineError.stopFailed(
+                    "The stop command of \(launcher.name) exited with status \(result.exitStatus)\(result.lastLine.map { ": \($0)" } ?? ""). Nothing was forced."
+                )
+            }
+        } catch {
+            transitions[id] = nil
+            await readStates()
+            throw error
+        }
+        var stopped = await launcherState(launcher) == .stopped
+        while !stopped, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: pollInterval)
+            stopped = await launcherState(launcher) == .stopped
+        }
+        transitions[id] = nil
+        await readStates()
+        return stopped ? .stopped : .stillRunning
+    }
+
+    func runLauncherCommand(_ command: String, as role: String, for launcher: LauncherMachine, timeout: Duration) async throws -> LauncherResult {
+        guard let launcherHost else {
+            throw ManualMachineError.unavailable("This build cannot run launcher commands")
+        }
+        do {
+            return try await launcherHost.run(command, timeout: timeout)
+        } catch LauncherCommandError.timedOut {
+            throw ManualMachineError.commandTimedOut(
+                "The \(role) command of \(launcher.name) did not finish within \(timeout.components.seconds) s and was ended. "
+                    + "The VM itself was not touched; check its status."
+            )
+        } catch {
+            throw ManualMachineError.unavailable("The \(role) command of \(launcher.name) could not be run: \(error.localizedDescription)")
+        }
+    }
+
+    func persistLaunchers() {
+        guard storeProblem == nil, let launcherStore else {
+            return
+        }
+        do {
+            try launcherStore.save(launchers)
+        } catch {
+            storeProblem = "The list of launcher VMs could not be saved (\(error.localizedDescription))."
+        }
     }
 
     /// Hands a late launch's count to the inventory once it runs, or frees it once its process exited.
@@ -377,6 +597,9 @@ private extension ManualMachines {
 public extension ManualMachineID {
     /// Two spellings of one folder, such as a symlink or a firmlinked path, are one library.
     static func isSameLibrary(_ lhs: String, _ rhs: String) -> Bool {
+        guard lhs != launcherLibrary, rhs != launcherLibrary else {
+            return false
+        }
         let left = standardized(lhs)
         let right = standardized(rhs)
         if left == right {
