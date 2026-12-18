@@ -11,6 +11,15 @@ enum CapacityReadingState: Equatable {
     case reading
     case read(HostCapacityReading)
     case failed(String)
+
+    /// A read that fails while the review sheet is open keeps the reading the sheet shows. Replacing it would empty the
+    /// sheet, which has no way to close itself without one; the next read after it closes reports the failure.
+    func afterFailedRead(_ reason: String, sheetIsOpen: Bool) -> Self {
+        if sheetIsOpen, case .read = self {
+            return self
+        }
+        return .failed(reason)
+    }
 }
 
 /// The compact estimate above the pool rows. Counts are recomputed as they change; the host is reread
@@ -125,7 +134,7 @@ private extension CapacityEstimateSection {
         } catch is CancellationError {
             return
         } catch {
-            state = .failed(error.localizedDescription)
+            state = state.afterFailedRead(error.localizedDescription, sheetIsOpen: isReviewing)
         }
     }
 }

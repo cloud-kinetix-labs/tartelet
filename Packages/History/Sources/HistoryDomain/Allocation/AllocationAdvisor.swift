@@ -203,6 +203,10 @@ private struct Run {
         for pool in demand {
             for (kind, window, needed) in windows {
                 guard let comparison = comparison(pool, kind, window: window) else {
+                    // No job at all in the window is the smallest sample there is, not a window to skip.
+                    if needed > 0 {
+                        reasons.append(.tooFewJobs(pool, kind, 0, needed: needed))
+                    }
                     continue
                 }
                 comparisons.append(comparison)

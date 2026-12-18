@@ -187,6 +187,16 @@ final class AllocationAdvisorTests: XCTestCase {
         XCTAssertTrue(advice.reasons.contains(.tooFewJobs(.macOS, .validation, validationMacJobs, needed: validationMacJobs + 1)))
     }
 
+    // A pool with jobs in the training weeks and none in the validation week has no evidence there, not a pass.
+    func testAPoolWithNoJobsInTheValidationWeekWithholdsInsteadOfBeingSkipped() {
+        let quietWeek = { (day: Int) -> [SyntheticHistory.Burst] in
+            day < 21 ? SyntheticHistory.defaultBursts(day) : [SyntheticHistory.Burst(hour: 9, macOS: 0, linux: 5)]
+        }
+        let advice = advise(SyntheticHistory.ledger(bursts: quietWeek))
+        XCTAssertNil(advice.suggestion)
+        XCTAssertTrue(advice.reasons.contains(.tooFewJobs(.macOS, .validation, 0, needed: AllocationRules().minimumValidationJobs)))
+    }
+
     func testThresholdsOnBothSides() {
         let rules = AllocationRules()
         XCTAssertTrue(rules.coverageIsSufficient(28 * 86_400 - 3_600))
