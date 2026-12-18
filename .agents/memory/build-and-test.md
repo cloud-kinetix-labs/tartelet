@@ -1,11 +1,12 @@
 # Building and testing Tartelet locally
 
-- Package tests: `scripts/test-packages.sh` runs `swift test` in every package that has a `Tests` directory. The `Tests` workflow runs the same script. One package: `swift test --package-path Packages/VirtualMachine`.
+- Every PR check, as CI runs it: `scripts/ci/run --only <step>` (steps in `scripts/ci/steps.yml`; see `local-ci.md`).
+- Package tests: `scripts/test-packages.sh` runs `swift test` in every package that has a `Tests` directory. The `Tests` workflow runs the same script (list step `package-tests`). One package: `swift test --package-path Packages/VirtualMachine`.
 - App build: there is no checked-in Xcode project. Run `xcodegen generate`, then
   `xcodebuild -project Tartelet.xcodeproj -scheme Tartelet -configuration Debug CODE_SIGNING_ALLOWED=NO build`.
   The generated project is gitignored. A signed Release build with the embedded `tartelet` command, verified with
   `codesign --verify --deep --strict`: `scripts/build-app.sh` (details in `agent-cli.md`).
-- Lint: `swiftlint` from the repository root, as the `SwiftLint` workflow does. The app's build phase skips it with a warning when it is not installed.
+- Lint: `scripts/ci/run --only swiftlint` installs the pinned SwiftLint 0.65.1 and lints as the `SwiftLint` workflow does. The app's build phase skips it with a warning when it is not installed.
   Never autocorrect `trailing_closure` (0.65.1 moves closures past comments and closing parentheses into broken layouts) or
   `redundant_type_annotation` (it strips the explicit types `Composers.admission` and `Composers.manualMachines` need).
   `swiftlint` exits 0 with no errors; the remaining warnings are non-blocking, mostly `line_length`.

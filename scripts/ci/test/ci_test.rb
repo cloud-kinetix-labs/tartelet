@@ -1,0 +1,199 @@
+# frozen_string_literal: true
+
+require 'minitest/autorun'
+require 'stringio'
+require_relative '../lib'
+
+class CITestCase < Minitest::Test
+  GATE = "github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'ci:local')"
+
+  def setup
+    @root = Dir.mktmpdir('ci-test-')
+    FileUtils.mkdir_p(File.join(@root, '.github/workflows'))
+  end
+
+  def teardown
+    FileUtils.rm_rf(@root)
+  end
+
+  def list(steps:, not_mirrored: [], toolchain: [])
+    CI::List.new({ 'steps' => steps, 'not_mirrored' => not_mirrored, 'toolchain' => toolchain, 'pr_gate' => GATE }, 'steps.yml')
+  end
+
+  def step(name, run = 'true', timeout = 1)
+    { 'name' => name, 'run' => run, 'timeout_minutes' => timeout }
+  end
+
+  def workflow(file, jobs, trigger: "pull_request: {}\n  push: {}")
+    body = +"name: W\non:\n  #{trigger}\njobs:\n"
+    jobs.each do |id, (gate, runs)|
+      body << "  #{id}:\n"
+      body << "    if: >-\n      #{gate}\n" if gate
+      body << "    runs-on: macos-15\n    steps:\n      - uses: actions/checkout@v4\n"
+      runs.each { |name, run| body << "      - name: #{name}\n        run: #{run}\n" }
+    end
+    File.write(File.join(@root, '.github/workflows', file), body)
+  end
+end
+
+class ParityTest < CITestCase
+  def test_covered_and_declared_steps_pass
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint'], ['Setup', 'brew install x']]],
+                      'Test' => [GATE, [['Test', 'scripts/ci/run --only test']]] })
+    l = list(steps: [step('lint'), step('test')], not_mirrored: [{ 'step' => 'a.yml › Lint › Setup', 'reason' => 'provisioning' }])
+    assert_equal [], CI::Parity.check(@root, l)
+  end
+
+  def test_a_workflow_command_outside_the_list_fails_by_name
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint'], ['Sneak', 'make extra-check']]] })
+    problems = CI::Parity.check(@root, list(steps: [step('lint')]))
+    assert_equal ['a.yml › Lint › Sneak: workflow step is neither a `scripts/ci/run` call nor declared in not_mirrored'], problems
+  end
+
+  def test_a_runner_call_with_extra_commands_is_not_coverage
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint && make more']]] })
+    problems = CI::Parity.check(@root, list(steps: [step('lint')]))
+    assert_includes problems, 'a.yml › Lint › Lint: workflow step is neither a `scripts/ci/run` call nor declared in not_mirrored'
+    assert_includes problems, 'list step lint runs in no pull_request workflow'
+  end
+
+  def test_a_declaration_for_a_removed_step_fails
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run']]] })
+    l = list(steps: [step('lint')], not_mirrored: [{ 'step' => 'a.yml › Lint › Gone', 'reason' => 'was setup' }])
+    assert_equal ['not_mirrored names a.yml › Lint › Gone, which is not a run: step of any pull_request workflow'],
+                 CI::Parity.check(@root, l)
+  end
+
+  def test_a_list_step_no_workflow_runs_fails
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint']]] })
+    assert_equal ['list step test runs in no pull_request workflow'],
+                 CI::Parity.check(@root, list(steps: [step('lint'), step('test')]))
+  end
+
+  def test_an_unknown_step_in_a_workflow_fails
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run --only lint,lnit']]] })
+    assert_equal ['a.yml › Lint › Lint: runs unknown list step(s) lnit'], CI::Parity.check(@root, list(steps: [step('lint')]))
+  end
+
+  def test_a_pr_job_without_the_switch_fails
+    workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run']]] })
+    assert_equal ['a.yml › Lint: its `if:` is not the ci:local switch (pr_gate in scripts/ci/steps.yml)'],
+                 CI::Parity.check(@root, list(steps: [step('lint')]))
+  end
+
+  def test_workflows_without_a_pull_request_trigger_are_ignored
+    workflow('a.yml', { 'Lint' => [GATE, [['Lint', 'scripts/ci/run']]] })
+    workflow('release.yml', { 'Ship' => [nil, [['Ship', 'make release']]] }, trigger: 'workflow_dispatch: {}')
+    assert_equal [], CI::Parity.check(@root, list(steps: [step('lint')]))
+  end
+
+  def test_the_repository_workflows_match_the_repository_list
+    root = File.expand_path('../../..', __dir__)
+    assert_equal [], CI::Parity.check(root, CI::List.load(File.join(root, CI::LIST_PATH)))
+  end
+end
+
+class RunnerTest < CITestCase
+  def run_list(l, only: nil)
+    results = File.join(@root, 'results.json')
+    out = StringIO.new
+    code = CI::Runner.new(l, root: @root, only: only, results: results, out: out, github: false).run
+    [code, JSON.parse(File.read(results)), out.string]
+  end
+
+  def test_every_step_runs_after_a_failure_and_the_failure_keeps_its_tail
+    l = list(steps: [step('first', 'echo one; exit 4'), step('second', 'echo two > second.txt')])
+    code, results, = run_list(l)
+    assert_equal 1, code
+    assert_equal %w[fail pass], results['steps'].map { |s| s['status'] }
+    assert_equal 4, results['steps'][0]['exit']
+    assert_equal 'one', results['steps'][0]['tail']
+    assert File.file?(File.join(@root, 'second.txt'))
+  end
+
+  def test_only_runs_the_named_steps_in_list_order
+    l = list(steps: [step('a'), step('b'), step('c')])
+    _, results, = run_list(l, only: %w[c a])
+    assert_equal %w[a c], results['steps'].map { |s| s['name'] }
+    assert_raises(CI::Error) { CI::Runner.new(l, root: @root, only: ['nope']) }
+  end
+
+  def test_a_step_past_its_limit_is_stopped_with_its_children
+    l = list(steps: [step('slow', 'sleep 30 & sleep 30', 0.02)])
+    started = CI.monotonic
+    code, results, = run_list(l)
+    assert_equal 1, code
+    assert_equal 'timeout', results['steps'][0]['status']
+    assert_operator CI.monotonic - started, :<, 15
+  end
+
+  def test_a_pinned_tool_mismatch_stops_before_any_step_and_names_the_tool
+    tools = [{ 'name' => 'lint', 'pinned' => '1.2.3', 'version_command' => 'echo 1.2.4' },
+             { 'name' => 'xcode', 'version_command' => 'echo Xcode 99', 'unpinned' => 'image default' }]
+    l = list(steps: [step('lint', 'touch ran.txt').merge('tools' => %w[lint xcode])], toolchain: tools)
+    code, results, out = run_list(l)
+    assert_equal 3, code
+    assert_equal ['lint: found 1.2.4, the workflows pin 1.2.3'], results['mismatches']
+    assert_includes out, 'toolchain mismatch: lint'
+    refute File.exist?(File.join(@root, 'ran.txt'))
+  end
+
+  def test_a_missing_tool_a_step_needs_is_a_mismatch
+    tools = [{ 'name' => 'gen', 'version_command' => 'definitely-not-a-command --version' }]
+    l = list(steps: [step('build').merge('tools' => ['gen'])], toolchain: tools)
+    code, results, = run_list(l)
+    assert_equal 3, code
+    assert_match(/\Agen: not available/, results['mismatches'].first)
+  end
+end
+
+class SignoffTest < CITestCase
+  HEAD = 'a' * 40
+  BASE = 'b' * 40
+
+  def results
+    {
+      'total_seconds' => 125.0,
+      'steps' => [
+        { 'name' => 'lint', 'status' => 'pass', 'seconds' => 3.0, 'timeout_minutes' => 10.0 },
+        { 'name' => 'tests', 'status' => 'fail', 'seconds' => 122.0, 'timeout_minutes' => 45.0, 'tail' => 'XCTAssertEqual failed' }
+      ],
+      'toolchain' => [{ 'name' => 'swiftlint', 'version' => '0.65.1', 'pinned' => '0.65.1' },
+                      { 'name' => 'xcode', 'version' => 'Xcode 27.2', 'unpinned' => 'image default' }]
+    }
+  end
+
+  def test_the_comment_names_the_failure_shas_skips_toolchain_and_honour_footer
+    l = list(steps: [step('lint'), step('tests')], not_mirrored: [{ 'step' => 'a.yml › J › Setup', 'reason' => 'provisioning' }])
+    body = CI::Signoff.comment(pr: { 'baseRefName' => 'main' }, head: HEAD, base: BASE, results: results, list: l,
+                               started: Time.utc(2026, 12, 17, 21, 3), host: 'mac', macos: '27.2')
+    assert body.start_with?(CI::Signoff::MARKER)
+    assert_includes body, '## Local CI signoff: ❌ failed: tests'
+    assert_includes body, "head `aaaaaaa` merged onto base `main` @ `bbbbbbb`"
+    assert_includes body, '| `tests` | ❌ fail | 2m02s | 45m00s |'
+    assert_includes body, "XCTAssertEqual failed\n````"
+    assert_includes body, '- `a.yml › J › Setup`: provisioning'
+    assert_includes body, '| xcode | Xcode 27.2 | not pinned: image default |'
+    assert_includes body, 'Honour-based'
+  end
+
+  def test_statuses_are_named_per_step_and_name_the_base
+    failed = CI::Signoff.status(results['steps'][1], host: 'mac', base: BASE)
+    assert_equal({ 'state' => 'failure', 'context' => 'signoff/tests',
+                   'description' => 'FAILED in 2m02s on mac, merged onto base bbbbbbb' }, failed)
+    assert_equal 'success', CI::Signoff.status(results['steps'][0], host: 'mac', base: BASE)['state']
+  end
+end
+
+class FailureExcerptTest < Minitest::Test
+  def test_an_early_error_is_kept_when_later_output_passes
+    log = "Testing A\nA.swift:30: error: XCTAssertEqual failed\n" + (1..100).map { |i| "Test #{i} passed\n" }.join
+    excerpt = CI.failure_excerpt(log)
+    assert excerpt.start_with?("1 error line(s):\nA.swift:30: error: XCTAssertEqual failed\n")
+    assert excerpt.end_with?('Test 100 passed')
+  end
+
+  def test_errors_already_in_the_tail_are_not_repeated
+    assert_equal "noise\nB.swift:1: error: boom", CI.failure_excerpt("noise\nB.swift:1: error: boom\n")
+  end
+end
