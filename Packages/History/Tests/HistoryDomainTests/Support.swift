@@ -1,6 +1,6 @@
 import Foundation
 import GitHubDomain
-import HistoryDomain
+@testable import HistoryDomain
 import VirtualMachineDomain
 
 let routing = [
@@ -146,4 +146,16 @@ func lifecycle(_ kind: VirtualMachineLifecycleEvent.Kind, _ pool: RunnerPool, _ 
         pool: pool,
         event: VirtualMachineLifecycleEvent(kind: kind, slot: slot, template: "\(pool.rawValue)-template")
     )
+}
+
+extension JobHistoryImporter {
+    func importJobs(into ledger: inout JobHistoryLedger, runnerScope: GitHubRunnerScope, routing: [PoolRouting], now: Date) async {
+        ledger.apply(await fetch(after: ledger, runnerScope: runnerScope, routing: routing, now: now))
+    }
+}
+
+extension JobHistoryReport {
+    subscript(pool: RunnerPool) -> PoolHistory {
+        pools.first { $0.pool == pool } ?? PoolHistory(pool: pool, jobs: [])
+    }
 }

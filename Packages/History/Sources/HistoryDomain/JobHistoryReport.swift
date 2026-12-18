@@ -24,10 +24,6 @@ public struct JobHistoryReport: Equatable, Sendable {
     /// Peaks among resource samples taken before starts in the period; nil when none were taken.
     public let resources: ResourcePeaks?
 
-    public subscript(pool: RunnerPool) -> PoolHistory {
-        pools.first { $0.pool == pool } ?? PoolHistory(pool: pool)
-    }
-
     public init(ledger: JobHistoryLedger, now: Date) {
         let window = DateInterval(start: now.addingTimeInterval(-JobHistoryLedger.window), end: now)
         let coverage = Self.commonCoverage(ledger.coverage.values, within: window)
@@ -88,10 +84,6 @@ public struct PoolHistory: Equatable, Sendable {
     public private(set) var ranHere = 0
     /// Nil when no lifecycle events cover the period.
     public internal(set) var availability: PoolAvailability?
-
-    init(pool: RunnerPool) {
-        self.pool = pool
-    }
 
     init(pool: RunnerPool, jobs records: [JobRecord]) {
         self.pool = pool
