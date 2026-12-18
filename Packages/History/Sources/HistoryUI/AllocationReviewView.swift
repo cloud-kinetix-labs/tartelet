@@ -104,7 +104,7 @@ private extension AllocationContent {
             Text("Replaying measured jobs through each mix that fits this host…").foregroundStyle(.secondary)
         case let .advised(advice):
             if let suggestion = advice.suggestion {
-                SuggestionView(advice: advice, suggestion: suggestion, isWorking: isWorking) { onAction(.review) }
+                SuggestionView(suggestion: suggestion, isWorking: isWorking) { onAction(.review) }
             } else {
                 WithheldView(advice: advice, isWorking: isWorking) { onAction(.replay) }
             }
@@ -187,7 +187,6 @@ private struct ComparisonGrid: View {
 }
 
 private struct SuggestionView: View {
-    let advice: AllocationAdvice
     let suggestion: AllocationSuggestion
     let isWorking: Bool
     let onReview: () -> Void

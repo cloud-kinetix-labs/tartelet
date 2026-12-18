@@ -174,7 +174,6 @@ private struct ScoredMix {
 private struct Run {
     let rules: AllocationRules
     let current: RunnerMix
-    let coverage: DateInterval
     let training: DateInterval
     let validation: DateInterval
     let demand: [RunnerPool]
@@ -185,7 +184,6 @@ private struct Run {
     init(rules: AllocationRules, history: AllocationHistory, current: RunnerMix, coverage: DateInterval) {
         self.rules = rules
         self.current = current
-        self.coverage = coverage
         isDiagnostic = !rules.coverageIsSufficient(coverage.duration)
         // Too short a history is replayed whole and never split, so no window can end before it starts.
         let split = isDiagnostic ? coverage.end : coverage.end.addingTimeInterval(-TimeInterval(rules.validationDays) * 86_400)
