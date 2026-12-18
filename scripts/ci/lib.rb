@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Shared by scripts/ci/run (GitHub and local) and scripts/ci/pr (local PR signoff).
+# The step list, its parity check against the workflows, and the runner behind scripts/ci/run.
 # Plain Ruby stdlib, compatible with macOS's /usr/bin/ruby 2.6 and current Homebrew Ruby.
 require 'yaml'
 require 'json'
@@ -393,69 +393,6 @@ module CI
       return unless @results_path
 
       File.write(@results_path, JSON.pretty_generate(data))
-    end
-  end
-  # The PR comment and commit statuses scripts/ci/pr posts for a full local run.
-  module Signoff
-    MARKER = '<!-- tartelet-ci-local-signoff -->'
-    ICON = { 'pass' => '✅', 'fail' => '❌', 'timeout' => '⏱️' }.freeze
-    VERB = { 'pass' => 'passed', 'fail' => 'FAILED', 'timeout' => 'TIMED OUT' }.freeze
-
-    # Why this run must not be signed off, or nil. The runner stops before any step when a tool differs from its
-    # pin; a signoff re-reads that verdict so a green status can never rest on another compiler.
-    def self.refusal(results)
-      return nil if results.key?('toolchain') && Array(results['mismatches']).empty?
-
-      reasons = Array(results['mismatches'])
-      reasons = ['the run reported no toolchain'] if reasons.empty?
-      "refusing to sign off: the toolchain here is not the pinned one:\n#{reasons.map { |r| "  #{r}" }.join("\n")}"
-    end
-
-    def self.status(step, base:)
-      description = "#{VERB.fetch(step['status'])} in #{CI.format_duration(step['seconds'])} locally, " \
-                    "merged onto base #{base[0, 7]}"
-      { 'state' => step['status'] == 'pass' ? 'success' : 'failure', 'context' => "signoff/#{step['name']}",
-        'description' => description[0, 140] }
-    end
-
-    def self.comment(pr:, head:, base:, results:, list:, started:, macos:)
-      steps = results['steps']
-      failed = steps.reject { |s| s['status'] == 'pass' }
-      headline = failed.empty? ? '✅ all steps passed' : "❌ failed: #{failed.map { |s| s['name'] }.join(', ')}"
-      lines = [
-        MARKER,
-        "## Local CI signoff: #{headline}",
-        '',
-        "Ran on a local Mac (macOS #{macos}), started #{started.strftime('%Y-%m-%d %H:%M UTC')}, " \
-        "#{CI.format_duration(results['total_seconds'])} in all, by `scripts/ci/pr`.",
-        "Tested head `#{head[0, 7]}` merged onto base `#{pr['baseRefName']}` @ `#{base[0, 7]}`, " \
-        "the same merge GitHub's `pull_request` checkout tests. Statuses: `signoff/<step>` on `#{head[0, 7]}`.",
-        '',
-        '| Step | Result | Time | Limit |',
-        '|---|---|---|---|'
-      ]
-      steps.each do |s|
-        lines << "| `#{s['name']}` | #{ICON.fetch(s['status'])} #{s['status']} | #{CI.format_duration(s['seconds'])} | " \
-                 "#{CI.format_duration(s['timeout_minutes'] * 60)} |"
-      end
-      failed.each do |s|
-        lines += ['', "<details><summary>#{ICON.fetch(s['status'])} #{s['name']}: error lines and last #{TAIL_LINES} lines</summary>", '',
-                  '````text', s['tail'].to_s, '````', '</details>']
-      end
-      lines += ['', '**Not run locally**']
-      lines += list.not_mirrored.map { |d| "- `#{d['step']}`: #{d['reason']}" }
-      lines += ['', '**Toolchain** (pinned versions were checked before any step ran)', '',
-                '| Tool | Here | Workflows |', '|---|---|---|']
-      results['toolchain'].each do |t|
-        remote = t['pinned'] ? "pinned #{t['pinned']}" : "not pinned: #{t['unpinned']}"
-        lines << "| #{t['name']} | #{t['version'] || 'not found'} | #{remote} |"
-      end
-      lines += ['', '---',
-                '<sub>Honour-based: these results come from the poster’s own Mac, and GitHub Free enforces no required ' \
-                'check, so this signoff neither blocks nor permits a merge by itself. Rerunning `scripts/ci/pr` updates ' \
-                "this comment. The `#{LABEL}` label is separate: it moves the lint and test jobs to the self-hosted " \
-                'pool, and the signoff neither needs nor sets it.</sub>']
-      lines.join("\n")
     end
   end
 end

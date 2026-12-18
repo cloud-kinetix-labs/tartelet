@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
-require 'socket'
 require 'stringio'
 require_relative '../lib'
 
@@ -252,62 +251,6 @@ class RunnerTest < CITestCase
     code, results, = run_list(l)
     assert_equal 3, code
     assert_match(/\Agen: not available/, results['mismatches'].first)
-  end
-end
-
-class SignoffTest < CITestCase
-  HEAD = 'a' * 40
-  BASE = 'b' * 40
-
-  def results
-    {
-      'total_seconds' => 125.0,
-      'steps' => [
-        { 'name' => 'lint', 'status' => 'pass', 'seconds' => 3.0, 'timeout_minutes' => 10.0 },
-        { 'name' => 'tests', 'status' => 'fail', 'seconds' => 122.0, 'timeout_minutes' => 45.0, 'tail' => 'XCTAssertEqual failed' }
-      ],
-      'toolchain' => [{ 'name' => 'swiftlint', 'version' => '0.65.1', 'pinned' => '0.65.1' },
-                      { 'name' => 'xcode', 'version' => 'Xcode 27.2', 'unpinned' => 'image default' }]
-    }
-  end
-
-  def test_the_comment_names_the_failure_shas_skips_toolchain_and_honour_footer
-    l = list(steps: [step('lint'), step('tests')], not_mirrored: [{ 'step' => 'a.yml › J › Setup', 'reason' => 'provisioning' }])
-    body = CI::Signoff.comment(pr: { 'baseRefName' => 'main' }, head: HEAD, base: BASE, results: results, list: l,
-                               started: Time.utc(2026, 12, 17, 21, 3), macos: '27.2')
-    assert body.start_with?(CI::Signoff::MARKER)
-    assert_includes body, '## Local CI signoff: ❌ failed: tests'
-    assert_includes body, "head `aaaaaaa` merged onto base `main` @ `bbbbbbb`"
-    assert_includes body, '| `tests` | ❌ fail | 2m02s | 45m00s |'
-    assert_includes body, "XCTAssertEqual failed\n````"
-    assert_includes body, '- `a.yml › J › Setup`: provisioning'
-    assert_includes body, '| xcode | Xcode 27.2 | not pinned: image default |'
-    assert_includes body, 'Honour-based'
-    assert_includes body, 'Ran on a local Mac (macOS 27.2)'
-    refute_includes body.downcase, Socket.gethostname.split('.').first.downcase
-  end
-
-  def test_statuses_are_named_per_step_and_name_the_base
-    failed = CI::Signoff.status(results['steps'][1], base: BASE)
-    assert_equal({ 'state' => 'failure', 'context' => 'signoff/tests',
-                   'description' => 'FAILED in 2m02s locally, merged onto base bbbbbbb' }, failed)
-    assert_equal 'success', CI::Signoff.status(results['steps'][0], base: BASE)['state']
-  end
-end
-
-class RefusalTest < Minitest::Test
-  def test_a_clean_toolchain_report_is_not_refused
-    assert_nil CI::Signoff.refusal('toolchain' => [], 'mismatches' => [])
-  end
-
-  def test_a_mismatch_is_refused_and_both_versions_are_named
-    message = CI::Signoff.refusal('toolchain' => [], 'mismatches' => ['xcode: found Xcode 26.3, the workflows pin Xcode 27.2'])
-    assert_includes message, 'refusing to sign off'
-    assert_includes message, 'found Xcode 26.3, the workflows pin Xcode 27.2'
-  end
-
-  def test_a_run_that_reported_no_toolchain_is_refused
-    refute_nil CI::Signoff.refusal({})
   end
 end
 
