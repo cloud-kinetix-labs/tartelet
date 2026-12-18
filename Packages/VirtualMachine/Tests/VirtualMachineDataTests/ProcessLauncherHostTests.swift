@@ -38,9 +38,9 @@ final class ProcessLauncherHostTests: XCTestCase {
     }
 
     func testTheLaunchersUsualFolderIsOnPATHAndAMissingCommandIsAnExitStatusNotACrash() async throws {
-        let host = ProcessLauncherHost(environment: ["PATH": "/usr/bin:/bin"], home: "/example/home")
+        let host = ProcessLauncherHost(environment: ["PATH": "/usr/bin:/bin"], home: "/example/profile")
         let path = try await host.run("echo $PATH", timeout: .seconds(10))
-        XCTAssertTrue(path.output.hasPrefix("/example/home/.local/bin:"))
+        XCTAssertTrue(path.output.hasPrefix("/example/profile/.local/bin:"))
         let missing = try await host.run("no-such-launcher up", timeout: .seconds(10))
         XCTAssertEqual(missing.exitStatus, 127)
     }
