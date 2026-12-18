@@ -224,6 +224,7 @@ module CI
       mismatches = []
       report = @list.tools.map do |tool|
         version, ok = CI.capture(env, tool.version_command, chdir: @root)
+        # Only the first line; a `| head -1` in the command would fail it under pipefail (SIGPIPE).
         version = version.lines.first.to_s.strip
         entry = { 'name' => tool.name, 'version' => ok ? version : nil, 'pinned' => tool.pinned, 'unpinned' => tool.unpinned }
         if needed.include?(tool.name)
