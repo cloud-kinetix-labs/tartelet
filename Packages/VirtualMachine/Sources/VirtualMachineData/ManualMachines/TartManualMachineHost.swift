@@ -66,10 +66,10 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
     }
 
     /// ENOENT is the only answer that means deleted: a denied or slow read says nothing, and a path under /Volumes is
-    /// absent whenever its volume is not mounted.
+    /// absent whenever its volume is not mounted. `lstat`, so a symlink to an unmounted volume still counts as present.
     static func folderIsGone(_ library: String) -> Bool {
         var status = stat()
-        return stat(library, &status) != 0 && errno == ENOENT && !library.hasPrefix("/Volumes/")
+        return lstat(library, &status) != 0 && errno == ENOENT && !library.hasPrefix("/Volumes/")
     }
 
     public static func hasMachinesFolder(_ library: String) -> Bool {
