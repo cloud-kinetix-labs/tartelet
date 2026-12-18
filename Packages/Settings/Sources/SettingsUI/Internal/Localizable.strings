@@ -57,6 +57,8 @@
 "settings.github_runner.disableUpdates" = "Disable runner auto-update";
 "settings.github_runner.disableUpdates.subtitle" = "This is meant to be used when a fixed version is pre-installed, otherwise Tartelet will install the latest version when the VM starts.";
 "settings.github_runner.pool" = "Pool";
+"settings.github_runner.servedElsewhere" = "Runner jobs are served by another tool";
+"settings.github_runner.servedElsewhere.subtitle" = "Tartelet stops asking for a GitHub App and keeps its own runner pools stopped on this Mac.";
 "settings.virtual_machine.count.footer" = "Each pool starts with its saved number of machines the next time it starts. A start the host cannot fit waits until it can; the saved number never changes on its own.";
 "settings.github_runner.labels" = "Labels";
 "settings.github_runner.labels.prompt" = "comma,separated,list";

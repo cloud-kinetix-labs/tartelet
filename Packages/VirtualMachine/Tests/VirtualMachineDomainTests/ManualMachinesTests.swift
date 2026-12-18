@@ -232,4 +232,66 @@ final class ManualMachinesTests: XCTestCase {
         try await machines.addReference(library: qa, name: "qa-1")
         XCTAssertEqual(machines.directories, [selected + "/vms/dev-box", qa + "/vms/qa-1"])
     }
+
+    func testAGuestRunningFromATemporaryLibraryIsNeverDiscoveredButCanBeAddedByHand() async throws {
+        let temporary = FileManager.default.temporaryDirectory.appending(path: "scratch-\(UUID().uuidString)/home").path(percentEncoded: false)
+        let host = FakeManualHost()
+        host.libraries[temporary] = ["desk": .running]
+        host.libraries["/tmp/scratch/home"] = ["desk": .running]
+        host.running = [.init(library: temporary, name: "desk"), .init(library: "/private" + temporary, name: "desk"), .init(library: "/tmp/scratch/home", name: "desk")]
+        let store = FakeManualStore()
+        let machines = makeMachines(host: host, store: store)
+        await machines.refresh()
+        XCTAssertEqual(machines.machines, [])
+        XCTAssertEqual(store.saved.references, [], "nothing is saved for a guest that goes with its folder")
+
+        try await machines.addReference(library: temporary, name: "desk")
+        XCTAssertEqual(machines.machines.map(\.id.name), ["desk"])
+    }
+
+    func testAMachineTartNoLongerListsIsDroppedAndNotDismissed() async throws {
+        let host = FakeManualHost()
+        host.libraries[qa] = ["qa-1": .stopped, "qa-2": .stopped]
+        let store = FakeManualStore()
+        let machines = makeMachines(host: host, store: store)
+        try await machines.addReference(library: qa, name: "qa-1")
+        try await machines.addReference(library: qa, name: "qa-2")
+        host.libraries[qa]?["qa-1"] = nil
+        await machines.refresh()
+        XCTAssertEqual(machines.machines.map(\.id.name), ["qa-2"])
+        XCTAssertEqual(store.saved.references.map(\.id.name), ["qa-2"])
+        XCTAssertEqual(store.saved.dismissed, [], "a machine that comes back is still discovered")
+    }
+
+    func testALibraryTheFileSystemSaysIsDeletedIsDroppedButAnOfflineOneIsKept() async throws {
+        let deleted = "/Users/runner/scratch-home"
+        let host = FakeManualHost()
+        host.libraries[deleted] = ["desk": .stopped]
+        host.libraries[qa] = ["qa-1": .stopped]
+        let store = FakeManualStore()
+        let machines = makeMachines(host: host, store: store)
+        try await machines.addReference(library: deleted, name: "desk")
+        try await machines.addReference(library: qa, name: "qa-1")
+        host.libraries[deleted] = nil
+        host.libraries[qa] = nil
+        host.deletedLibraries = [deleted]
+        await machines.refresh()
+        XCTAssertEqual(machines.machines.map(\.id.library), [qa])
+        XCTAssertEqual(machines.machines.first?.state, .libraryUnavailable)
+        XCTAssertEqual(store.saved.references.map(\.id.library), [qa])
+    }
+
+    func testAMachineBeingStartedIsNotDroppedWhileTartDoesNotListItYet() async throws {
+        let host = FakeManualHost()
+        host.libraries[selected] = ["dev-box": .stopped]
+        host.launchBehavior = .hangs
+        let store = FakeManualStore()
+        let machines = makeMachines(host: host, store: store)
+        try await machines.addCopyForTesting("dev-box")
+        let id = ManualMachineID(library: selected, name: "dev-box")
+        await assertThrows(try await machines.start(id), "the launch never reaches running")
+        host.libraries[selected]?["dev-box"] = nil
+        await machines.refresh()
+        XCTAssertEqual(machines.machines.map(\.id), [id], "its reservation is still held until Tart reports it or the process exits")
+    }
 }

@@ -1,4 +1,5 @@
 "settings.configuration_state.ready.short_instruction" = "Ready";
+"settings.configuration_state.served_elsewhere.short_instruction" = "Served outside Tartelet";
 "settings.configuration_state.missing_virtual_machine.short_instruction" = "Select Virtual Machine...";
 "settings.configuration_state.missing_ssh_credentials.short_instruction" = "Set SSH Credentials...";
 "settings.configuration_state.missing_github_app_id.short_instruction" = "Set GitHub App ID...";

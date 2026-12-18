@@ -58,6 +58,20 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
         return read ?? nil
     }
 
+    public func libraryWasDeleted(_ library: String) async -> Bool {
+        let read = try? await boundedFileRead(
+            HostReadTimedOut(step: "Reading the Tart library \(library)", timeout: readTimeout, mayAwaitPermission: true)
+        ) { Self.folderIsGone(library) }
+        return read ?? false
+    }
+
+    /// ENOENT is the only answer that means deleted: a denied or slow read says nothing, and a path under /Volumes is
+    /// absent whenever its volume is not mounted.
+    static func folderIsGone(_ library: String) -> Bool {
+        var status = stat()
+        return stat(library, &status) != 0 && errno == ENOENT && !library.hasPrefix("/Volumes/")
+    }
+
     public static func hasMachinesFolder(_ library: String) -> Bool {
         FileManager.default.fileExists(atPath: (library as NSString).appendingPathComponent("vms"))
     }

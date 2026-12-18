@@ -52,6 +52,32 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertEqual(result["selectedLibrary"] as? String, world.selectedLibrary)
     }
 
+    func testRunnersServedElsewhereReadAsServedOutsideOnBothPoolsWithNothingElseSet() async throws {
+        let world = World()
+        for pool in RunnerPool.allCases {
+            let state = ConfigurationState(
+                pool: pool, settingsStore: world.settings,
+                virtualMachineSSHCredentialsStore: try XCTUnwrap(world.ssh[pool]), githubCredentialsStore: world.gitHub
+            )
+            XCTAssertNotEqual(state.shortInstruction, "Served outside Tartelet", "the flag is off by default")
+        }
+        world.settings.runnersServedElsewhere = true
+
+        let result = try await world.result("status")
+        let pools = try XCTUnwrap(result["pools"] as? [String: [String: Any]])
+        for pool in RunnerPool.allCases {
+            let state = ConfigurationState(
+                pool: pool, settingsStore: world.settings,
+                virtualMachineSSHCredentialsStore: try XCTUnwrap(world.ssh[pool]), githubCredentialsStore: world.gitHub
+            )
+            guard case .servedElsewhere = state else {
+                return XCTFail("\(pool) read \(state) with no virtual machine, SSH login or GitHub App")
+            }
+            XCTAssertEqual(pools[pool.rawValue]?["configuration"] as? String, "servedElsewhere")
+            XCTAssertEqual(pools[pool.rawValue]?["instruction"] as? String, "Served outside Tartelet")
+        }
+    }
+
     func testCapacityIsTheSettingsEstimateAndWhatIfCountsAreNeverSaved() async throws {
         let world = World()
         world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")

@@ -3,6 +3,7 @@ import VirtualMachineDomain
 
 public enum ConfigurationState {
     case ready
+    case servedElsewhere
     case missingVirtualMachine
     case missingSSHCredentials
     case missingGitHubAppId
@@ -17,7 +18,9 @@ public enum ConfigurationState {
         virtualMachineSSHCredentialsStore: VirtualMachineSSHCredentialsStore,
         githubCredentialsStore: GitHubCredentialsStore
     ) {
-        if case .unknown = settingsStore[pool: pool, \.virtualMachine] {
+        if settingsStore.runnersServedElsewhere {
+            self = .servedElsewhere
+        } else if case .unknown = settingsStore[pool: pool, \.virtualMachine] {
             self = .missingVirtualMachine
         } else if (virtualMachineSSHCredentialsStore.username ?? "").isEmpty {
             self = .missingSSHCredentials
@@ -47,6 +50,8 @@ public extension ConfigurationState {
         switch self {
         case .ready:
             L10n.Settings.ConfigurationState.Ready.shortInstruction
+        case .servedElsewhere:
+            L10n.Settings.ConfigurationState.ServedElsewhere.shortInstruction
         case .missingVirtualMachine:
             L10n.Settings.ConfigurationState.MissingVirtualMachine.shortInstruction
         case .missingSSHCredentials:

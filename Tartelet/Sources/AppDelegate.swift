@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // After the load, so the first `tartelet history` reads the saved history rather than an empty one.
             _ = Composers.controlServer.start()
         }
-        if Composers.settingsStore.startVirtualMachinesOnLaunch {
+        if Composers.settingsStore.startVirtualMachinesOnLaunch && !Composers.settingsStore.runnersServedElsewhere {
             for pool in RunnerPool.allCases {
                 Composers.pools.start(pool, numberOfMachines: Composers.settingsStore[pool: pool, \.numberOfVirtualMachines])
             }

@@ -15,6 +15,12 @@ struct GitHubRunnerSettingsView<SettingsStoreType: SettingsStore & Observable>: 
     var body: some View {
         Form {
             Section {
+                Toggle(isOn: $settingsStore.runnersServedElsewhere) {
+                    Text(L10n.Settings.GithubRunner.servedElsewhere)
+                    Text(L10n.Settings.GithubRunner.ServedElsewhere.subtitle)
+                }
+            }
+            Section {
                 Picker(L10n.Settings.GithubRunner.pool, selection: $pool) {
                     ForEach(RunnerPool.allCases) { pool in
                         Text(pool.title).tag(pool)

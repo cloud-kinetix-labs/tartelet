@@ -33,6 +33,15 @@ final class AppStorageSettingsStoreTests: XCTestCase {
         XCTAssertEqual(AppStorageSettingsStore(userDefaults: defaults).highestStartPressure, .normal)
     }
 
+    func testRunnersServedElsewhereIsOffUntilTheOperatorSetsItAndSurvivesARelaunch() {
+        let store = AppStorageSettingsStore(userDefaults: defaults)
+        XCTAssertFalse(store.runnersServedElsewhere)
+        store.runnersServedElsewhere = true
+        XCTAssertTrue(AppStorageSettingsStore(userDefaults: defaults).runnersServedElsewhere)
+        store.runnersServedElsewhere = false
+        XCTAssertFalse(AppStorageSettingsStore(userDefaults: defaults).runnersServedElsewhere)
+    }
+
     func testCPUOvercommitDefaultsToOneAndStaysBetweenOneAndFour() {
         let store = AppStorageSettingsStore(userDefaults: defaults)
         XCTAssertEqual(store.cpuOvercommit, 1)
