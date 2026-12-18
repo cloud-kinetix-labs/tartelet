@@ -8,8 +8,8 @@ extension NetworkingGitHubClient: GitHubJobHistoryClient {
         // granted, so a missing Actions read permission surfaces here instead of being widened.
         let body = try JSONSerialization.data(withJSONObject: ["permissions": ["actions": "read", "metadata": "read"]])
         let request = try await accessTokenRequest(runnerScope: runnerScope, body: body)
-        return try await loadHistory(IntermediateGitHubAppAccessToken.self, from: request, repository: nil).map {
-            GitHubAppAccessToken($0.value.token)
+        return try await loadHistory(IntermediateGitHubAppAccessToken.self, from: request, repository: nil).map { success in
+            GitHubAppAccessToken(success.value.token)
         }
     }
 
@@ -30,8 +30,8 @@ extension NetworkingGitHubClient: GitHubJobHistoryClient {
         case .organization:
             let request = historyRequest(path: "/installation/repositories", query: pageQuery(page), token: token)
             let response = try await loadHistory(IntermediateGitHubRepositories.self, from: request, repository: nil)
-            return try response.map {
-                GitHubPage(items: $0.value.repositories.map(\.fullName), totalCount: $0.value.totalCount)
+            return try response.map { success in
+                GitHubPage(items: success.value.repositories.map(\.fullName), totalCount: success.value.totalCount)
             }
         }
     }
@@ -49,8 +49,8 @@ extension NetworkingGitHubClient: GitHubJobHistoryClient {
             token: token
         )
         let response = try await loadHistory(IntermediateGitHubWorkflowRuns.self, from: request, repository: repository)
-        return try response.map {
-            GitHubPage(items: $0.value.workflowRuns.map(\.id), totalCount: $0.value.totalCount)
+        return try response.map { success in
+            GitHubPage(items: success.value.workflowRuns.map(\.id), totalCount: success.value.totalCount)
         }
     }
 
@@ -65,8 +65,8 @@ extension NetworkingGitHubClient: GitHubJobHistoryClient {
             query: [URLQueryItem(name: "filter", value: "all")] + pageQuery(page),
             token: token
         )
-        return try await loadHistory(IntermediateGitHubJobs.self, from: request, repository: repository).map {
-            try $0.value.page()
+        return try await loadHistory(IntermediateGitHubJobs.self, from: request, repository: repository).map { success in
+            try success.value.page()
         }
     }
 }
