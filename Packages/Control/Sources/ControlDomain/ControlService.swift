@@ -132,8 +132,18 @@ private extension ControlService {
 
     /// `vm start` and `vm stop`: the same calls as the Settings window's buttons, so the same checks, the same
     /// capacity gate and the same refusals apply.
+    /// The request's task is cancelled when the command that sent it went away, which a timeout does too. Nothing is
+    /// changed after that: the check runs before the refresh, after it, and again before the capacity check and the
+    /// launch. Once the guest is launched or its command is running the change finishes on its own task, so a command
+    /// that left cannot cut it short.
     func change(_ name: String, starting: Bool) async -> Data {
+        guard !Task.isCancelled else {
+            return commandWentAway()
+        }
         await manualMachines.refresh()
+        guard !Task.isCancelled else {
+            return commandWentAway()
+        }
         let matches = manualMachines.machines.filter { $0.id.name == name }
         guard let machine = matches.first, matches.count == 1 else {
             let message = matches.isEmpty
@@ -142,9 +152,20 @@ private extension ControlService {
             let code = matches.isEmpty ? "notFound" : "ambiguous"
             return ControlJSON.failure(.usage, code: code, message: message, app: app)
         }
+        let commandLeft = CommandLeft()
+        return await withTaskCancellationHandler {
+            await Task { await perform(machine, name: name, starting: starting, abandoned: commandLeft.hasLeft) }.value
+        } onCancel: {
+            commandLeft.leave()
+        }
+    }
+
+    func perform(_ machine: ManualMachine, name: String, starting: Bool, abandoned: () -> Bool) async -> Data {
         do {
             if starting {
-                try await manualMachines.start(machine.id)
+                try await manualMachines.start(machine.id, abandoned: abandoned)
+            } else if abandoned() {
+                throw CancellationError()
             } else if try await manualMachines.requestShutdown(machine.id) == .stillRunning {
                 return ControlJSON.failure(
                     .refused, code: "stillRunning",
@@ -153,6 +174,8 @@ private extension ControlService {
                     app: app
                 )
             }
+        } catch is CancellationError {
+            return commandWentAway()
         } catch let refusal as CapacityRefusal {
             return ControlJSON.failure(
                 .refused, code: "capacity", message: refusal.localizedDescription,
@@ -160,12 +183,22 @@ private extension ControlService {
             )
         } catch ManualMachineError.commandTimedOut(let message) {
             return ControlJSON.failure(.timedOut, code: "timedOut", message: message, app: app)
+        } catch ManualMachineError.inProgress(let message) {
+            return ControlJSON.failure(.refused, code: "inProgress", message: "\(name): \(message)", app: app)
         } catch {
             return ControlJSON.failure(.refused, code: "refused", message: error.localizedDescription, app: app)
         }
         let state = manualMachines.machine(machine.id).map { ManualMachinesProjection.state($0.state) }
         let action = starting ? "start" : "stop"
         return reply(MachineChangeProjection(name: name, action: action, state: state?.0 ?? "unknown"))
+    }
+
+    func commandWentAway() -> Data {
+        ControlJSON.failure(
+            .refused, code: "cancelled",
+            message: "The command stopped waiting before this ran, so nothing was changed.",
+            app: app
+        )
     }
 
     func capacity(_ flags: [String: Int]) async -> Data {
@@ -186,6 +219,21 @@ private extension ControlService {
         } catch {
             return ControlJSON.failure(.refused, code: "unavailable", message: error.localizedDescription, app: app)
         }
+    }
+}
+
+/// Set when the request's task is cancelled. `Task.isCancelled` cannot be read from the task the change runs on, which
+/// is deliberately not cancelled with the request.
+private final class CommandLeft: @unchecked Sendable {
+    private let lock = NSLock()
+    private var left = false
+
+    func leave() {
+        lock.withLock { left = true }
+    }
+
+    func hasLeft() -> Bool {
+        lock.withLock { left }
     }
 }
 

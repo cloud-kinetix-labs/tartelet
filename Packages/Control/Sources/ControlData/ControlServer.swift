@@ -18,6 +18,7 @@ public final class ControlServer: @unchecked Sendable {
     private let socketPath: String
     private let logger: Logger
     private let requestTimeout: Duration
+    private let replyTimeout: Duration
     private let peerUID: @Sendable (Int32) -> uid_t?
     private let handle: Handler
     private let queue = DispatchQueue(label: "dk.shape.Tartelet.control")
@@ -30,21 +31,19 @@ public final class ControlServer: @unchecked Sendable {
         socketPath: String,
         logger: Logger,
         requestTimeout: Duration = .seconds(5),
+        replyTimeout: Duration = .seconds(30),
         peerUID: @escaping @Sendable (Int32) -> uid_t? = ControlServer.peerUID,
         handle: @escaping Handler
     ) {
         self.socketPath = socketPath
         self.logger = logger
         self.requestTimeout = requestTimeout
+        self.replyTimeout = replyTimeout
         self.peerUID = peerUID
         self.handle = handle
     }
 
-    public static let peerUID: @Sendable (Int32) -> uid_t? = { fd in
-        var uid = uid_t()
-        var gid = gid_t()
-        return getpeereid(fd, &uid, &gid) == 0 ? uid : nil
-    }
+    public static let peerUID: @Sendable (Int32) -> uid_t? = UnixSocket.peerUID
 
     public func start() -> StartOutcome {
         queue.sync {
@@ -146,6 +145,7 @@ private extension ControlServer {
         }
         var on: Int32 = 1
         setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        UnixSocket.limitWrites(connection, to: replyTimeout)
         guard peerUID(connection) == getuid() else {
             logger.error("Control socket refused a connection from another user")
             _ = UnixSocket.writeAll(
@@ -180,10 +180,7 @@ private extension ControlServer {
                     message: "This app speaks control protocol \(ControlRequest.currentProtocol), not \(request.protocol)"
                 ))
             }
-            let handle = handle
-            Task {
-                reply(await handle(request))
-            }
+            respond(to: request, on: connection)
         case .timedOut:
             reply(ControlJSON.failure(.usage, code: "usage", message: "No complete request arrived within \(requestTimeout.components.seconds) s"))
         case .tooLarge:
@@ -191,5 +188,56 @@ private extension ControlServer {
         case .failed:
             close(connection)
         }
+    }
+
+    /// Runs the handler and answers when it returns. A command that went away, because it timed out or was interrupted,
+    /// closes its end of the socket; the handler's task is then cancelled, and a request still waiting for the main
+    /// actor is dropped when it gets there, so nothing a command stopped waiting for happens later.
+    func respond(to request: ControlRequest, on connection: Int32) {
+        var ends: [Int32] = [0, 0]
+        guard pipe(&ends) == 0 else {
+            _ = UnixSocket.writeAll(
+                connection,
+                ControlJSON.failure(.internalError, code: "internal", message: "No pipe could be created (\(String(cString: strerror(errno))))")
+            )
+            close(connection)
+            return
+        }
+        let (readEnd, writeEnd) = (ends[0], ends[1])
+        defer { close(readEnd) }
+        _ = fcntl(writeEnd, F_SETNOSIGPIPE, 1)
+        let answer = Answer()
+        let handle = handle
+        let task = Task { @MainActor in
+            defer {
+                var byte: UInt8 = 0
+                _ = write(writeEnd, &byte, 1)
+                close(writeEnd)
+            }
+            guard !Task.isCancelled else {
+                return
+            }
+            answer.set(await handle(request))
+        }
+        switch UnixSocket.wait(for: readEnd, orHangupOf: connection) {
+        case .answered:
+            _ = UnixSocket.writeAll(connection, answer.take())
+        case .hungUp:
+            task.cancel()
+        }
+        close(connection)
+    }
+}
+
+private final class Answer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+
+    func set(_ data: Data) {
+        lock.withLock { self.data = data }
+    }
+
+    func take() -> Data {
+        lock.withLock { data } ?? ControlJSON.failure(.internalError, code: "internal", message: "The app did not produce an answer")
     }
 }
