@@ -12,6 +12,19 @@ final class AllocationReviewTests: XCTestCase {
         var ledger = SyntheticHistory.ledger()
         var limits = SyntheticHistory.limits
         var now = SyntheticHistory.end
+        var holdsCapacityReads = false
+        var heldRead: CheckedContinuation<Void, Never>?
+
+        func waitForHeldRead() async {
+            while heldRead == nil {
+                await Task.yield()
+            }
+        }
+
+        func releaseHeldRead() {
+            heldRead?.resume()
+            heldRead = nil
+        }
     }
 
     private struct SaveFailed: LocalizedError {
@@ -26,7 +39,12 @@ final class AllocationReviewTests: XCTestCase {
             history: { AllocationHistory(ledger: host.ledger, now: host.now) },
             currentCounts: { host.counts },
             limits: { host.limits },
-            readCapacity: { host.capacity },
+            readCapacity: {
+                if host.holdsCapacityReads {
+                    await withCheckedContinuation { host.heldRead = $0 }
+                }
+                return host.capacity
+            },
             save: { mix in
                 if host.failSave {
                     throw SaveFailed()
@@ -67,6 +85,36 @@ final class AllocationReviewTests: XCTestCase {
         guard case .advised = model.phase else {
             return XCTFail("\(model.phase)")
         }
+    }
+
+    func testCancellingWhileConfirmReadsTheHostSavesNothing() async {
+        let host = Host()
+        let model = review(host)
+        await model.replay()
+        await model.review()
+        host.holdsCapacityReads = true
+        let confirming = Task { await model.confirm() }
+        await host.waitForHeldRead()
+        model.cancel()
+        host.releaseHeldRead()
+        await confirming.value
+        XCTAssertEqual(host.saves, [])
+        guard case .advised = model.phase else {
+            return XCTFail("\(model.phase)")
+        }
+    }
+
+    func testClosingWhileReviewReadsTheHostStaysClosed() async {
+        let host = Host()
+        let model = review(host)
+        await model.replay()
+        host.holdsCapacityReads = true
+        let reviewing = Task { await model.review() }
+        await host.waitForHeldRead()
+        model.close()
+        host.releaseHeldRead()
+        await reviewing.value
+        XCTAssertEqual(model.phase, .idle)
     }
 
     func testFailedSaveExplainsAndStaysInReview() async {

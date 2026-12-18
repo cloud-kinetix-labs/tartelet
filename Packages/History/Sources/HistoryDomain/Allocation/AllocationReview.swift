@@ -112,10 +112,15 @@ public final class AllocationReview {
             return
         }
         isWorking = true
+        let generation = generation
         defer {
             isWorking = false
         }
-        phase = .reviewing(advice, await details(advice, proposed: suggestion.proposed))
+        let details = await details(advice, proposed: suggestion.proposed)
+        guard generation == self.generation, case .advised = phase else {
+            return
+        }
+        phase = .reviewing(advice, details)
     }
 
     /// Returns to the suggestion; both saved counts stay as they were.
@@ -140,7 +145,11 @@ public final class AllocationReview {
         defer {
             isWorking = false
         }
+        let generation = generation
         let fresh = await details(advice, proposed: shown.proposed)
+        guard generation == self.generation, case .reviewing = phase else {
+            return
+        }
         guard fresh.canSave else {
             phase = .reviewing(advice, fresh)
             return
