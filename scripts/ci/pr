@@ -2,9 +2,10 @@
 # frozen_string_literal: true
 
 # Runs a pull request's checks on this Mac: the PR head merged onto its base, in a detached worktree that is
-# removed on exit (never the working tree you are in). A full run switches the PR to local mode (the `ci:local`
-# label, cancelling its in-flight remote runs for that head) and signs off: one `signoff/<step>` commit status per
-# step on the head commit, and one PR comment that a rerun edits in place.
+# removed on exit (never the working tree you are in). A full run signs off: one `signoff/<step>` commit status per
+# step on the head commit, and one PR comment that a rerun edits in place. It is the route that needs no runner at
+# all; it leaves the PR's labels and remote runs alone (the `ci:local` label sends lint and tests to the self-hosted
+# pool instead, scripts/ci/steps.yml).
 #
 # Usage: scripts/ci/pr [PR] [--only step,...] [--list] [--no-signoff]
 #   PR defaults to the pull request of the current branch. --only runs a subset and never signs off.
@@ -15,8 +16,6 @@ require_relative 'lib'
 
 module LocalPR
   ROOT = File.expand_path('../..', __dir__)
-  LABEL = CI::Signoff::LABEL
-  ACTIVE_RUN_STATES = %w[queued in_progress waiting requested pending].freeze
 
   module_function
 
@@ -41,7 +40,7 @@ module LocalPR
       o.banner = 'Usage: scripts/ci/pr [PR] [--only step,...] [--list] [--no-signoff]'
       o.on('--only STEPS', Array, 'Run only these steps (no signoff)') { |v| options[:only] = v }
       o.on('--list', 'Print the steps and exit') { options[:list] = true }
-      o.on('--no-signoff', 'Run every step but post nothing and leave the label alone') { options[:no_signoff] = true }
+      o.on('--no-signoff', 'Run every step but post nothing') { options[:no_signoff] = true }
     end.parse!(argv)
     return system(File.join(ROOT, 'scripts/ci/run'), '--list', chdir: ROOT) ? 0 : 1 if options[:list]
     raise CI::Error, "expected at most one PR number, got: #{argv.join(' ')}" if argv.size > 1
@@ -86,18 +85,6 @@ module LocalPR
     end
     runner = own_list ? File.join(ROOT, 'scripts/ci/run') : File.join(worktree, 'scripts/ci/run')
     base_args = own_list ? ['--list-file', File.join(ROOT, CI::LIST_PATH)] : []
-    if signoff
-      # Refuse before the PR is touched: a mismatched compiler must not cost the PR its remote checks either.
-      checked_path = File.join(Dir.mktmpdir('ci-local-toolchain-'), 'toolchain.json')
-      system(runner, *base_args, '--toolchain', '--results', checked_path, chdir: worktree)
-      refusal = CI::Signoff.refusal(File.file?(checked_path) ? JSON.parse(File.read(checked_path)) : {})
-      if refusal
-        warn "error: PR ##{pr['number']}: #{refusal}\nNothing was posted, labelled or cancelled."
-        return 3
-      end
-      switch_to_local(pr, head)
-    end
-
     results_path = File.join(Dir.mktmpdir('ci-local-results-'), 'results.json')
     args = [*base_args, '--results', results_path]
     args += ['--only', options[:only].join(',')] if options[:only]
@@ -137,19 +124,6 @@ module LocalPR
     conflicts = sh('git', 'diff', '--name-only', '--diff-filter=U', chdir: worktree, allow_fail: true)
     detail = conflicts.empty? ? err.strip : "conflicts in:\n#{conflicts}"
     raise CI::Error, "#{short(head)} does not merge cleanly onto #{pr['baseRefName']} @ #{short(base)}; #{detail}"
-  end
-
-  # Cancels first, so the run the label event starts (all jobs skipped) is not among those cancelled.
-  def switch_to_local(pr, head)
-    runs = gh_json('run', 'list', '--commit', head, '--limit', '100', '--json', 'databaseId,status,event,workflowName')
-    runs.select { |r| r['event'] == 'pull_request' && ACTIVE_RUN_STATES.include?(r['status']) }.each do |r|
-      puts "Cancelling remote run #{r['databaseId']} (#{r['workflowName']}, #{r['status']})"
-      sh('gh', 'run', 'cancel', r['databaseId'].to_s, allow_fail: true)
-    end
-    sh('gh', 'label', 'create', LABEL, '--color', '5319e7',
-       '--description', 'PR checks run locally (scripts/ci/pr); remote PR jobs skip', allow_fail: true)
-    sh('gh', 'pr', 'edit', pr['number'].to_s, '--add-label', LABEL)
-    puts "Labelled PR ##{pr['number']} #{LABEL}: its remote PR jobs now skip"
   end
 
   def post_signoff(pr, head, base, results, list, started)

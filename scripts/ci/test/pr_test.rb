@@ -106,7 +106,7 @@ class PRSignoffGuardTest < Minitest::Test
     assert_includes out + err, 'fakecc: found 2.0, the workflows pin 1.0'
     assert_includes err, 'refusing to sign off'
     assert_equal [], gh_calls.reject { |c| c.start_with?('pr view 3 --json') },
-                 'a refused signoff may only read the PR: no label, cancel, status or comment'
+                 'a refused signoff may only read the PR: no status or comment'
   end
 
   def test_a_refused_signoff_leaves_no_worktree_or_temporary_ref_behind
@@ -115,11 +115,11 @@ class PRSignoffGuardTest < Minitest::Test
     assert_equal '', git('for-each-ref', 'refs/ci-local', @local)
   end
 
-  def test_a_matched_toolchain_labels_the_pr_and_posts_one_status_per_step_and_one_comment
+  def test_a_matched_toolchain_posts_one_status_per_step_and_one_comment_and_leaves_labels_and_runs_alone
     code, out, err = pr('1.0')
     assert_equal 0, code, "stdout:\n#{out}\nstderr:\n#{err}"
     calls = gh_calls
-    assert_includes calls, 'pr edit 3 --add-label ci:local'
+    assert_equal [], calls.grep(/label|\Arun /), 'the signoff must not label the PR (that routes it to the pool) or cancel runs'
     statuses = calls.grep(%r{\Aapi -X POST repos/\{owner\}/\{repo\}/statuses/#{@head} })
     assert_equal %w[signoff/one signoff/two], statuses.map { |c| c[%r{context=(\S+)}, 1] }
     assert(statuses.all? { |c| c.include?('state=success') })

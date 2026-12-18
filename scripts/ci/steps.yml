@@ -2,8 +2,9 @@
 # GitHub's workflows call `scripts/ci/run --only <step>`, and `scripts/ci/pr` runs the whole list on a Mac
 # against a PR's head merged onto its base. The `parity` step fails when the workflows and this file drift.
 
-# The GitHub image every PR job runs on. It carries the pinned Xcode below beside its own default, so a job needs
-# no setup step: the runner selects that Xcode itself, and `parity` fails when a PR job runs on another image.
+# The GitHub image PR jobs run on (`pool` below names the ones a `ci:local` label moves). It carries the pinned Xcode
+# beside its own default, so a job needs no setup step: the runner selects that Xcode itself. A pool Mac needs that
+# Xcode at the same path or selected; the toolchain check fails a job by name otherwise.
 runs_on: xcode-27
 
 # Tools the steps need. `pinned` is asserted before any step runs, by name, and a signoff refuses when one differs;
@@ -56,9 +57,18 @@ not_mirrored:
   - step: tests.yml › SignedAppBuild › Install XcodeGen
     reason: provisioning only; a local Mac must already have xcodegen, and the toolchain check names it when missing
 
-# Every job of a pull_request workflow must carry exactly this `if:`. It is the `ci:local` switch: with the label,
-# PR jobs skip instead of queueing; a label event other than adding or removing `ci:local` runs no job.
+# PR jobs that run on the self-hosted pool when their PR carries the `ci:local` label. Each must carry exactly the
+# `runs-on` that scripts/ci/lib.rb builds from these labels and `runs_on` (CI.routed_runs_on): the pool only for a
+# labelled pull_request whose head branch lives in this repository, never for a fork's; the image otherwise. Every
+# other PR job must run on `runs_on`, and `parity` fails on any other `runs-on`. SignedAppBuild stays on the image.
+pool:
+  labels: [self-hosted, local-pool, macos]
+  jobs: [SwiftLint, PackageTests]
+
+# Every job of a pull_request workflow must carry exactly this `if:`. A label event other than adding or removing
+# `ci:local` runs no job, so an unrelated label never restarts a run; adding or removing it reruns the routed jobs on
+# their new runner.
 pr_gate: >-
   github.event_name != 'pull_request' ||
-  (!contains(github.event.pull_request.labels.*.name, 'ci:local') &&
-  ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'ci:local'))
+  (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+  github.event.label.name == 'ci:local'
