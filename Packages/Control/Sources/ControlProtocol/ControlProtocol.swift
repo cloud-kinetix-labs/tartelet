@@ -110,8 +110,8 @@ public enum ControlJSON {
         }
     }
 
-    public static func failure(_ exit: ControlExit, code: String, message: String, app: ControlAppInfo? = nil) -> Data {
-        line(ControlReply(app: app, exit: exit, error: ControlFailure(code: code, message: message)))
+    public static func failure(_ exit: ControlExit, code: String, message: String, reasons: [String]? = nil, app: ControlAppInfo? = nil) -> Data {
+        line(ControlReply(app: app, exit: exit, error: ControlFailure(code: code, message: message, reasons: reasons)))
     }
 }
 

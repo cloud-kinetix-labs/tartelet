@@ -237,14 +237,21 @@ struct CapacityProjection: Encodable {
     }
 }
 
+struct MachineChangeProjection: Encodable {
+    var name: String
+    var action: String
+    var state: String
+}
+
 struct ManualMachinesProjection: Encodable {
     struct Machine: Encodable {
         var name: String
-        var library: String
+        /// Nil for a VM another tool runs through its launcher, which has no Tart library.
+        var library: String?
         var ownership: String
         var state: String
         var stateDetail: String?
-        var inSelectedLibrary: Bool
+        var inSelectedLibrary: Bool?
         var spec: SpecProjection?
         /// Actions the Settings window would offer now.
         var available: [String]
@@ -271,11 +278,11 @@ struct ManualMachinesProjection: Encodable {
             let (state, detail) = Self.state(machine.state)
             return Machine(
                 name: machine.id.name,
-                library: machine.id.library,
+                library: machine.id.isLauncher ? nil : machine.id.library,
                 ownership: machine.ownership.rawValue,
                 state: state,
                 stateDetail: detail,
-                inSelectedLibrary: machine.isInSelectedLibrary,
+                inSelectedLibrary: machine.id.isLauncher ? nil : machine.isInSelectedLibrary,
                 spec: machine.spec.map(SpecProjection.init),
                 available: actions.filter { machine.unavailableReason($0.1) == nil }.map(\.0),
                 unavailable: Dictionary(uniqueKeysWithValues: actions.compactMap { name, action in machine.unavailableReason(action).map { (name, $0) } })
@@ -285,7 +292,7 @@ struct ManualMachinesProjection: Encodable {
         storeProblem = manualMachines.storeProblem
     }
 
-    private static func state(_ state: ManualMachineState) -> (String, String?) {
+    static func state(_ state: ManualMachineState) -> (String, String?) {
         switch state {
         case .running:
             ("running", nil)

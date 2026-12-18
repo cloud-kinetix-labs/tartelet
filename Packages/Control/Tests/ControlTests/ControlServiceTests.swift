@@ -148,7 +148,7 @@ final class ControlServiceTests: XCTestCase {
 
     func testUsageErrorsExitTwoWithTheUsage() async throws {
         let world = World()
-        let unknown = try await world.run("vm", "start", "qa-desk")
+        let unknown = try await world.run("vm", "delete", "qa-desk")
         XCTAssertEqual(unknown["exit"] as? Int, 2)
         XCTAssertEqual(unknown["ok"] as? Bool, false)
         XCTAssertEqual((unknown["error"] as? [String: Any])?["code"] as? String, "usage")
@@ -156,5 +156,89 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertEqual((badFlag["error"] as? [String: Any])?["message"] as? String, "--linux needs a whole number, 0 or more")
         let extra = try await world.run("status", "--verbose")
         XCTAssertEqual((extra["error"] as? [String: Any])?["message"] as? String, "status does not take --verbose. Usage: tartelet status")
+        let nameless = try await world.run("vm", "start")
+        XCTAssertEqual(nameless["exit"] as? Int, 2)
+        XCTAssertEqual((nameless["error"] as? [String: Any])?["message"] as? String, "vm start needs NAME. Usage: tartelet vm start <NAME>")
+        let unlisted = try await world.run("vm", "start", "nobody")
+        XCTAssertEqual(unlisted["exit"] as? Int, 2)
+        XCTAssertEqual((unlisted["error"] as? [String: Any])?["code"] as? String, "notFound")
+    }
+
+    func testOnlyVMStartAndStopAreMarkedAsWrites() {
+        XCTAssertEqual(ControlCommands.all.filter(\.writes).map(\.name), ["vm start", "vm stop"])
+    }
+
+    func testLauncherVMIsListedWithoutALibraryAndOffersStartAndShutDownByState() async throws {
+        let world = World()
+        let vm = world.launcher.add(.example())
+        try await world.manualMachines.addLauncher(.example())
+        var machine = try await world.launcherListing()
+        XCTAssertEqual(machine["ownership"] as? String, "launcher")
+        XCTAssertEqual(machine["state"] as? String, "stopped")
+        XCTAssertNil(machine["library"])
+        XCTAssertNil(machine["inSelectedLibrary"])
+        XCTAssertEqual(machine["available"] as? [String], ["start"])
+        XCTAssertEqual((machine["spec"] as? [String: Any])?["cpus"] as? Int, 2)
+        vm.status = "running (pid 7)"
+        machine = try await world.launcherListing()
+        XCTAssertEqual(machine["available"] as? [String], ["shutDown"])
+        XCTAssertEqual((machine["unavailable"] as? [String: String])?["start"], "It is already running")
+    }
+
+    func testVMStartRunsTheSameGateAsTheWindowAndNamesTheReasonsWhenRefused() async throws {
+        let world = World()
+        world.launcher.add(.example())
+        try await world.manualMachines.addLauncher(.example())
+        world.manualAdmission.refusal = [.memoryPressure(.critical)]
+        let refused = try await world.run("vm", "start", "example-vm")
+        XCTAssertEqual(refused["exit"] as? Int, 1)
+        let error = try XCTUnwrap(refused["error"] as? [String: Any])
+        XCTAssertEqual(error["code"] as? String, "capacity")
+        XCTAssertEqual(error["reasons"] as? [String], ["Memory pressure is critical"])
+        XCTAssertFalse(world.launcher.ran.contains(LauncherMachine.example().startCommand), "a refused start runs nothing")
+
+        world.manualAdmission.refusal = nil
+        let started = try await world.result("vm", "start", "example-vm")
+        XCTAssertEqual(started["name"] as? String, "example-vm")
+        XCTAssertEqual(started["action"] as? String, "start")
+        XCTAssertEqual(started["state"] as? String, "running")
+        XCTAssertEqual(world.manualAdmission.admittedSpecs.count, 2)
+    }
+
+    func testVMStopWaitsForStoppedAndReportsAStuckOrHungStopByName() async throws {
+        let world = World()
+        let vm = world.launcher.add(.example(), status: "running (pid 7)")
+        try await world.manualMachines.addLauncher(.example())
+        let stopped = try await world.result("vm", "stop", "example-vm")
+        XCTAssertEqual(stopped["state"] as? String, "stopped")
+        XCTAssertEqual(stopped["action"] as? String, "stop")
+
+        vm.status = "running (pid 8)"
+        vm.stopStops = false
+        let stuck = try await world.run("vm", "stop", "example-vm")
+        XCTAssertEqual(stuck["exit"] as? Int, 1)
+        XCTAssertEqual((stuck["error"] as? [String: Any])?["code"] as? String, "stillRunning")
+        XCTAssertTrue(((stuck["error"] as? [String: Any])?["message"] as? String ?? "").hasPrefix("example-vm is still running"))
+
+        vm.stopTimesOut = true
+        let hung = try await world.run("vm", "stop", "example-vm")
+        XCTAssertEqual(hung["exit"] as? Int, 75)
+        XCTAssertEqual((hung["error"] as? [String: Any])?["code"] as? String, "timedOut")
+        XCTAssertTrue(((hung["error"] as? [String: Any])?["message"] as? String ?? "").contains("stop command of example-vm"))
+
+        vm.stopTimesOut = false
+        vm.stopExit = 3
+        vm.stopOutput = "refusing to stop example-vm, it is in use\n"
+        let refusing = try await world.run("vm", "stop", "example-vm")
+        XCTAssertEqual(refusing["exit"] as? Int, 1)
+        XCTAssertTrue(((refusing["error"] as? [String: Any])?["message"] as? String ?? "").contains("it is in use"))
+    }
+}
+
+private extension World {
+    func launcherListing() async throws -> [String: Any] {
+        let result = try await self.result("vm", "list")
+        let machines = try XCTUnwrap(result["machines"] as? [[String: Any]])
+        return try XCTUnwrap(machines.first { $0["name"] as? String == "example-vm" })
     }
 }
