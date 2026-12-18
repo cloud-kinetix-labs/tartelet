@@ -56,8 +56,8 @@ final class CapacityPolicyTests: XCTestCase {
         let shared = StorageLocation(volume: "disk3s5", container: "disk3", containerFreeBytes: 130 * .gib, volumeAvailableBytes: 130 * .gib)
         let startup = StorageLocation(volume: "disk3s6", container: "disk3", containerFreeBytes: 130 * .gib, volumeAvailableBytes: 130 * .gib)
         let snapshot = HostSnapshot.dedicated(storage: [.virtualMachines: shared, .cache: shared, .startup: startup])
-        let estimate = policy.estimate(snapshot, committed: [], proposed: [.mac, .mac, .linux, .linux, .linux, .linux])
-        let storage = estimate.shortfalls.filter { if case .storage = $0.resource { true } else { false } }
+        let decision = policy.evaluate(snapshot, committed: [], proposed: [.mac, .mac, .linux, .linux, .linux, .linux])
+        let storage = decision.shortfalls.filter { if case .storage = $0.resource { true } else { false } }
         XCTAssertEqual(storage, [
             CapacityShortfall(
                 resource: .storage(device: "disk3", roles: [.virtualMachines, .cache, .startup]),
@@ -152,11 +152,11 @@ final class CapacityPolicyTests: XCTestCase {
         ])
     }
 
-    func testEstimateAndSequentialStartsAgreeOnSameSnapshot() {
+    func testOneBatchAndSequentialStartsAgreeOnSameSnapshot() {
         let vms = StorageLocation(volume: "disk3s5", container: "disk3", containerFreeBytes: 130 * .gib, volumeAvailableBytes: 130 * .gib)
         let snapshot = HostSnapshot.dedicated(storage: [.virtualMachines: vms, .cache: vms, .startup: vms])
         for count in 0 ... 8 {
-            let estimateFits = policy.estimate(snapshot, committed: [], proposed: Array(repeating: .linux, count: count)) == .admit
+            let batchFits = policy.evaluate(snapshot, committed: [], proposed: Array(repeating: .linux, count: count)) == .admit
             var committed: [ManagedGuest] = []
             var startsFit = true
             for index in 0 ..< count {
@@ -166,7 +166,7 @@ final class CapacityPolicyTests: XCTestCase {
                 }
                 committed.append(ManagedGuest(name: "fleet-\(index)", spec: .linux))
             }
-            XCTAssertEqual(estimateFits, startsFit, "count \(count)")
+            XCTAssertEqual(batchFits, startsFit, "count \(count)")
         }
     }
 }
