@@ -16,7 +16,15 @@ public actor FileJobHistoryStore: JobHistoryStore {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(JobHistoryLedger.self, from: Data(contentsOf: fileURL))
+        do {
+            return try decoder.decode(JobHistoryLedger.self, from: Data(contentsOf: fileURL))
+        } catch {
+            // History carries on with an empty ledger and saves over this file, so keep what could not be read.
+            let unreadableURL = fileURL.deletingPathExtension().appendingPathExtension("unreadable").appendingPathExtension(fileURL.pathExtension)
+            try? FileManager.default.removeItem(at: unreadableURL)
+            try? FileManager.default.moveItem(at: fileURL, to: unreadableURL)
+            throw error
+        }
     }
 
     public func save(_ ledger: JobHistoryLedger) throws {

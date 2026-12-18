@@ -58,7 +58,7 @@ public final class JobHistory {
             }
             storageProblem = nil
         } catch {
-            // An unreadable file is replaced rather than blocking history; say so once.
+            // An unreadable file is set aside by the store rather than blocking history; say so once.
             storageProblem = "Saved history could not be read: \(error.localizedDescription)"
         }
         isLoaded = true
