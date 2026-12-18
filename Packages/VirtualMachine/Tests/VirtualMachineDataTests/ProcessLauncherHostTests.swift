@@ -68,7 +68,8 @@ final class ProcessLauncherHostTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appending(path: "launchers.json")
-        let old = #"[{"name":"a","startCommand":"s","stopCommand":"t","statusCommand":"u","cpuCount":2,"memoryBytes":1024}]"#
+        let old = #"[{"name":"a","startCommand":"s","stopCommand":"t","statusCommand":"u","#
+            + #""cpuCount":2,"memoryBytes":1024}]"#
         try Data(old.utf8).write(to: file)
         let store = FileLauncherMachineStore(fileURL: file)
         XCTAssertNil(try store.load().first?.guestName)

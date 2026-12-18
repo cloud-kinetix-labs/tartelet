@@ -119,6 +119,11 @@ struct AddManualMachineSheet: View {
             .foregroundStyle(.secondary)
     }
 
+    private var trimmedGuestName: String? {
+        let trimmed = guestName.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     private var isIncomplete: Bool {
         switch source {
         case .reference:
@@ -205,7 +210,7 @@ struct AddManualMachineSheet: View {
                         statusCommand: statusCommand.trimmingCharacters(in: .whitespaces),
                         cpuCount: cpuCount,
                         memoryBytes: UInt64(memoryGiB) << 30,
-                        guestName: guestName.allSatisfy(\.isWhitespace) ? nil : guestName.trimmingCharacters(in: .whitespaces)
+                        guestName: trimmedGuestName
                     ))
                 }
                 dismiss()

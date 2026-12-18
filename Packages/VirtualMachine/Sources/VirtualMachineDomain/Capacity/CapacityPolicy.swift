@@ -301,8 +301,10 @@ private extension CapacityPolicy {
             let available: UInt64
             let amount: (GuestSpec) -> UInt64
         }
+        let virtualCPUs: (GuestSpec) -> UInt64 = { UInt64($0.cpuCount) }
+        let cpuBudget = virtualCPUBudget(snapshot)
         let measures = [
-            Measure(resource: .cpu, reserved: UInt64(hostCPUReserve), available: virtualCPUBudget(snapshot)) { UInt64($0.cpuCount) },
+            Measure(resource: .cpu, reserved: UInt64(hostCPUReserve), available: cpuBudget, amount: virtualCPUs),
             Measure(resource: .memory, reserved: hostMemoryReserveBytes, available: snapshot.physicalMemoryBytes) { $0.memoryBytes },
             Measure(resource: .macOSGuests, reserved: 0, available: UInt64(maximumMacOSGuests)) { $0.os == .macOS ? 1 : 0 }
         ]

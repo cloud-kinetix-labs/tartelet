@@ -6,10 +6,14 @@ import XCTest
 @MainActor
 final class LauncherGuestMatchingTests: XCTestCase {
     private let ownGuest = RunningGuest(
-        vmDirectory: "process 7", spec: GuestSpec(os: .other, cpuCount: 4, memoryBytes: 16 << 30), displayName: "Example"
+        vmDirectory: "process 7",
+        spec: GuestSpec(os: .other, cpuCount: 4, memoryBytes: 16 << 30),
+        displayName: "Example"
     )
     private let otherGuest = RunningGuest(
-        vmDirectory: "process 9", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30), displayName: "Unrelated"
+        vmDirectory: "process 9",
+        spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30),
+        displayName: "Unrelated"
     )
 
     func testALauncherOwnedGuestIsNotAlsoListedOutsideTart() async throws {
@@ -33,18 +37,19 @@ final class LauncherGuestMatchingTests: XCTestCase {
         world.host.otherGuests = []
         world.vm.status = "stopped"
         await world.machines.refresh()
-        XCTAssertEqual(world.machines.machines.first?.spec, LauncherMachine.example().spec, "stopped, it shows its configured size")
+        let configured = LauncherMachine.example().spec
+        XCTAssertEqual(world.machines.machines.first?.spec, configured, "stopped, it shows its configured size")
     }
 
     func testAGuestIsOnlyClaimedByItsDeclaredNameExactly() async throws {
         let world = LauncherWorld(status: "running (pid 1)")
-        let lookalikes = ["Example-VM", "example-vm", "example", "Example "].map {
-            RunningGuest(vmDirectory: "process \($0)", spec: ownGuest.spec, displayName: $0)
+        let lookalikes = ["Example-VM", "example-vm", "example", "Example "].map { name in
+            RunningGuest(vmDirectory: "process \(name)", spec: ownGuest.spec, displayName: name)
         }
         world.host.otherGuests = lookalikes
         try await world.machines.addLauncher(.example(guestName: "Example"))
         await world.machines.refresh()
-        XCTAssertEqual(world.machines.otherGuests.count, lookalikes.count, "no fuzzy match: none of these is named Example")
+        XCTAssertEqual(world.machines.otherGuests.count, lookalikes.count, "no fuzzy match: none is named Example")
     }
 
     func testWithoutADeclaredGuestNameNothingIsClaimedAndTheConfiguredSizeShows() async throws {

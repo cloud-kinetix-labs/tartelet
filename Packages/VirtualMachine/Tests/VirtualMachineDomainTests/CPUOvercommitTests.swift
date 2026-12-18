@@ -16,7 +16,8 @@ final class CPUOvercommitTests: XCTestCase {
         guard case let .hold(reasons) = decision(overcommit: 1) else {
             return XCTFail("24 virtual CPUs on 18 cores must hold a start")
         }
-        XCTAssertTrue(reasons.contains { $0.description.hasPrefix("Reserve breached: CPU needs 30 cores") }, "\(reasons)")
+        let cpuReason = reasons.first { $0.description.hasPrefix("Reserve breached: CPU needs 30 cores") }
+        XCTAssertNotNil(cpuReason, "\(reasons)")
     }
 
     func testOversubscriptionRaisesTheBudgetByThatFactorAndNoFurther() {
@@ -24,7 +25,8 @@ final class CPUOvercommitTests: XCTestCase {
         XCTAssertEqual(decision(overcommit: 2), .admit, "30 of 36 virtual CPUs")
         let tooMany = HostSnapshot.dedicated(guests: (1 ... 8).map { .external("busy-\($0)", busy) })
         XCTAssertNotEqual(CapacityPolicy(cpuOvercommit: 2).evaluate(tooMany, committed: [], proposed: [.linux]), .admit)
-        XCTAssertEqual(CapacityPolicy(cpuOvercommit: 3).evaluate(tooMany, committed: [], proposed: [.linux]), .admit, "54 of 54")
+        let threeTimes = CapacityPolicy(cpuOvercommit: 3).evaluate(tooMany, committed: [], proposed: [.linux])
+        XCTAssertEqual(threeTimes, .admit, "54 of 54")
     }
 
     func testAFactorBelowOneIsTakenAsOne() {
@@ -33,9 +35,11 @@ final class CPUOvercommitTests: XCTestCase {
     }
 
     func testMemoryIsNeverOversubscribed() {
-        var small = HostSnapshot.dedicated(guests: [.external("big", GuestSpec(os: .other, cpuCount: 1, memoryBytes: 30 << 30))])
+        let big = GuestSpec(os: .other, cpuCount: 1, memoryBytes: 30 << 30)
+        var small = HostSnapshot.dedicated(guests: [.external("big", big)])
         small.physicalMemoryBytes = 36 << 30
-        guard case let .hold(reasons) = CapacityPolicy(cpuOvercommit: 4).evaluate(small, committed: [], proposed: [.linux]) else {
+        let decision = CapacityPolicy(cpuOvercommit: 4).evaluate(small, committed: [], proposed: [.linux])
+        guard case let .hold(reasons) = decision else {
             return XCTFail("memory must still hold the start")
         }
         XCTAssertTrue(reasons.contains { $0.description.contains("memory needs") }, "\(reasons)")
