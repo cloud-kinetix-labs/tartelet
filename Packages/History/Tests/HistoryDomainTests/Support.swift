@@ -22,7 +22,9 @@ func job(
     started: String? = nil,
     completed: String? = nil,
     labels: [String] = ["linux-label-a"],
-    runner: String? = "worker 1"
+    runner: String? = "worker 1",
+    name: String? = nil,
+    steps: [GitHubWorkflowStep] = []
 ) -> GitHubWorkflowJob {
     GitHubWorkflowJob(
         id: id,
@@ -35,7 +37,9 @@ func job(
         startedAt: started.map(date),
         completedAt: completed.map(date),
         labels: labels,
-        runnerName: runner
+        runnerName: runner,
+        name: name,
+        steps: steps
     )
 }
 
@@ -51,7 +55,12 @@ final class FakeHistoryClient: GitHubJobHistoryClient, @unchecked Sendable {
     /// Failures still to return for a run's jobs page, keyed by "repository#run#page".
     var jobPageFailures: [String: Int] = [:]
     var pageSize = 2
+    /// Artifacts by "repository#runID".
+    var artifacts: [String: [GitHubRunArtifact]] = [:]
+    /// Zip bytes by artifact ID.
+    var artifactZips: [Int: Data] = [:]
     private(set) var runQueries: [String: Date] = [:]
+    private(set) var downloadedArtifacts: [Int] = []
 
     func getHistoryAccessToken(runnerScope: GitHubRunnerScope) async throws -> GitHubAppAccessToken {
         if let tokenError {
@@ -83,6 +92,18 @@ final class FakeHistoryClient: GitHubJobHistoryClient, @unchecked Sendable {
         }
         let jobs = runs[repository]?[runID] ?? []
         return GitHubPage(items: slice(jobs, page: page), totalCount: jobs.count)
+    }
+
+    func getRunArtifacts(
+        with token: GitHubAppAccessToken, repository: String, runID: Int, page: Int
+    ) async throws -> GitHubPage<GitHubRunArtifact> {
+        let items = artifacts["\(repository)#\(runID)"] ?? []
+        return GitHubPage(items: slice(items, page: page), totalCount: items.count)
+    }
+
+    func downloadArtifact(with token: GitHubAppAccessToken, repository: String, artifactID: Int) async throws -> Data {
+        downloadedArtifacts.append(artifactID)
+        return artifactZips[artifactID] ?? Data()
     }
 
     private func slice<T>(_ items: [T], page: Int) -> [T] {

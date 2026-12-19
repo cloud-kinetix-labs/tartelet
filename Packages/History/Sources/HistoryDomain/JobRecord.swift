@@ -1,14 +1,82 @@
 import Foundation
 import VirtualMachineDomain
 
-/// One attempt of one GitHub job that a pool could take. Holds timing and routing only: no job
-/// name, steps, output, commit, command arguments or credentials. A re-run is a new job ID.
+/// One step of a GitHub job: name, number, status, conclusion and timings. No command, log or output.
+public struct JobStepRecord: Codable, Equatable, Sendable {
+    public let name: String
+    public let number: Int
+    public let status: String
+    public let conclusion: String?
+    public let startedAt: Date?
+    public let completedAt: Date?
+    /// Seconds from start to end, when GitHub reported both.
+    public let durationSeconds: TimeInterval?
+
+    public init(
+        name: String,
+        number: Int,
+        status: String,
+        conclusion: String?,
+        startedAt: Date?,
+        completedAt: Date?,
+        durationSeconds: TimeInterval? = nil
+    ) {
+        self.name = name
+        self.number = number
+        self.status = status
+        self.conclusion = conclusion
+        self.startedAt = startedAt
+        self.completedAt = completedAt
+        if let durationSeconds {
+            self.durationSeconds = durationSeconds
+        } else if let startedAt, let completedAt {
+            self.durationSeconds = max(0, completedAt.timeIntervalSince(startedAt))
+        } else {
+            self.durationSeconds = nil
+        }
+    }
+}
+
+/// One slow test kept from a JUnit report: the test name and how long it ran.
+public struct JobSlowTest: Codable, Equatable, Sendable {
+    public let name: String
+    public let durationSeconds: Double
+
+    public init(name: String, durationSeconds: Double) {
+        self.name = name
+        self.durationSeconds = durationSeconds
+    }
+}
+
+/// Counts and names from a JUnit XML report. Failure messages and raw XML are never stored.
+public struct JobTestRecord: Codable, Equatable, Sendable {
+    public let total: Int
+    public let passed: Int
+    public let failed: Int
+    public let skipped: Int
+    public let failing: [String]
+    public let slowest: [JobSlowTest]
+
+    public init(total: Int, passed: Int, failed: Int, skipped: Int, failing: [String], slowest: [JobSlowTest]) {
+        self.total = total
+        self.passed = passed
+        self.failed = failed
+        self.skipped = skipped
+        self.failing = failing
+        self.slowest = slowest
+    }
+}
+
+/// One attempt of one GitHub job that a pool could take. Holds timing, routing, the job name, step
+/// timings and a JUnit summary when one was imported. No output, commit, command arguments or
+/// credentials. A re-run is a new job ID. `tests` is nil when the job had no JUnit artifact.
 public struct JobRecord: Codable, Equatable, Sendable {
     public let repository: String
     public let jobID: Int
     public let runID: Int
     public let runAttempt: Int
     public let workflow: String?
+    public let name: String?
     /// Nil when the job's labels fit both pools and no runner of this host took it.
     public let pool: RunnerPool?
     /// Whether one of this host's runners ran it, rather than another worker with the same labels.
@@ -19,6 +87,9 @@ public struct JobRecord: Codable, Equatable, Sendable {
     public let startedAt: Date?
     public let completedAt: Date?
     public let runnerName: String?
+    public let steps: [JobStepRecord]
+    /// Nil when import found no JUnit XML artifact for this job.
+    public let tests: JobTestRecord?
 
     public init(
         repository: String,
@@ -33,13 +104,17 @@ public struct JobRecord: Codable, Equatable, Sendable {
         createdAt: Date,
         startedAt: Date?,
         completedAt: Date?,
-        runnerName: String?
+        runnerName: String?,
+        name: String? = nil,
+        steps: [JobStepRecord] = [],
+        tests: JobTestRecord? = nil
     ) {
         self.repository = repository
         self.jobID = jobID
         self.runID = runID
         self.runAttempt = runAttempt
         self.workflow = workflow
+        self.name = name
         self.pool = pool
         self.ranHere = ranHere
         self.status = status
@@ -48,6 +123,34 @@ public struct JobRecord: Codable, Equatable, Sendable {
         self.startedAt = startedAt
         self.completedAt = completedAt
         self.runnerName = runnerName
+        self.steps = steps
+        self.tests = tests
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case repository, jobID, runID, runAttempt, workflow, name, pool, ranHere
+        case status, conclusion, createdAt, startedAt, completedAt, runnerName, steps, tests
+    }
+
+    /// Files saved before job names, steps and tests existed still load.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        repository = try container.decode(String.self, forKey: .repository)
+        jobID = try container.decode(Int.self, forKey: .jobID)
+        runID = try container.decode(Int.self, forKey: .runID)
+        runAttempt = try container.decode(Int.self, forKey: .runAttempt)
+        workflow = try container.decodeIfPresent(String.self, forKey: .workflow)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        pool = try container.decodeIfPresent(RunnerPool.self, forKey: .pool)
+        ranHere = try container.decode(Bool.self, forKey: .ranHere)
+        status = try container.decode(JobStatus.self, forKey: .status)
+        conclusion = try container.decodeIfPresent(String.self, forKey: .conclusion)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        startedAt = try container.decodeIfPresent(Date.self, forKey: .startedAt)
+        completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
+        runnerName = try container.decodeIfPresent(String.self, forKey: .runnerName)
+        steps = try container.decodeIfPresent([JobStepRecord].self, forKey: .steps) ?? []
+        tests = try container.decodeIfPresent(JobTestRecord.self, forKey: .tests)
     }
 
     public var outcome: AttemptOutcome {
@@ -73,7 +176,7 @@ public struct JobRecord: Codable, Equatable, Sendable {
     }
 
     /// Seconds a runner was occupied, when GitHub reported both ends.
-    var occupiedSeconds: TimeInterval? {
+    public var occupiedSeconds: TimeInterval? {
         guard let startedAt, let completedAt else {
             return nil
         }
