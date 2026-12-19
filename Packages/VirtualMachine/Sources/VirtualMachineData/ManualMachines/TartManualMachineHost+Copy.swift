@@ -42,11 +42,17 @@ private extension TartManualMachineHost {
         let tar = try await guestTar(id)
         let directory = parent.isEmpty ? "." : parent
         let scratch = (directory as NSString).appendingPathComponent(".tartelet-copy-\(UUID().uuidString)")
+        // The new item and the old destination each get a folder of their own, so neither can be named like the other.
+        let unpackedFolder = (scratch as NSString).appendingPathComponent("new")
         do {
-            try await guestRun(id, ["/bin/mkdir", "--", scratch])
-            let extracted = try await guestExec(id, [tar, "-C", scratch, "-xf", "-"], stdinFile: archive.tar)
+            try await guestRun(id, ["/bin/mkdir", "--", scratch, unpackedFolder, (scratch as NSString).appendingPathComponent("previous")])
+            let extracted = try await guestExec(id, [tar, "-C", unpackedFolder, "-xf", "-"], stdinFile: archive.tar)
             try throwIfGuestFailed(extracted, id: id, doing: "write \(guest)")
-            try await placeOnGuest(id, from: (scratch as NSString).appendingPathComponent(name), to: guest, scratch: scratch, overwrite: request.overwrite)
+            try await placeOnGuest(
+                id, from: (unpackedFolder as NSString).appendingPathComponent(name), to: guest, scratch: scratch,
+                previous: ((scratch as NSString).appendingPathComponent("previous") as NSString).appendingPathComponent(name),
+                overwrite: request.overwrite
+            )
             try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch])
         } catch let kept as PreviousKept {
             throw kept.error
@@ -65,8 +71,9 @@ private extension TartManualMachineHost {
     }
 
     /// Whatever was there before stays until the new copy has been unpacked, and goes back if the move into place fails.
-    func placeOnGuest(_ id: ManualMachineID, from unpacked: String, to guest: String, scratch: String, overwrite: Bool) async throws {
-        let previous = (scratch as NSString).appendingPathComponent("previous")
+    func placeOnGuest(
+        _ id: ManualMachineID, from unpacked: String, to guest: String, scratch: String, previous: String, overwrite: Bool
+    ) async throws {
         var movedAside = false
         if overwrite, try await guestExists(id, guest) {
             try await guestRun(id, ["/bin/mv", "--", guest, previous])
@@ -109,19 +116,22 @@ private extension TartManualMachineHost {
         let scratch = FileManager.default.temporaryDirectory.appending(path: "tartelet-copy-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
+        // The archive and the unpacked item sit in different folders, so an item named like the archive cannot overwrite it.
         let archive = scratch.appending(path: "payload.tar")
+        let unpackedFolder = scratch.appending(path: "unpacked")
+        try FileManager.default.createDirectory(at: unpackedFolder, withIntermediateDirectories: true)
         let tar = try await guestTar(id)
         let packed = try await guestExec(
             id, [tar, "-C", parent.isEmpty ? "." : parent, "-cf", "-", "--", name], stdoutFile: archive
         )
         try throwIfGuestFailed(packed, id: id, doing: "read \(guest)")
         let extract = try await GuestCopyProcess.run(
-            executable: "/usr/bin/tar", arguments: ["-C", scratch.path, "-xf", archive.path]
+            executable: "/usr/bin/tar", arguments: ["-C", unpackedFolder.path, "-xf", archive.path]
         )
         guard extract.exitCode == 0 else {
             throw GuestCopyError(.copyFailed, "The archive from \(id.name) could not be unpacked: \(extract.stderr)")
         }
-        let unpacked = scratch.appending(path: name)
+        let unpacked = unpackedFolder.appending(path: name)
         let hostParent = (host as NSString).deletingLastPathComponent
         if !hostParent.isEmpty, hostParent != "/" {
             try FileManager.default.createDirectory(atPath: hostParent, withIntermediateDirectories: true)
@@ -222,10 +232,11 @@ private extension TartManualMachineHost {
     func pack(host: String, as name: String) throws -> (directory: URL, tar: URL) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "tartelet-copy-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let staged = directory.appending(path: name)
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: host), to: staged)
+        let stagedFolder = directory.appending(path: "staged")
+        try FileManager.default.createDirectory(at: stagedFolder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: host), to: stagedFolder.appending(path: name))
         let tar = directory.appending(path: "payload.tar")
-        let packed = try runTar(["-C", directory.path, "-cf", tar.path, "--", name])
+        let packed = try runTar(["-C", stagedFolder.path, "-cf", tar.path, "--", name])
         guard packed == 0 else {
             throw GuestCopyError(.copyFailed, "The host file or folder \(host) could not be packed for the copy.")
         }

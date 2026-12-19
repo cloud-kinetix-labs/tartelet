@@ -288,6 +288,66 @@ final class ManualMachineProcessTests: XCTestCase {
         await refusal(of: { try await noTart.exec(desk, command) }, is: .tart, "Tart itself cannot be run")
     }
 
+}
+
+extension ManualMachineProcessTests {
+    /// The copy keeps its archive, the unpacked item and the previous destination in scratch folders of their own, so a file or
+    /// folder that happens to be named `payload.tar` or `previous` is copied like any other.
+    func testItemsNamedLikeTheCopysOwnScratchFilesAreCopiedIntact() async throws {
+        let home = directory.appending(path: "home").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
+        let machines = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
+            selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
+        )
+        try await machines.createCopy(of: "base", named: "desk")
+        let desk = ManualMachineID(library: home, name: "desk")
+        let guest = directory.appending(path: "home/vms/desk")
+        try installGuestCommands(in: guest)
+        try await machines.start(desk)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let guestDisk = directory.appending(path: "guest-disk")
+        let hostFolder = directory.appending(path: "host-files")
+        for folder in [guestDisk, hostFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        func copy(_ direction: GuestCopyRequest.Direction, host hostPath: URL, guest guestPath: URL, overwrite: Bool) async throws {
+            _ = try await host.copy(desk, GuestCopyRequest(
+                direction: direction, hostPath: hostPath.path(percentEncoded: false),
+                guestPath: guestPath.path(percentEncoded: false), overwrite: overwrite
+            ))
+        }
+        func text(_ url: URL) throws -> String {
+            try String(contentsOf: url, encoding: .utf8)
+        }
+
+        for name in ["payload.tar", "previous"] {
+            let hostItem = hostFolder.appending(path: name)
+            let guestItem = guestDisk.appending(path: name)
+            try Data("host \(name)".utf8).write(to: hostItem)
+            try await copy(.toGuest, host: hostItem, guest: guestItem, overwrite: false)
+            XCTAssertEqual(try text(guestItem), "host \(name)", "\(name) arrives as it was sent")
+
+            try Data("new host \(name)".utf8).write(to: hostItem)
+            try await copy(.toGuest, host: hostItem, guest: guestItem, overwrite: true)
+            XCTAssertEqual(try text(guestItem), "new host \(name)", "\(name) replaced by --overwrite is the new copy, not the old one")
+
+            try Data("guest \(name)".utf8).write(to: guestItem)
+            try await copy(.fromGuest, host: hostItem, guest: guestItem, overwrite: true)
+            XCTAssertEqual(try text(hostItem), "guest \(name)", "\(name) comes back as it was")
+            let leftovers = try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false))
+                .filter { !["payload.tar", "previous"].contains($0) }
+            XCTAssertEqual(leftovers, [], "no scratch folder is left beside the destination")
+        }
+
+        let guestFolder = guestDisk.appending(path: "folder")
+        try FileManager.default.createDirectory(at: guestFolder, withIntermediateDirectories: true)
+        try Data("inner".utf8).write(to: guestFolder.appending(path: "payload.tar"))
+        let hostCopy = hostFolder.appending(path: "folder")
+        try await copy(.fromGuest, host: hostCopy, guest: guestFolder, overwrite: false)
+        XCTAssertEqual(try text(hostCopy.appending(path: "payload.tar")), "inner", "a file named payload.tar inside a folder survives too")
+    }
+
     /// `vm copy-file --overwrite` at the process boundary. The stand-in's guest runs the guest's real `tar`, `mv` and `rm`
     /// on a temporary folder that plays the guest's disk. A guest `tar` that fails, as when the VM stops or the disk fills,
     /// must leave a destination that already exists exactly as it was, in both directions.
@@ -386,7 +446,6 @@ final class ManualMachineProcessTests: XCTestCase {
             "a folder from the guest replaces a file of the same name on the host"
         )
     }
-
 }
 
 private extension ManualMachineProcessTests {
