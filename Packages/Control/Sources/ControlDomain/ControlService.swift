@@ -27,7 +27,7 @@ public final class ControlService<Store: SettingsStore> {
     private let jobHistory: JobHistory
     private let telemetry: ResourceTelemetry
     private let hooks: HookTelemetry
-    private let hookInbox: @MainActor () -> URL
+    private let hookInbox: () -> URL
     private let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
     private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let gitHubCredentialsStore: GitHubCredentialsStore
@@ -51,7 +51,7 @@ public final class ControlService<Store: SettingsStore> {
         jobHistory: JobHistory,
         telemetry: ResourceTelemetry,
         hooks: HookTelemetry,
-        hookInbox: @escaping @MainActor () -> URL,
+        hookInbox: @escaping () -> URL,
         readCapacity: @escaping @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading,
         sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
         gitHubCredentialsStore: GitHubCredentialsStore,
@@ -156,11 +156,11 @@ public final class ControlService<Store: SettingsStore> {
         case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"],
              ["analytics", "cache"], ["analytics", "selective"]:
             return await AnalyticsCommands(
-                app: app, history: jobHistory, telemetry: telemetry, hooks: hooks, settings: settingsStore, inbox: hookInbox()
+                app: app, history: jobHistory, telemetry: telemetry, hooks: hooks, settings: settingsStore, inbox: hookInbox
             ).handle(invocation)
         case ["analytics", "report"]:
             return await AnalyticsCommands(
-                app: app, history: jobHistory, telemetry: telemetry, hooks: hooks, settings: settingsStore, inbox: hookInbox()
+                app: app, history: jobHistory, telemetry: telemetry, hooks: hooks, settings: settingsStore, inbox: hookInbox
             ).handle(invocation, input: request.standardInput)
         case ["settings", "get"], ["settings", "set"]:
             return settings(invocation)
@@ -244,7 +244,7 @@ public final class ControlService<Store: SettingsStore> {
 
     public func ingestHookInbox() async {
         await AnalyticsCommands(
-            app: app, history: jobHistory, telemetry: telemetry, hooks: hooks, settings: settingsStore, inbox: hookInbox()
+            app: app, history: jobHistory, telemetry: telemetry, hooks: hooks, settings: settingsStore, inbox: hookInbox
         ).ingestPending()
     }
 

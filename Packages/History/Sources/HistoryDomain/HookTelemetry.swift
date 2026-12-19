@@ -188,11 +188,11 @@ public enum HookAnalytics {
             misses: misses,
             hitRate: rate(hits, of: filtered.count),
             restoreSeconds: DurationPercentiles.of(restore),
-            restoreTotalSeconds: finiteSum(restore),
+            restoreTotalSeconds: total(restore),
             saveSeconds: DurationPercentiles.of(save),
-            saveTotalSeconds: finiteSum(save),
+            saveTotalSeconds: total(save),
             sizeBytes: DurationPercentiles.of(sizes),
-            sizeTotalBytes: saturatingSum(filtered.map(\.sizeBytes)),
+            sizeTotalBytes: total(filtered.map(\.sizeBytes)),
             persistentReports: persistent.count,
             persistentHitRate: rate(persistentHits, of: persistent.count),
             slowSetup: slowSetup(reports: filtered, jobs: jobs)
@@ -232,9 +232,9 @@ public enum HookAnalytics {
         return SelectiveAnalyticsSummary(
             skippedJobs: skippedRows.sorted { ($0.repository, $0.jobID) < ($1.repository, $1.jobID) },
             reducedRuns: reducedRows.sorted { ($0.repository, $0.jobID) < ($1.repository, $1.jobID) },
-            testsRun: saturatingSum(reduced.compactMap(\.testsRun)),
-            testsSkipped: saturatingSum(reduced.compactMap(\.testsSkipped)),
-            estimatedSavedSeconds: saved.isEmpty ? nil : finiteSum(saved),
+            testsRun: total(reduced.compactMap(\.testsRun)),
+            testsSkipped: total(reduced.compactMap(\.testsSkipped)),
+            estimatedSavedSeconds: saved.isEmpty ? nil : total(saved),
             unknownRepositories: unknown
         )
     }
@@ -292,18 +292,6 @@ public struct SelectiveReducedRow: Equatable, Sendable {
 }
 
 private extension HookAnalytics {
-    static func saturatingSum(_ values: [Int]) -> Int {
-        values.reduce(0) { partial, value in
-            let (sum, overflow) = partial.addingReportingOverflow(value)
-            return overflow ? Int.max : sum
-        }
-    }
-
-    static func finiteSum(_ values: [Double]) -> Double {
-        let total = values.reduce(0, +)
-        return total.isFinite ? total : Double.greatestFiniteMagnitude
-    }
-
     static func rate(_ hits: Int, of total: Int) -> Double? {
         guard total > 0 else {
             return nil
@@ -360,10 +348,24 @@ private extension HookAnalytics {
             }
             let durations = named.compactMap(\.durationSeconds)
             if !durations.isEmpty {
-                return durations.reduce(0, +)
+                return total(durations)
             }
         }
         let restore = reports.map(\.restoreSeconds)
-        return restore.isEmpty ? nil : restore.reduce(0, +)
+        return restore.isEmpty ? nil : total(restore)
+    }
+
+    /// A total that stays encodable: it stops at the largest finite value instead of reaching infinity.
+    static func total(_ values: [Double]) -> Double {
+        let sum = values.reduce(0, +)
+        return sum.isFinite ? sum : (sum < 0 ? -Double.greatestFiniteMagnitude : Double.greatestFiniteMagnitude)
+    }
+
+    /// A total that stops at the largest Int instead of trapping on overflow.
+    static func total(_ values: [Int]) -> Int {
+        values.reduce(0) { sum, value in
+            let (next, overflow) = sum.addingReportingOverflow(value)
+            return overflow ? (value < 0 ? Int.min : Int.max) : next
+        }
     }
 }

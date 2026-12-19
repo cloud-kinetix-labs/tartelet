@@ -234,7 +234,7 @@ enum Composers {
         jobHistory: jobHistory,
         telemetry: resourceTelemetry,
         hooks: hookTelemetry,
-        hookInbox: { hookInbox },
+        hookInbox: { Self.hookInbox },
         readCapacity: { try await admission.read(templates: $0) },
         sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
         gitHubCredentialsStore: gitHubCredentialsStore,
