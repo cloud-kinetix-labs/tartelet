@@ -111,6 +111,29 @@ public final class JobHistory {
         AllocationHistory(ledger: ledger, now: now())
     }
 
+    public var recordedJobs: [JobRecord] {
+        ledger.jobs
+    }
+
+    public var queuedJobCount: Int {
+        ledger.jobs.filter { $0.status == .queued }.count
+    }
+
+    public func job(id: Int) -> JobRecord? {
+        ledger.jobs.first { $0.jobID == id }
+    }
+
+    /// The attempt this runner is executing, or the completed attempt whose window covers `date`.
+    public func jobRunning(on runner: String, at date: Date) -> JobRecord? {
+        let matches = ledger.jobs.filter { $0.ranHere && $0.runnerName == runner }
+        if let live = matches.first(where: { $0.status == .inProgress }) {
+            return live
+        }
+        return matches
+            .filter { TelemetryLedger.covers($0, at: date) }
+            .max { ($0.startedAt ?? .distantPast) < ($1.startedAt ?? .distantPast) }
+    }
+
     public func refreshReport() {
         report = JobHistoryReport(ledger: ledger, now: now())
     }
