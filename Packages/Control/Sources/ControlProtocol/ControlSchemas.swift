@@ -64,6 +64,7 @@ enum ControlSchemas {
         "slots roles": roles,
         "slots role add": roles,
         "slots role remove": roles,
+        "slots role restart": roles,
         "slots set": slots,
         "slots switch": slots,
         "slots drain": slots,

@@ -62,7 +62,11 @@ public extension ControlCommands {
             ControlErrorCode("hostUnreadable", .refused, "The host's macOS guests cannot be counted."),
             ControlErrorCode("ownPoolHoldsSeats", .refused, "Tartelet's own macOS runner pool was started and the plan no longer fits."),
             ControlErrorCode("vmUnavailable", .refused, "A role's state cannot be read."),
-            ControlErrorCode("unknownRole", .refused, "The plan names a VM that is no longer a role.")
+            ControlErrorCode("unknownRole", .refused, "The plan names a VM that is no longer a role."),
+            ControlErrorCode(
+                "restartLimit", .refused,
+                "A role stopped unexpectedly and was not started again after the documented retry limit."
+            )
         ]
 
         /// Every code above, so the app finds a code's exit here rather than keeping its own table.
@@ -97,7 +101,7 @@ public extension ControlCommands {
     /// A key marked `?` is left out when it has no value.
     internal static let slotsResult = "{seats:{macOS}, plan?:{generation,pool,vms,updatedAt}, settledGeneration, "
         + "actual:{pool?:{running,starting,busy,appliedGeneration,reportAgeSeconds}, poolReport:missing|unreadable|stale|fresh, "
-        + "vms:[{name,state,inPlan}], ownPool, hostMacOSGuests?, outsidePlan?}, state:settled|pending|blocked, "
+        + "vms:[{name,state,inPlan,restart,restartAttempts}], ownPool, hostMacOSGuests?, outsidePlan?}, state:settled|pending|blocked, "
         + "steps:[{action:stop|start|waitPool, vm?, ready, detail?}], blocked:[{code, vm?, message}], notes, directory, dryRun}"
 
     internal static let slots: [ControlCommand] = [
@@ -110,7 +114,8 @@ public extension ControlCommands {
         ControlCommand(
             ["slots", "roles"],
             summary: "VMs tagged as slot roles, with their source, system and size.",
-            result: "{roles:[{name, source:tart|launcher, library?, os?, cpuCount?, memoryBytes?, state, inPlan}], dryRun}", errors: SlotErrors.reads
+            result: "{roles:[{name, source:tart|launcher, library?, os?, cpuCount?, memoryBytes?, state, inPlan, restart}], dryRun}",
+            errors: SlotErrors.reads
         ),
         ControlCommand(
             ["slots", "role", "add"],
@@ -134,6 +139,21 @@ public extension ControlCommands {
             writes: true, destructive: true, result: "as `slots roles`",
             errors: [SlotErrors.notFound, SlotErrors.roleInUse, SlotErrors.generationConflict, SlotErrors.planUnwritable,
                      SlotErrors.storeUnreadable]
+        ),
+        ControlCommand(
+            ["slots", "role", "restart"],
+            arguments: ["NAME"],
+            flags: [
+                ControlFlag.bool("--on", summary: "Restart this role after an unexpected stop, while the plan gives it a seat."),
+                ControlFlag.bool("--off", summary: "Leave this role stopped after an unexpected stop. The default."),
+                dryRun, ifGeneration
+            ],
+            summary: "Turn restarting a role after an unexpected stop on or off. Off by default.",
+            details: "A restart happens only while the current plan gives that role a seat, waits "
+                + "\(Int(60)) seconds, and stops after 3 attempts. A stop asked for by `vm stop`, a slots switch, "
+                + "or `slots drain` never causes a restart. Each attempt is reported in `slots` and in `events` as slotsRoleRestart.",
+            writes: true, result: "as `slots roles`",
+            errors: [SlotErrors.notFound, SlotErrors.generationConflict, SlotErrors.planUnwritable, SlotErrors.storeUnreadable]
         ),
         ControlCommand(
             ["slots", "set"],

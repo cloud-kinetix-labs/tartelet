@@ -41,6 +41,14 @@ final class DaemonDelegate: NSObject, NSApplicationDelegate {
             }
             Composers.telemetryRecorder.start()
         }
+        Composers.slotController.onRestart = { attempt in
+            Composers.controlService.emit("slotsRoleRestart", data: [
+                "name": attempt.name,
+                "attempt": String(attempt.attempt),
+                "limit": String(attempt.limit),
+                "outcome": attempt.outcome
+            ])
+        }
         Task { @MainActor in
             await Composers.slotController.run(every: .seconds(15))
         }

@@ -131,7 +131,7 @@ _Avoid_: slot, license, VM quota
 _Not to be confused with_: a **Fleet slot**.
 
 **Slots**:
-The feature, and the `tartelet slots` commands, that split the Mac's two **Seats** among the **External Pool**, **Role** VMs, and unused seats. Every switch is a command; nothing moves a seat on its own.
+The feature, and the `tartelet slots` commands, that split the Mac's two **Seats** among the **External Pool**, **Role** VMs, and unused seats. Every switch is a command; nothing moves a seat on its own. A role whose restart setting is on may be started again after an unexpected stop, while the plan still gives it that seat.
 _Avoid_: scheduler, orchestrator
 _Not to be confused with_: a **Fleet slot**.
 
@@ -145,7 +145,7 @@ _Avoid_: Lease, version, revision, epoch
 _Not to be confused with_: **Schema**, which versions a JSON file format. This repository has no Lease type. A capacity hold is a **Reservation**.
 
 **Settled**:
-A **Generation** whose plan matches what is running. Once settled, the app stops acting on it. A role started or stopped by hand afterwards stays that way until the next write.
+A **Generation** whose plan matches what is running. Once settled, the app stops acting on it. A role started or stopped by hand afterwards stays that way until the next write, unless that role's restart setting is on and the role stopped unexpectedly while the plan still gave it a seat.
 _Avoid_: converged, applied (when the app's own carry-out is meant)
 _Not to be confused with_: **Applied Generation**, which is the external pool's report.
 

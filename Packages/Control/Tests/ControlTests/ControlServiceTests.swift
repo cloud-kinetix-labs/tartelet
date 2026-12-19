@@ -206,7 +206,7 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertEqual(ControlCommands.all.filter(\.writes).map(\.name), [
             "vm start", "vm stop", "pool start", "pool stop", "pool drain",
             "vm exec", "ssh-config", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher", "vm prune",
-            "slots role add", "slots role remove", "slots set", "slots switch", "slots drain", "slots use",
+            "slots role add", "slots role remove", "slots role restart", "slots set", "slots switch", "slots drain", "slots use",
             "slots cancel", "slots preset save", "slots preset remove", "settings set",
             "auth set", "auth clear", "daemon start", "daemon stop",
             "history import", "allocation apply"
