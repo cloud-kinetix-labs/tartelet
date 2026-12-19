@@ -321,6 +321,7 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
         ["slots", "preset", "save", "one-runner", "--pool", "1"],
         ["slots", "preset", "remove", "two-runners"],
         ["settings", "set", "cpuOvercommit", "3"],
+        ["settings", "set", "keepAwake", "true"],
         ["settings", "set", "control.readOnlyUsers", ""],
         ["auth", "set", "linux.sshPassword", "--env", "TARTELET_READ_ONLY_SECRET"],
         ["auth", "clear", "linux.sshPassword"]

@@ -8,6 +8,8 @@ public protocol SettingsStore: AnyObject {
     var virtualMachine: VirtualMachine { get set }
     var numberOfVirtualMachines: Int { get set }
     var startVirtualMachinesOnLaunch: Bool { get set }
+    /// When true, Tartelet keeps the Mac from idle sleep while a runner pool or slots role VM is running.
+    var keepAwake: Bool { get set }
     /// Another tool serves this Mac's runner jobs, so the pools stay stopped here and need no GitHub setup.
     var runnersServedElsewhere: Bool { get set }
     /// The highest memory pressure at which a start is still admitted: normal or warning. Critical always holds one.

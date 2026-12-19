@@ -9,6 +9,7 @@ struct SettingsSnapshot: Equatable {
     var applicationUIMode: ApplicationUIMode
     var tartHome: String?
     var startPoolsAtLaunch: Bool
+    var keepAwake: Bool
     var runnersServedElsewhere: Bool
     var highestStartPressure: MemoryPressure
     var cpuOvercommit: Int
@@ -42,6 +43,7 @@ struct SettingsSnapshot: Equatable {
             "applicationUIMode": .string(applicationUIMode.rawValue),
             "tartHome": tartHome.map(SettingsJSON.string) ?? .null,
             "startPoolsAtLaunch": .bool(startPoolsAtLaunch),
+            "keepAwake": .bool(keepAwake),
             "runnersServedElsewhere": .bool(runnersServedElsewhere),
             "highestStartPressure": .string(highestStartPressure.rawValue),
             "cpuOvercommit": .integer(cpuOvercommit),
@@ -76,6 +78,7 @@ struct SettingsSnapshot: Equatable {
         applicationUIMode = store.applicationUIMode
         tartHome = store.tartHomeFolderURL?.path(percentEncoded: false)
         startPoolsAtLaunch = store.startVirtualMachinesOnLaunch
+        keepAwake = store.keepAwake
         runnersServedElsewhere = store.runnersServedElsewhere
         highestStartPressure = store.highestStartPressure
         cpuOvercommit = store.cpuOvercommit
@@ -179,6 +182,8 @@ extension SettingsSnapshot {
             tartHome = try Self.folder(raw, key: key)
         case "startPoolsAtLaunch":
             startPoolsAtLaunch = try Self.bool(raw, key: key)
+        case "keepAwake":
+            keepAwake = try Self.bool(raw, key: key)
         case "runnersServedElsewhere":
             runnersServedElsewhere = try Self.bool(raw, key: key)
         case "highestStartPressure":
@@ -336,6 +341,8 @@ private extension SettingsSnapshot {
             store.tartHomeFolderURL = tartHome.map { URL(fileURLWithPath: $0, isDirectory: true) }
         case "startPoolsAtLaunch":
             store.startVirtualMachinesOnLaunch = startPoolsAtLaunch
+        case "keepAwake":
+            store.keepAwake = keepAwake
         case "runnersServedElsewhere":
             store.runnersServedElsewhere = runnersServedElsewhere
         case "highestStartPressure":

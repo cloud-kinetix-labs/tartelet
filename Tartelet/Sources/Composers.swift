@@ -140,6 +140,14 @@ enum Composers {
         )
     )
 
+    /// Keeps the Mac from idle sleep while `keepAwake` is on and a pool or role VM is running.
+    @MainActor static let keepAwake = KeepAwakeController(
+        settings: settingsStore,
+        pools: pools,
+        manualMachines: manualMachines,
+        slots: slotController
+    )
+
     /// The agent command's socket. Every command runs through the objects the Settings window and menu bar use.
     @MainActor static let controlServer = ControlServer(
         socketPath: ControlSocket.path(bundleIdentifier: Bundle.main.bundleIdentifier ?? ControlSocket.defaultBundleIdentifier),
@@ -167,6 +175,7 @@ enum Composers {
         sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
         gitHubCredentialsStore: gitHubCredentialsStore,
         slots: slotController,
+        keepAwake: keepAwake,
         isEditorStarted: { editor.isStarted }
     )
 
