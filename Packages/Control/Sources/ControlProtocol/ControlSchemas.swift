@@ -55,6 +55,7 @@ enum ControlSchemas {
         "version": version,
         "schema": schema,
         "help": help,
+        "completion": completion,
         "slots": slots,
         "slots roles": roles,
         "slots role add": roles,
@@ -92,6 +93,10 @@ enum ControlSchemas {
             "exits": .array(.object(["code": .integer(), "meaning": .string()], required: ["code", "meaning"]))
         ],
         required: ["text", "commands", "exits"]
+    )
+
+    static let completion = ControlJSONSchema.string(
+        description: "A completion script for the named shell. Success prints that script on stdout, not a JSON envelope."
     )
 
     static let schema = ControlJSONSchema.object(

@@ -256,7 +256,7 @@ One JSON line from the command to the app, one JSON line back, then the connecti
 _Avoid_: REST, gRPC, JSON-RPC
 
 **`tartelet`**:
-The command embedded in the app bundle at `Contents/Helpers/tartelet`. It answers `help`, `schema`, and `version` itself and forwards every other command over the **Control Socket**.
+The command embedded in the app bundle at `Contents/Helpers/tartelet`. It answers `help`, `schema`, `version`, and `completion` itself and forwards every other command over the **Control Socket**.
 _Avoid_: CLI tool, agent, daemon
 _Not to be confused with_: the **Tartelet** app.
 
