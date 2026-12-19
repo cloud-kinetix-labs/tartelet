@@ -203,6 +203,10 @@ enum Composers {
         directory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Events")
     )
 
+    @MainActor static let auditLog = AuditLog(
+        directory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Audit")
+    )
+
     @MainActor static let controlService = ControlService(
         app: ControlAppInfo(
             version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
@@ -230,6 +234,7 @@ enum Composers {
         },
         isEditorStarted: { editor.isStarted },
         eventLog: eventLog,
+        auditLog: auditLog,
         logsDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Logs")
     )
 
