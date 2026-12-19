@@ -1,6 +1,6 @@
 # Running a Command in a VM with `tartelet vm exec`
 
-`tartelet vm exec` runs a command inside one of the manual VMs `tartelet vm list` shows, through Tart's guest agent. There is no screen to open and no address to know: the VM is named, and Tartelet finds the Tart machine and its library. From one Mac, `--host` reaches the VMs of another.
+`tartelet vm exec` runs a command inside a running manual VM or `slots` role VM, through Tart's guest agent. There is no screen to open and no address to know: the VM is named, and Tartelet finds the Tart machine and its library. It never starts a stopped VM, and it never runs in an ephemeral runner guest that belongs to a runner pool. From one Mac, `--host` reaches the VMs of another.
 
 ## The command
 
@@ -23,10 +23,10 @@ The command is what follows `--`, exactly as written. It runs in no shell, so gi
 
 ## The reply
 
-One JSON line, as every `tartelet` command answers. A command that ran is a success whatever it exited with, and its own exit code is this command's exit code, so `&&` and `$?` work on it:
+One JSON line, as every `tartelet` command answers. When the guest command ran, the envelope `exit` is `0` and `ok` is true, whatever the guest exited with. The guest's own exit code is `result.exitCode`:
 
 ```json
-{"app":{"build":"293","pid":4242,"version":"0.12.0"},"exit":7,"ok":true,"result":{"exitCode":7,"stderr":"not found\n","stderrTruncated":false,"stdout":"","stdoutTruncated":false,"vm":"qa-1"}}
+{"app":{"build":"293","pid":4242,"version":"0.12.0"},"exit":0,"ok":true,"result":{"exitCode":7,"stderr":"not found\n","stderrTruncated":false,"stdout":"","stdoutTruncated":false,"vm":"qa-1"}}
 ```
 
 - `exitCode` is the command's, as the guest reports it.
@@ -38,8 +38,11 @@ One JSON line, as every `tartelet` command answers. A command that ran is a succ
 The VM is found by the name `vm list` shows, in the selected Tart library or in any other one Tartelet knows.
 
 - **A Tart VM** is the machine itself, in its own library.
+- **A slots role VM** is asked by the role name `slots roles` shows, the same name `vm list` shows.
 - **A launcher VM** runs its command in the Tart machine it runs, named by the launcher's guest name or else by the launcher's own name. That machine is the launcher's row, so name the launcher: `vm exec` on the machine's own name says so.
 - **A launcher VM that runs no Tart machine**, such as one another tool virtualizes, has no way in. It is refused by name: use that VM's own access, such as ssh.
+- **An ephemeral runner guest** that belongs to a runner pool is refused with `poolGuest`. Nothing runs.
+- **A stopped VM** is refused with `notRunning` and is never started.
 - **`--host NAME`** asks another Mac. The names live in a local file, `~/.config/tartelet/hosts.json`, which is not part of this repository:
 
 ```json
@@ -55,15 +58,16 @@ The VM is found by the name `vm list` shows, in the selected Tart library or in 
 
 ## Exit codes
 
-Only a command that did not run is an error. Check `ok` in the reply to tell a failing command from a failing `vm exec`: both end with the command's exit code, which can be any of these numbers.
+Only a command that did not run is an error. Check `ok` in the reply to tell a failing guest command from a failing `vm exec`: a guest command that ran leaves `ok` true and envelope `exit` 0, and puts the guest's exit in `result.exitCode`.
 
 | Exit | Code | When |
 |---|---|---|
-| 0 to 255 | | The command ran and exited with this code |
+| 0 | | The guest command ran. Its own exit code is `result.exitCode` |
 | 1 | `notRunning`, `missing`, `libraryUnavailable` | The VM is stopped, suspended, starting or shutting down, Tart no longer lists it, or its library cannot be read. Nothing was run |
+| 1 | `poolGuest` | The name is an ephemeral runner guest that belongs to a runner pool. Nothing was run |
 | 1 | `noRoute` | The VM runs no Tart machine Tartelet can reach |
 | 1 | `guestAgent` | The VM runs, but its Tart guest agent did not answer or could not start the command, which did not run. A program not on the guest agent's PATH is the usual cause: give its full path |
-| 1 | `tart` | Tart itself could not run the command |
+| 1 | `tart` | Tart itself could not run the command, so the guest was not reached |
 | 1 | `stdinTooLarge` | The standard input is over 1 MiB and was not passed on |
 | 2 | `usage`, `notFound`, `ambiguous`, `unknownHost`, `hostsFile` | Usage error, unknown VM or host, or a hosts file that cannot be read |
 | 75 | `timedOut` | The command outlasted `--timeout`. Tartelet stopped waiting; the command may still be running in the VM, so look there before running it again |

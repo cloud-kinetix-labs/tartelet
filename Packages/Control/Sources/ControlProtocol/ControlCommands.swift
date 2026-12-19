@@ -361,7 +361,7 @@ public enum ControlCommands {
         ] + exits + [
             "",
             "vm start and vm stop wait for the VM, up to a minute or two.",
-            "vm exec waits for its command, up to --timeout S; it ends with the command's own exit code.",
+            "vm exec waits for its command, up to --timeout S; when the guest command ran, the envelope exit is 0 and result.exitCode is the guest's.",
             "vm ip returns the running VM's address; --wait S stays until one appears.",
             "vm wait stays until the VM is running, and with --ssh until SSH answers.",
             "A slots write returns once the plan is saved; --wait S re-reads `slots` until it settles or S seconds pass.",

@@ -7,7 +7,7 @@ import VirtualMachineDomain
 
 /// Runs each command through the objects the Settings window and the menu bar use, and answers in JSON.
 /// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do, `vm exec`, which
-/// runs a command inside a guest, `pool start` (the menu bar's Start), `pool drain` (the menu bar's Stop), `pool stop`
+/// runs a command inside a manual VM or slots role VM, `pool start` (the menu bar's Start), `pool drain` (the menu bar's Stop), `pool stop`
 /// (an immediate stop that deletes clones), `vm add`, `vm copy`, `vm remove`, `vm protect` and `vm launcher`, which
 /// change the same manual VM list the Settings window edits, `settings set`, which saves the Settings window's store,
 /// `auth set` and `auth clear`, which write the same Keychain stores the Settings window uses, the slots writes,
@@ -414,7 +414,8 @@ private extension ControlService {
     }
 
     /// `vm exec`: the VM by the name `vm start` takes, then its command through Tart's guest agent. A command that ran
-    /// answers with its own exit code, whatever it is; only a command that did not run is an error.
+    /// answers with envelope exit 0 and the guest's own exit code in the result; only a command that did not run is an error.
+    /// A stopped VM is never started, and an ephemeral runner guest is refused.
     func exec(_ invocation: ControlInvocation, input: Data) async -> Data {
         let name = invocation.arguments[0]
         let command = GuestCommand(
@@ -428,9 +429,17 @@ private extension ControlService {
         guard !Task.isCancelled else {
             return commandWentAway()
         }
+        if !manualMachines.machines.contains(where: { $0.id.name == name }), let pool = ephemeralRunnerPool(named: name) {
+            return ControlJSON.failure(
+                .refused, code: "poolGuest",
+                message: "\(name) is an ephemeral runner guest of the \(pool.rawValue) pool. "
+                    + "vm exec runs only in manual VMs and slots role VMs. No command was run.",
+                app: app
+            )
+        }
         do {
             let result = try await manualMachines.exec(name, command)
-            return ControlJSON.line(ControlReply(app: app, exit: result.exitCode, result: GuestCommandProjection(vm: name, result)))
+            return ControlJSON.line(ControlReply(app: app, result: GuestCommandProjection(vm: name, result)))
         } catch let error as GuestCommandError {
             return ControlJSON.failure(
                 ControlCommands.ExecErrors.exit(for: error.code.rawValue), code: error.code.rawValue, message: error.message, app: app
@@ -440,6 +449,20 @@ private extension ControlService {
         } catch {
             return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
         }
+    }
+
+    /// Clone names a runner pool owns, including unused slots up to the fleet's limit, so an orphaned guest is refused too.
+    func ephemeralRunnerPool(named name: String) -> RunnerPool? {
+        for pool in RunnerPool.allCases {
+            let fleet = pools.fleet(pool)
+            if fleet.slotNamesInUse.contains(name) {
+                return pool
+            }
+            if fleet.hasTemplate, fleet.slotNames(numberOfMachines: fleet.maximumNumberOfMachines).contains(name) {
+                return pool
+            }
+        }
+        return nil
     }
 
     func commandWentAway() -> Data {
