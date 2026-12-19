@@ -7,9 +7,10 @@ import VirtualMachineDomain
 
 /// Runs each command through the objects the Settings window and the menu bar use, and answers in JSON.
 /// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do, `vm exec`, which
-/// runs a command inside a guest, `settings set`, which saves the Settings window's store, and the slots writes, which
-/// change only the Slots folder. `vm list`, `vm exec` and every slots command run the same discovery the Settings window
-/// runs, which can add running guests from other libraries to the saved list.
+/// runs a command inside a guest, `settings set`, which saves the Settings window's store, `auth set` and `auth clear`,
+/// which write the same Keychain stores the Settings window uses, and the slots writes, which change only the Slots
+/// folder. `vm list`, `vm exec` and every slots command run the same discovery the Settings window runs, which can add
+/// running guests from other libraries to the saved list.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -82,6 +83,11 @@ public final class ControlService<Store: SettingsStore> {
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
                 isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
             ).handle(invocation)
+        case ["auth", "status"], ["auth", "set"], ["auth", "clear"]:
+            return AuthCommands(
+                store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
+                isEditorStarted: isEditorStarted, app: app
+            ).handle(invocation, input: request.standardInput)
         case ["version"]:
             return reply(Empty())
         case let words where words.first == "slots":

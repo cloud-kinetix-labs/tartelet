@@ -50,7 +50,10 @@ enum ControlSchemas {
         "slots preset save": presets,
         "slots preset remove": presets,
         "settings get": settingsGet,
-        "settings set": settingsSet
+        "settings set": settingsSet,
+        "auth status": authStatus,
+        "auth set": authChange,
+        "auth clear": authChange
     ]
 
     static let version = ControlJSONSchema.object(

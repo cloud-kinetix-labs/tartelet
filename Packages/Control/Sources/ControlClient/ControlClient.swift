@@ -133,10 +133,21 @@ private extension ControlClient {
     func forward(_ argv: [String]) -> ControlClientResult {
         var limit = timeout
         var input: (() throws -> Data?)?
-        if let invocation = try? ControlCommands.parse(argv), invocation.command.words == ["vm", "exec"] {
-            // The app ends the command at --timeout; a minute more covers its start and the reply.
-            limit = max(timeout, .seconds(Int64((invocation.counts["--timeout"] ?? ControlCommands.defaultExecTimeout) + 60)))
-            input = standardInput
+        if let invocation = try? ControlCommands.parse(argv) {
+            if invocation.command.words == ["vm", "exec"] {
+                // The app ends the command at --timeout; a minute more covers its start and the reply.
+                limit = max(timeout, .seconds(Int64((invocation.counts["--timeout"] ?? ControlCommands.defaultExecTimeout) + 60)))
+                input = standardInput
+            } else if invocation.command.words == ["auth", "set"] {
+                if let resolved = authSecret(invocation) {
+                    switch resolved {
+                    case let .failure(result):
+                        return result
+                    case let .input(read):
+                        input = read
+                    }
+                }
+            }
         }
         switch exchange(ControlRequest(argv: argv), timeout: limit, input: input) {
         case let .reply(data):
@@ -329,6 +340,11 @@ extension ControlClient {
 private enum Carried {
     case input(Data?)
     case refused(ControlClient.Exchange)
+}
+
+enum AuthSecretSource {
+    case input(() throws -> Data?)
+    case failure(ControlClientResult)
 }
 
 /// The fields of a `slots` answer that `--wait` reads.

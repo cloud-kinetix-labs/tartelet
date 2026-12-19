@@ -82,9 +82,13 @@ final class SlotRig {
         return poolRunning + roles + outsideGuests
     }
 
+    /// Captures control-server log lines so a test can assert a secret never reached them.
+    let logs = CapturingLogger()
+
     func startServer() {
         let world = world
-        let server = ControlServer(socketPath: socket, logger: SilentLogger()) { request in
+        let logs = logs
+        let server = ControlServer(socketPath: socket, logger: logs) { request in
             await world.service.handle(request)
         }
         XCTAssertEqual(server.start(), .listening)

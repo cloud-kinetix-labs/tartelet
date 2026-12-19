@@ -160,6 +160,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["slots", "role", "remove", "qa-1"],
             ["settings", "get"],
             ["settings", "set", "cpuOvercommit", "2"],
+            ["auth", "status"],
+            ["auth", "clear", "linux.sshPassword"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -170,7 +172,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
         rig.stopServer()
         for arguments in [
             ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
-            ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"]
+            ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"],
+            ["auth", "status"], ["auth", "clear", "gitHub.appID"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -280,6 +283,16 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], command: "vm exec")
         try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], command: "vm exec")
 
+        let authSet = try await harness.run(["auth", "set", "linux.sshUsername", "--stdin"], stdin: Data("runner\n".utf8))
+        CLIEnvelope.assertValid(authSet)
+        ControlJSONSchemaCheck.assertValid(authSet.json, schema: envelope)
+        if authSet.ok {
+            sawSuccess.insert("auth set")
+            let schema = try XCTUnwrap(byName["auth set"]?["resultSchema"] as? [String: Any])
+            ControlJSONSchemaCheck.assertValid(try XCTUnwrap(authSet.json["result"]), schema: schema)
+        }
+        try await check(["auth", "set", "linux.sshUsername"], command: "auth set")
+
         XCTAssertEqual(sawSuccess, Self.listedCommands, "every command produced a success reply")
         XCTAssertEqual(sawError, Self.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
 
@@ -341,7 +354,11 @@ final class CLIBinaryHarnessTests: XCTestCase {
         (["settings", "get"], "settings get"),
         (["settings", "get", "no-such-key"], "settings get"),
         (["settings", "set", "linux.count", "1"], "settings set"),
-        (["settings", "set", "linux.count", "99"], "settings set")
+        (["settings", "set", "linux.count", "99"], "settings set"),
+        (["auth", "status"], "auth status"),
+        (["auth", "status", "--nope"], "auth status"),
+        (["auth", "clear", "linux.sshUsername"], "auth clear"),
+        (["auth", "clear", "no-such-credential"], "auth clear")
     ]
 
     /// Templates so capacity can admit, a stopped persistent copy, a launcher role VM, and a pool report.
@@ -361,6 +378,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         "vm exec",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
-        "settings get", "settings set"
+        "settings get", "settings set",
+        "auth status", "auth set", "auth clear"
     ]
 }
