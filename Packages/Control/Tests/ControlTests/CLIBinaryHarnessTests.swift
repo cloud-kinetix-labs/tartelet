@@ -13,6 +13,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
     private var harness: CLIBinaryHarness?
 
     override func tearDown() async throws {
+        rig?.world.stopPools()
         rig?.stopServer()
         rig = nil
         harness = nil
@@ -140,6 +141,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
         let scenarios: [[String]] = [
             ["status"],
+            ["pool", "start"],
+            ["pool", "drain"],
+            ["pool", "stop"],
             ["capacity"],
             ["vm", "list"],
             ["vm", "start", "ci-mac"],
@@ -175,7 +179,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         rig.stopServer()
         for arguments in [
             ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
-            ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"]
+            ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -309,6 +313,12 @@ final class CLIBinaryHarnessTests: XCTestCase {
     private static let schemaScenarios: [([String], String)] = [
         (["status"], "status"),
         (["status", "--verbose"], "status"),
+        (["pool", "start"], "pool start"),
+        (["pool", "start", "--verbose"], "pool start"),
+        (["pool", "drain"], "pool drain"),
+        (["pool", "drain", "--wait", "soon"], "pool drain"),
+        (["pool", "stop"], "pool stop"),
+        (["pool", "stop", "--nope"], "pool stop"),
         (["capacity"], "capacity"),
         (["capacity", "--linux", "99"], "capacity"),
         (["vm", "list"], "vm list"),
@@ -357,6 +367,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
     /// Templates so capacity can admit, a stopped persistent copy, a launcher role VM, and a pool report.
     private func prepareWorld(_ rig: SlotRig) async throws {
+        rig.world.configurePoolsReady()
         rig.world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
         rig.world.settings[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
         rig.world.host.otherGuests = [
@@ -368,7 +379,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
     }
 
     private static let listedCommands: Set<String> = [
-        "status", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
+        "status", "pool start", "pool stop", "pool drain", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
         "completion",
         "vm exec",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",

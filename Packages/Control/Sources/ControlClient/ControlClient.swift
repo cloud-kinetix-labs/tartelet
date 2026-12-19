@@ -27,7 +27,7 @@ public struct ControlClient: Sendable {
     public var timeout: Duration
     /// Replaceable so a test can present a socket that another user's process serves.
     public var peerUID: @Sendable (Int32) -> uid_t? = UnixSocket.peerUID
-    /// How often `--wait` re-reads `slots`, and how it waits in between; replaceable so a test runs in milliseconds.
+    /// How often `--wait` re-reads `slots` or a pool command, and how it waits in between; replaceable so a test runs in milliseconds.
     public var pollInterval: Duration = .seconds(5)
     public var sleep: @Sendable (Duration) -> Void = { duration in
         Thread.sleep(forTimeInterval: Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18)
@@ -149,8 +149,9 @@ private extension ControlClient {
         }
     }
 
-    /// `--wait S` on a slots write: the write is sent without it, then `slots` is re-read until that generation settles.
-    /// Each read is its own connection, so a command that is interrupted or loses its session cancels nothing.
+    /// `--wait S` on a slots write or a pool command: the write is sent without it, then the command waits until the
+    /// requested state is reached. Each read is its own connection, so a command that is interrupted or loses its session
+    /// cancels nothing.
     func waiting(_ argv: [String]) -> ControlClientResult? {
         guard let index = argv.firstIndex(of: "--wait"),
               ControlCommands.match(argv)?.command.flags.contains(where: { $0.name == "--wait" }) == true else {
@@ -162,6 +163,9 @@ private extension ControlClient {
         var request = argv
         request.removeSubrange(index ... index + 1)
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+        if ControlCommands.match(argv)?.command.words.first == "pool" {
+            return poolSettle(request, deadline: deadline, seconds: seconds)
+        }
         switch exchange(ControlRequest(argv: request)) {
         case let .failure(exit, code, message):
             return failure(exit, code: code, message: message)
@@ -171,6 +175,43 @@ private extension ControlClient {
             }
             return settle(generation, reply: data, result: result, deadline: deadline, seconds: seconds)
         }
+    }
+
+    /// `--wait S` on a pool command: the write is sent without it, then the same write is repeated until the requested
+    /// state is reached. Repeating start, stop or drain is a no-op once that state is in force.
+    func poolSettle(_ request: [String], deadline: ContinuousClock.Instant, seconds: Int) -> ControlClientResult {
+        let action = request.dropFirst().first ?? ""
+        let wanted = action == "start" ? "started" : "stopped"
+        var reply: Data
+        switch exchange(ControlRequest(argv: request)) {
+        case let .failure(exit, code, message):
+            return failure(exit, code: code, message: message)
+        case let .reply(data):
+            reply = data
+        }
+        while PoolReply.state(reply) != wanted {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else {
+                break
+            }
+            sleep(min(pollInterval, remaining))
+            switch exchange(ControlRequest(argv: request)) {
+            case let .failure(exit, code, message):
+                return failure(exit, code: code, message: message)
+            case let .reply(data):
+                reply = data
+            }
+        }
+        if PoolReply.state(reply) == wanted {
+            return output(reply)
+        }
+        let state = PoolReply.state(reply) ?? "unknown"
+        return failure(
+            .pending, code: "stillPending",
+            message: "The pool is still \(state) after \(seconds) s. The app goes on with the change; "
+                + "`tartelet status` shows each pool.",
+            reasons: ["pool \(action) is still being carried out"]
+        )
     }
 
     func settle(_ generation: Int, reply: Data, result: SlotsResult, deadline: ContinuousClock.Instant, seconds: Int) -> ControlClientResult {
@@ -332,54 +373,4 @@ extension ControlClient {
 private enum Carried {
     case input(Data?)
     case refused(ControlClient.Exchange)
-}
-
-/// The fields of a `slots` answer that `--wait` reads.
-struct SlotsReply: Decodable {
-    var ok: Bool
-    var result: SlotsResult?
-
-    static func decode(_ data: Data) -> SlotsResult? {
-        (try? JSONDecoder().decode(Self.self, from: data)).flatMap { $0.ok ? $0.result : nil }
-    }
-}
-
-struct SlotsResult: Decodable {
-    var plan: SlotsPlan?
-    var state: String?
-    var steps: [SlotsStep]?
-    var blocked: [SlotsBlock]?
-    var dryRun: Bool
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        plan = try container.decodeIfPresent(SlotsPlan.self, forKey: .plan)
-        state = try container.decodeIfPresent(String.self, forKey: .state)
-        steps = try container.decodeIfPresent([SlotsStep].self, forKey: .steps)
-        blocked = try container.decodeIfPresent([SlotsBlock].self, forKey: .blocked)
-        dryRun = try container.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case plan
-        case state
-        case steps
-        case blocked
-        case dryRun
-    }
-}
-
-struct SlotsPlan: Decodable {
-    var generation: Int
-}
-
-struct SlotsStep: Decodable {
-    var action: String
-    var vm: String?
-    var detail: String?
-}
-
-struct SlotsBlock: Decodable {
-    var code: String
-    var message: String
 }
