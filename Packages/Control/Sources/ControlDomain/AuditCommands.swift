@@ -54,13 +54,27 @@ enum AuditArguments {
             return redactor.redact(authSafe(tail, command: command))
         }
         if carriesFreeText(command) {
-            return redactor.redact(Array(tail.prefix(1)) + (tail.count > 1 ? [notRecorded] : []))
+            return redactor.redact(nameOnly(tail, command: command))
         }
         return redactor.redact(tail)
     }
 
+    /// Commands whose arguments hold a command line: what `vm exec` runs, a hook's command, a launcher's start, stop
+    /// and status commands.
     private static func carriesFreeText(_ command: ControlCommand) -> Bool {
-        command.words == ["vm", "exec"] || command.words == ["hooks", "set"]
+        [["vm", "exec"], ["hooks", "set"], ["vm", "launcher"]].contains(command.words)
+    }
+
+    /// A line that did not parse keeps its first word only when that is plainly a VM name or an event type.
+    private static func nameOnly(_ tail: [String], command: ControlCommand) -> [String] {
+        guard let first = tail.first else {
+            return []
+        }
+        let isName = command.words == ["hooks", "set"]
+            ? ControlCommands.hookEvents.contains(first)
+            : !first.hasPrefix("-") && !first.contains(where: \.isWhitespace)
+        let kept = isName ? [first] : []
+        return tail.count > kept.count ? kept + [notRecorded] : kept
     }
 
     private static func fromInvocation(_ invocation: ControlInvocation) -> [String] {
@@ -78,7 +92,7 @@ enum AuditArguments {
             }
             for value in invocation.strings[flag.name] ?? [] {
                 values.append(flag.name)
-                values.append(value)
+                values.append(flag.value == "COMMAND" ? notRecorded : value)
             }
         }
         if !invocation.rest.isEmpty {

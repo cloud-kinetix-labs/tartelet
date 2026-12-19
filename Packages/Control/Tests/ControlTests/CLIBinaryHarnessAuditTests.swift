@@ -388,6 +388,10 @@ extension CLIBinaryHarnessAuditTests {
         XCTAssertEqual(hook.exit, 0, hook.stdoutText)
         let malformed = try await run(harness, ["vm", "exec", "ci-mac", "--no-such-flag", "--", "curl", "-H", header])
         XCTAssertEqual(malformed.exit, 2, malformed.stdoutText)
+        let launcher = try await run(harness, ["vm", "launcher", "qa-1", "--start", "vm-launcher --auth \(planted) up", "--cpus", "4"])
+        XCTAssertEqual(launcher.exit, 0, launcher.stdoutText)
+        let noEvent = try await run(harness, ["hooks", "set", "curl -H '\(header)'"])
+        XCTAssertEqual(noEvent.exit, 2, noEvent.stdoutText)
 
         let audit = try await run(harness, ["audit"])
         XCTAssertEqual(audit.exit, 0, audit.stdoutText)
@@ -402,6 +406,8 @@ extension CLIBinaryHarnessAuditTests {
         XCTAssertEqual(try arguments(of: "vm exec", outcome: "ok"), ["ci-mac", "--timeout", "9", "--", "curl", "[not recorded]"])
         XCTAssertEqual(try arguments(of: "hooks set", outcome: "ok"), ["poolStarted", "[not recorded]"])
         XCTAssertEqual(try arguments(of: "vm exec", outcome: "refused"), ["ci-mac", "[not recorded]"], "a line that did not parse is cut the same way")
+        XCTAssertEqual(try arguments(of: "vm launcher", outcome: "ok"), ["qa-1", "--start", "[not recorded]", "--cpus", "4"])
+        XCTAssertEqual(try arguments(of: "hooks set", outcome: "refused"), ["[not recorded]"], "a command given where the event belongs is not kept")
 
         let events = try await harness.run(["events", "--type", "audit", "--last", "20", "--duration", "0"])
         XCTAssertEqual(events.exit, 0, events.stdoutText)
