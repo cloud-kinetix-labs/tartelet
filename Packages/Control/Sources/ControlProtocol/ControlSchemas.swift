@@ -86,7 +86,10 @@ enum ControlSchemas {
         "analytics job": analyticsJob,
         "analytics host": analyticsHost,
         "analytics steps": analyticsSteps,
-        "analytics tests": analyticsTests
+        "analytics tests": analyticsTests,
+        "analytics report": analyticsReport,
+        "analytics cache": analyticsCache,
+        "analytics selective": analyticsSelective
     ]
 
     static let mcpServe = ControlJSONSchema.object(
@@ -149,8 +152,9 @@ enum ControlSchemas {
             "transportErrors": .array(.object(
                 ["code": .string(), "exit": .integer(), "when": .string()],
                 required: ["code", "exit", "when"]
-            ))
+            )),
+            "hookReport": .object([:], required: [], additional: .allowed(true), description: "JSON Schema of a cache or selective-execution hook report.")
         ],
-        required: ["protocol", "envelope", "commands", "exits", "transportErrors"]
+        required: ["protocol", "envelope", "commands", "exits", "transportErrors", "hookReport"]
     )
 }

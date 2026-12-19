@@ -19,6 +19,8 @@ public final class AppStorageSettingsStore: SettingsStore {
         static let highestStartPressure = "highestStartPressure"
         static let cpuOvercommit = "cpuOvercommit"
         static let controlReadOnlyUsers = "control.readOnlyUsers"
+        static let analyticsHookRepositories = "analytics.hooks.repositories"
+        static let analyticsHookTemplates = "analytics.hooks.templates"
         static let gitHubPrivateKeyName = "gitHubPrivateKeyName"
         static let gitHubRunnerDisableUpdates = "gitHubRunnerDisableUpdates"
         static let gitHubRunnerLabels = "gitHubRunnerLabels"
@@ -341,6 +343,32 @@ public final class AppStorageSettingsStore: SettingsStore {
 
     public init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
+    }
+}
+
+extension AppStorageSettingsStore {
+    public var analyticsHookRepositories: String {
+        get {
+            access(keyPath: \.analyticsHookRepositories)
+            return userDefaults.string(forKey: AppStorageKey.analyticsHookRepositories) ?? ""
+        }
+        set {
+            withMutation(keyPath: \.analyticsHookRepositories) {
+                userDefaults.setValue(newValue, forKey: AppStorageKey.analyticsHookRepositories)
+            }
+        }
+    }
+
+    public var analyticsHookTemplates: String {
+        get {
+            access(keyPath: \.analyticsHookTemplates)
+            return userDefaults.string(forKey: AppStorageKey.analyticsHookTemplates) ?? ""
+        }
+        set {
+            withMutation(keyPath: \.analyticsHookTemplates) {
+                userDefaults.setValue(newValue, forKey: AppStorageKey.analyticsHookTemplates)
+            }
+        }
     }
 }
 

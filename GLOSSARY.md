@@ -253,6 +253,10 @@ _Avoid_: metrics dump, APM, profiler
 The split of one job's delay into upstream workflow dependency wait, runner-pool queue wait, and VM clone, boot and readiness overhead. `tartelet analytics steps` and `tartelet analytics tests` report totals and p50/p90 per pool. A part that cannot be determined is unknown, with a reason.
 _Avoid_: latency budget, queue time (when the three-part split is meant)
 
+**Cache and selective-execution hooks**:
+Opt-in reports a workflow or runner image submits to Tartelet on the **Host**: cache hit, partial restore or miss, and jobs skipped or test runs reduced because declared paths were unchanged. Off by default. `tartelet analytics cache` and `tartelet analytics selective` read the stored reports and change nothing. Reports stay beside **Job History** for 28 days and keep no secrets.
+_Avoid_: APM, metrics dump, cache plugin
+
 ## Control plane
 
 **Control Socket**:

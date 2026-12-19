@@ -86,6 +86,7 @@ final class DaemonDelegate: NSObject, NSApplicationDelegate {
             while Composers.pools.isAnyStarted, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(50))
             }
+            await Composers.telemetryRecorder.stopAndFlush()
             NSApp.terminate(nil)
         }
     }

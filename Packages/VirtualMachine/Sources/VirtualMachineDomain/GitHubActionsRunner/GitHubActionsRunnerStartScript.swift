@@ -13,6 +13,7 @@ struct GitHubActionsRunnerStartScript {
     let registrationToken: String
     let disableUpdates: Bool
     let disableDefaultLabels: Bool
+    let analyticsHooksEnabled: Bool
 
     // Writes the script privately and launches it in one command, so the acknowledgement
     // is printed only when every step succeeded. The SSH layer does not report exit codes.
@@ -91,6 +92,7 @@ struct GitHubActionsRunnerStartScript {
         if [ -f "$POST_RUN_SCRIPT_PATH" ]; then
           printf '%s\\n' "ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$POST_RUN_SCRIPT_PATH" >> "$ENV_FILE"
         fi
+        \(analyticsHooksEnabled ? hookEnvironment : "")
 
         cd "$ACTIONS_RUNNER_DIRECTORY"
         set -- --url "$RUNNER_URL" --unattended --ephemeral --replace \\
@@ -102,6 +104,20 @@ struct GitHubActionsRunnerStartScript {
         set --
         RUNNER_TOKEN=""
         ./run.sh
+        """
+    }
+
+    /// Tells the job where to drop hook reports on the cache share. Does nothing when the share is not mounted.
+    var hookEnvironment: String {
+        """
+        for candidate in "/Volumes/My Shared Files/cache" "/mnt/cache" "/Volumes/cache" "$HOME/cache"; do
+          if [ -d "$candidate" ]; then
+            mkdir -p "$candidate/tartelet-hooks"
+            printf '%s\\n' "TARTELET_ANALYTICS_HOOKS=1" >> "$ENV_FILE"
+            printf '%s\\n' "TARTELET_HOOKS_INBOX=$candidate/tartelet-hooks" >> "$ENV_FILE"
+            break
+          fi
+        done
         """
     }
 }

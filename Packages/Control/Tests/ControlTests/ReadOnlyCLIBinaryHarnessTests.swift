@@ -322,7 +322,9 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["allocation", "check"],
         ["analytics", "host"],
         ["analytics", "steps"],
-        ["analytics", "tests"]
+        ["analytics", "tests"],
+        ["analytics", "cache"],
+        ["analytics", "selective"]
     ]
 
     static let writes: [[String]] = [
@@ -354,6 +356,7 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["auth", "set", "linux.sshPassword", "--env", "TARTELET_READ_ONLY_SECRET"],
         ["auth", "clear", "linux.sshPassword"],
         ["history", "import"],
+        ["analytics", "report"],
         ["allocation", "apply"],
         ["allocation", "apply", "--dry-run"],
         ["daemon", "stop"]

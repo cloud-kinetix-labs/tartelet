@@ -84,7 +84,8 @@ public struct GitHubActionsRunnerSSHConnectionHandler: VirtualMachineSSHConnecti
             group: configuration.runnerGroup,
             registrationToken: runnerToken.rawValue,
             disableUpdates: configuration.runnerDisableUpdates,
-            disableDefaultLabels: configuration.runnerDisableDefaultLabels
+            disableDefaultLabels: configuration.runnerDisableDefaultLabels,
+            analyticsHooksEnabled: configuration.analyticsHooksEnabled
         )
     }
 

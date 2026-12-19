@@ -73,6 +73,13 @@ public enum ControlMCP {
                 "description": "A command name, as in `tartelet help status`."
             ]
         }
+        if command.words == ["analytics", "report"] {
+            properties["report"] = [
+                "type": "string",
+                "description": "One cache or selective-execution hook report as JSON. MCP stdin is the transport, so the report travels here."
+            ]
+            required.append("report")
+        }
         for flag in command.flags {
             properties[propertyName(flag.name)] = flagSchema(flag)
         }

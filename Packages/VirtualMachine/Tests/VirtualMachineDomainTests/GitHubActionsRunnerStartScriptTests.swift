@@ -148,6 +148,28 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: startScriptPath(in: fixture)))
     }
 
+    func testAnalyticsHooksStayOffUnlessTheTemplateIsOptedIn() async throws {
+        let fixture = try GuestFixture(system: .macOS)
+        try fixture.installRunner(.preinstalled)
+        try FileManager.default.createDirectory(
+            at: fixture.homeURL.appending(path: "cache"), withIntermediateDirectories: true
+        )
+        _ = try await connect(fixture)
+        XCTAssertFalse(fixture.record("run-env")?.trimmed.contains("TARTELET_ANALYTICS_HOOKS") ?? false)
+
+        var configuration = FakeRunnerConfiguration()
+        configuration.analyticsHooksEnabled = true
+        let enabled = try GuestFixture(system: .macOS)
+        try enabled.installRunner(.preinstalled)
+        try FileManager.default.createDirectory(
+            at: enabled.homeURL.appending(path: "cache"), withIntermediateDirectories: true
+        )
+        _ = try await connect(enabled, configuration: configuration)
+        let env = try XCTUnwrap(enabled.record("run-env")?.lines)
+        XCTAssertTrue(env.contains("TARTELET_ANALYTICS_HOOKS=1"))
+        XCTAssertTrue(env.contains { $0.hasPrefix("TARTELET_HOOKS_INBOX=") && $0.hasSuffix("/tartelet-hooks") })
+    }
+
     func testDiagnosticsNeverContainTheTokenOrScript() async throws {
         let fixture = try GuestFixture(system: .linux)
         try fixture.installRunner(.preinstalled)

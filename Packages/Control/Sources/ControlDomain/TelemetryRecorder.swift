@@ -10,6 +10,8 @@ public final class TelemetryRecorder {
     private let telemetry: ResourceTelemetry
     private let history: JobHistory
     private let sampler: ResourceSampler
+    private let ingestHooks: (@MainActor () async -> Void)?
+    private let flushHooks: (@MainActor () async -> Void)?
     private let interval: TimeInterval
     private let runningRunners: @MainActor () -> [(pool: RunnerPool, runner: String)]
     private var task: Task<Void, Never>?
@@ -19,12 +21,16 @@ public final class TelemetryRecorder {
         history: JobHistory,
         sampler: ResourceSampler,
         interval: TimeInterval = TelemetryRetention.interval,
+        ingestHooks: (@MainActor () async -> Void)? = nil,
+        flushHooks: (@MainActor () async -> Void)? = nil,
         runningRunners: @escaping @MainActor () -> [(pool: RunnerPool, runner: String)]
     ) {
         self.telemetry = telemetry
         self.history = history
         self.sampler = sampler
         self.interval = interval
+        self.ingestHooks = ingestHooks
+        self.flushHooks = flushHooks
         self.runningRunners = runningRunners
     }
 
@@ -40,6 +46,14 @@ public final class TelemetryRecorder {
     public func stop() {
         task?.cancel()
         task = nil
+    }
+
+    /// Stops sampling, lets a sample already running finish, then waits for hook reports to reach the store.
+    public func stopAndFlush() async {
+        let running = task
+        stop()
+        await running?.value
+        await flushHooks?()
     }
 
     /// One sample of the host and of every running runner VM. Used by the loop and by tests.
@@ -87,6 +101,7 @@ public final class TelemetryRecorder {
             ))
         }
         telemetry.relink(jobs: history.recordedJobs)
+        await ingestHooks?()
     }
 }
 
