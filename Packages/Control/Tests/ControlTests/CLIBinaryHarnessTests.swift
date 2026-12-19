@@ -95,46 +95,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         XCTAssertNotNil(errorProperties["generation"], "conflict errors carry the current generation")
 
         for command in commands {
-            let name = (command["words"] as? [String])?.joined(separator: " ") ?? "?"
-            if command["writes"] as? Bool == true, name.hasPrefix("slots") {
-                let flags = (command["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-                XCTAssertTrue(flags.contains("--if-generation"), "\(name) takes --if-generation")
-                let errors = command["errors"] as? [[String: Any]] ?? []
-                XCTAssertTrue(
-                    errors.contains { $0["code"] as? String == "generationConflict" && $0["exit"] as? Int == 1 },
-                    "\(name) documents the generation conflict"
-                )
-            }
-            XCTAssertNotNil(command["words"] as? [String], name)
-            XCTAssertNotNil(command["arguments"] as? [String], name)
-            XCTAssertNotNil(command["flags"] as? [[String: Any]], name)
-            let resultSchema = try XCTUnwrap(command["resultSchema"] as? [String: Any], "\(name) has a result schema")
-            if name == "completion" {
-                XCTAssertEqual(resultSchema["type"] as? String, "string", name)
-            } else {
-                XCTAssertEqual(resultSchema["type"] as? String, "object", name)
-            }
-            XCTAssertFalse(
-                (resultSchema["description"] as? String ?? "").contains("No result schema is documented"),
-                "\(name) has a complete result schema"
-            )
-            if name == "mcp serve" {
-                XCTAssertEqual(command["cliOnly"] as? Bool, true)
-                XCTAssertTrue(
-                    (resultSchema["description"] as? String ?? "").contains("does not return the CLI envelope"),
-                    "mcp serve documents that it has no CLI envelope"
-                )
-            }
-            if name == "completion" {
-                XCTAssertEqual(command["cliOnly"] as? Bool, true)
-                XCTAssertTrue(
-                    (resultSchema["description"] as? String ?? "").contains("not a JSON envelope"),
-                    "completion documents that success is the script, not a JSON envelope"
-                )
-            }
-            let errorSchema = try XCTUnwrap(command["errorSchema"] as? [String: Any], "\(name) has an error schema")
-            XCTAssertEqual(errorSchema["type"] as? String, "object", name)
-            XCTAssertNotNil(command["errors"] as? [[String: Any]], name)
+            try CLISchemaContracts.assertListed(command)
         }
 
         let exits = try XCTUnwrap(reply.result["exits"] as? [[String: Any]])
@@ -195,6 +156,10 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["auth", "clear", "linux.sshPassword"],
             ["daemon", "start"],
             ["daemon", "stop"],
+            ["logs", "export"],
+            ["history", "import"],
+            ["allocation", "check"],
+            ["allocation", "apply", "--dry-run"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -209,7 +174,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
             ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"],
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
-            ["auth", "status"], ["auth", "clear", "gitHub.appID"], ["daemon", "stop"]
+            ["auth", "status"], ["auth", "clear", "gitHub.appID"], ["daemon", "stop"],
+            ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
+            ["events", "--duration", "0"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -331,6 +298,12 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["completion", "powershell"], command: "completion")
         try await check(["images", "list"], command: "images list")
         try await check(["images", "list", "--nope"], command: "images list")
+        try await check(["logs", "export"], command: "logs export")
+        try await check(["logs", "export", "--nope"], command: "logs export")
+        try await check(["allocation", "check"], command: "allocation check")
+        try await check(["allocation", "check", "--nope"], command: "allocation check")
+        try await check(["allocation", "apply", "--dry-run"], command: "allocation apply")
+        try await check(["allocation", "apply", "--nope"], command: "allocation apply")
 
         let authSet = try await harness.run(["auth", "set", "linux.sshUsername", "--stdin"], stdin: Data("runner\n".utf8))
         CLIEnvelope.assertValid(authSet)
@@ -341,12 +314,26 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ControlJSONSchemaCheck.assertValid(try XCTUnwrap(authSet.json["result"]), schema: schema)
         }
         try await check(["auth", "set", "linux.sshUsername"], command: "auth set")
-        try await check(["daemon", "start"], command: "daemon start")
-        try await check(["daemon", "start", "--nope"], command: "daemon start")
-        try await check(["daemon", "stop"], command: "daemon stop")
-        try await check(["daemon", "stop", "--nope"], command: "daemon stop")
-
         try await check(["mcp", "serve", "--nope"], command: "mcp serve")
+
+        let imported = try await harness.run(["history", "import"])
+        CLIEnvelope.assertValid(imported)
+        sawError.insert("history import")
+        ControlJSONSchemaCheck.assertValid(imported.json["error"] as Any, schema: try XCTUnwrap(byName["history import"]?["errorSchema"] as? [String: Any]))
+        rig.world.historyClient.tokenError = nil
+        try await check(["history", "import"], command: "history import")
+
+        let streamed = try await harness.run(["events", "--duration", "0"])
+        XCTAssertEqual(streamed.exit, 0, streamed.stdoutText)
+        sawSuccess.insert("events")
+        let eventSchema = try XCTUnwrap(byName["events"]?["resultSchema"] as? [String: Any])
+        for line in streamed.lines {
+            ControlJSONSchemaCheck.assertValid(line, schema: eventSchema)
+        }
+        let badEvents = try await harness.run(["events", "--last", "nope"])
+        CLIEnvelope.assertValid(badEvents)
+        sawError.insert("events")
+        ControlJSONSchemaCheck.assertValid(badEvents.json["error"] as Any, schema: try XCTUnwrap(byName["events"]?["errorSchema"] as? [String: Any]))
 
         XCTAssertEqual(
             sawSuccess, CLIBinaryHarnessCatalog.listedCommands.subtracting(["daemon start", "daemon stop", "mcp serve"]),
@@ -382,6 +369,70 @@ final class CLIBinaryHarnessTests: XCTestCase {
             )
         ]
         try rig.report(applied: 0, running: 0)
+    }
+}
+
+private enum CLISchemaContracts {
+    static func assertListed(_ command: [String: Any], file: StaticString = #filePath, line: UInt = #line) throws {
+        let name = (command["words"] as? [String])?.joined(separator: " ") ?? "?"
+        if command["writes"] as? Bool == true, name.hasPrefix("slots") {
+            let flags = (command["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+            XCTAssertTrue(flags.contains("--if-generation"), "\(name) takes --if-generation", file: file, line: line)
+            let errors = command["errors"] as? [[String: Any]] ?? []
+            XCTAssertTrue(
+                errors.contains { $0["code"] as? String == "generationConflict" && $0["exit"] as? Int == 1 },
+                "\(name) documents the generation conflict",
+                file: file, line: line
+            )
+        }
+        XCTAssertNotNil(command["words"] as? [String], name, file: file, line: line)
+        XCTAssertNotNil(command["arguments"] as? [String], name, file: file, line: line)
+        XCTAssertNotNil(command["flags"] as? [[String: Any]], name, file: file, line: line)
+        let resultSchema = try XCTUnwrap(
+            command["resultSchema"] as? [String: Any], "\(name) has a result schema", file: file, line: line
+        )
+        if name == "completion" {
+            XCTAssertEqual(resultSchema["type"] as? String, "string", name, file: file, line: line)
+        } else {
+            XCTAssertEqual(resultSchema["type"] as? String, "object", name, file: file, line: line)
+        }
+        XCTAssertFalse(
+            (resultSchema["description"] as? String ?? "").contains("No result schema is documented"),
+            "\(name) has a complete result schema",
+            file: file, line: line
+        )
+        if name == "mcp serve" {
+            XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
+            XCTAssertTrue(
+                (resultSchema["description"] as? String ?? "").contains("does not return the CLI envelope"),
+                "mcp serve documents that it has no CLI envelope",
+                file: file, line: line
+            )
+        }
+        if name == "completion" {
+            XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
+            XCTAssertTrue(
+                (resultSchema["description"] as? String ?? "").contains("not a JSON envelope"),
+                "completion documents that success is the script, not a JSON envelope",
+                file: file, line: line
+            )
+        }
+        if name == "events" {
+            XCTAssertEqual(command["streaming"] as? Bool, true, file: file, line: line)
+            XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
+        }
+        if ["logs export", "history import", "allocation check", "allocation apply"].contains(name) {
+            XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
+            XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
+            XCTAssertEqual(
+                resultSchema["additionalProperties"] as? Bool, false, "\(name) result schema is closed", file: file, line: line
+            )
+        }
+        let errorSchema = try XCTUnwrap(
+            command["errorSchema"] as? [String: Any], "\(name) has an error schema", file: file, line: line
+        )
+        XCTAssertEqual(errorSchema["type"] as? String, "object", name, file: file, line: line)
+        XCTAssertNotNil(command["errors"] as? [[String: Any]], name, file: file, line: line)
     }
 }
 
@@ -473,6 +524,7 @@ private enum CLIBinaryHarnessCatalog {
         "settings get", "settings set",
         "auth status", "auth set", "auth clear",
         "daemon start", "daemon stop",
-        "mcp serve"
+        "mcp serve",
+        "events", "logs export", "history import", "allocation check", "allocation apply"
     ]
 }

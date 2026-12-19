@@ -88,7 +88,9 @@ final class SlotRig {
     func startServer() {
         let world = world
         let logs = logs
-        let server = ControlServer(socketPath: socket, logger: logs) { request in
+        let server = ControlServer(socketPath: socket, logger: logs, stream: { request, write in
+            await world.service.stream(request, write: write)
+        }) { request in
             await world.service.handle(request)
         }
         XCTAssertEqual(server.start(), .listening)

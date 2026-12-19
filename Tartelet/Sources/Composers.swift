@@ -158,7 +158,12 @@ enum Composers {
             bundleIdentifier: Bundle.main.bundleIdentifier ?? ControlSocket.defaultBundleIdentifier
         ),
         logger: logger(subsystem: "ControlServer"),
+        stream: { request, write in await controlService.stream(request, write: write) },
         handle: { request in await controlService.handle(request) }
+    )
+
+    @MainActor static let eventLog = EventLog(
+        directory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Events")
     )
 
     @MainActor static let controlService = ControlService(
@@ -183,7 +188,9 @@ enum Composers {
                 NSApp.terminate(nil)
             }
         },
-        isEditorStarted: { editor.isStarted }
+        isEditorStarted: { editor.isStarted },
+        eventLog: eventLog,
+        logsDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Logs")
     )
 
     static let gitHubCredentialsStore = KeychainGitHubCredentialsStore(
@@ -269,7 +276,12 @@ private extension Composers {
                 )
             ),
             maximumNumberOfMachines: pool == .macOS ? 2 : maximumLinuxCount,
-            recordLifecycle: { event in recordLifecycle(event, pool: pool) }
+            recordLifecycle: { event in
+                recordLifecycle(event, pool: pool)
+                Task { @MainActor in
+                    controlService.recordLifecycle(event, pool: pool)
+                }
+            }
         )
     }
 

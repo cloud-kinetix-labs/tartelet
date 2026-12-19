@@ -164,7 +164,8 @@ extension ControlJSONSchema {
         ],
         required: ["ok", "exit", "app"],
         additionalProperties: .allowed(false),
-        description: "Every reply: ok true with result, or ok false with error, never both.",
+        description: "Every reply: ok true with result, or ok false with error, never both. "
+            + "`tartelet events` is the exception: a successful stream is NDJSON event lines, documented on that command.",
         oneOf: [
             object(
                 [

@@ -104,6 +104,9 @@ public struct ControlClient: Sendable {
             if argv.starts(with: ["daemon", "stop"]) {
                 return waitUntilDaemonStops(waiting(argv) ?? forward(argv))
             }
+            if argv.first == "events" {
+                return streamEvents(argv)
+            }
             return waiting(argv) ?? forward(argv)
         }
     }
@@ -142,6 +145,80 @@ extension ControlClient {
     struct AppOnly: Decodable {
         var app: ControlAppInfo?
         var error: ControlFailure?
+    }
+
+    /// `events` writes NDJSON until the app closes the stream. A failure before the stream starts is the usual envelope.
+    func streamEvents(_ argv: [String]) -> ControlClientResult {
+        let fd = UnixSocket.make()
+        guard fd >= 0 else {
+            return failure(.internalError, code: "internal", message: "No socket could be created: \(String(cString: strerror(errno)))")
+        }
+        defer { close(fd) }
+        if let error = UnixSocket.connect(fd, to: socketPath) {
+            switch unreachable(error) {
+            case let .failure(exit, code, message):
+                return failure(exit, code: code, message: message)
+            case .reply:
+                return failure(.internalError, code: "internal", message: "The app could not be reached")
+            }
+        }
+        guard peerUID(fd) == getuid() else {
+            return failure(.forbidden, code: "forbidden", message: "The control socket at \(socketPath) is served by another user, so nothing was sent to it")
+        }
+        _ = UnixSocket.writeAll(fd, ControlJSON.line(ControlRequest(argv: argv)))
+        var pending = Data()
+        var sawLine = false
+
+        func takeLines(final: Bool) -> ControlClientResult? {
+            while let index = pending.firstIndex(of: UInt8(ascii: "\n")) {
+                let line = pending.subdata(in: pending.startIndex ..< index)
+                pending.removeSubrange(pending.startIndex ... index)
+                if line.isEmpty {
+                    continue
+                }
+                if !sawLine, let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                   object["ok"] as? Bool == false, object["exit"] is Int {
+                    return output(line + Data("\n".utf8))
+                }
+                sawLine = true
+                FileHandle.standardOutput.write(line + Data("\n".utf8))
+            }
+            if final, !pending.isEmpty {
+                let line = pending
+                pending.removeAll()
+                if !sawLine, let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                   object["ok"] as? Bool == false, object["exit"] is Int {
+                    return output(line + Data("\n".utf8))
+                }
+                FileHandle.standardOutput.write(line + Data("\n".utf8))
+            }
+            return nil
+        }
+
+        while true {
+            switch UnixSocket.read(
+                fd, until: .now.advanced(by: .seconds(3_600)), limit: 64 << 20, stop: { $0.contains(UInt8(ascii: "\n")) }
+            ) {
+            case let .complete(data):
+                pending.append(data)
+                let ended = !data.contains(UInt8(ascii: "\n"))
+                if let result = takeLines(final: ended) {
+                    return result
+                }
+                if ended {
+                    return ControlClientResult(exit: 0, stdout: "", stderr: "")
+                }
+            case let .timedOut(data):
+                pending.append(data)
+                if let result = takeLines(final: false) {
+                    return result
+                }
+            case .tooLarge:
+                return failure(.internalError, code: "internal", message: "The app's reply was too large")
+            case let .failed(error):
+                return failure(.internalError, code: "internal", message: "Reading the app's reply failed: \(String(cString: strerror(error)))")
+            }
+        }
     }
 
     func forward(_ argv: [String]) -> ControlClientResult {
