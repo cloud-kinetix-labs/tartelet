@@ -165,9 +165,10 @@ public final class ManualMachines {
         let reserved = reservedNames()
         let known = Set(list.references.map(\.id))
         let dismissed = Set(list.dismissed)
+        let launcherTartGuests = Set(launchers.map(\.tartGuestName))
         let discovered = running.tart.filter { id in
             !mayBeSelectedLibrary(id.library) && !known.contains(id) && !dismissed.contains(id) && !reserved.contains(id.name)
-                && !Self.isTemporary(id.library)
+                && !Self.isTemporary(id.library) && !launcherTartGuests.contains(id.name)
         }
         if !discovered.isEmpty {
             list.references += discovered.map { ManualMachineReference(id: $0, ownership: .external) }
@@ -198,6 +199,9 @@ public final class ManualMachines {
 
     public func addReference(library: String, name: String) async throws {
         try requireWritableStore()
+        if launchers.contains(where: { $0.tartGuestName == name }) {
+            throw ManualMachineError.unavailable("\(name) is the Tart machine of a launcher VM and is shown on that VM's row")
+        }
         let id = ManualMachineID(library: library, name: name)
         let names = try await host.machines(inLibrary: id.library)
         guard names[name] != nil else {
@@ -365,7 +369,10 @@ extension ManualMachines {
             launched.remove(id)
         }
         var result: [ManualMachine] = []
-        for reference in list.references {
+        // A Tart machine a launcher VM runs is that VM's row. A reference saved for it earlier, such as one discovered while
+        // it ran, stays in the file but is not listed beside the launcher, and is listed again if the launcher goes.
+        let launcherTartGuests = Set(launchers.map(\.tartGuestName))
+        for reference in list.references where reference.ownership != .external || !launcherTartGuests.contains(reference.id.name) {
             let id = reference.id
             var state: ManualMachineState
             var isGone = false

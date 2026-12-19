@@ -161,7 +161,7 @@ public final class SlotController {
             throw SlotError(.reservedName, "\(name) names the pool or an unused seat, so it cannot be a role.")
         }
         let matches = manualMachines.machines.filter { $0.id.name == name }
-        // A launcher VM that runs a Tart guest of the same name is listed twice; the one Tartelet can start is the role.
+        // An external VM and a persistent copy can share a name; the one Tartelet can start is the role.
         let managed = matches.filter { $0.ownership != .external }
         guard let machine = managed.count == 1 ? managed.first : matches.count == 1 ? matches.first : nil else {
             throw matches.isEmpty

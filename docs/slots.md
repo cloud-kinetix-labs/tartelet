@@ -6,7 +6,7 @@ Apple lets a Mac run two macOS guests at once. `tartelet slots` decides who hold
 
 - **Seats:** two macOS seats per Mac.
 - **`pool`:** an external runner pool that runs on the same Mac and follows the plan through two files (see below).
-- **Roles:** manual VMs or launcher VMs from Tartelet's list, tagged with `slots role add`. A role keeps its disk across switches. Only macOS VMs that Tartelet can start and stop qualify. A launcher VM's system cannot be read, so it is declared with `--macos`.
+- **Roles:** manual VMs or launcher VMs from Tartelet's list, tagged with `slots role add`. A role keeps its disk across switches. Only macOS VMs that Tartelet can start and stop qualify. A launcher VM's system cannot be read, so it is declared with `--macos`. A Tart machine that a launcher VM runs, found by the launcher's guest name or else its own name, is that launcher's row and its one role, never a second VM. Another Tart machine of the same name is not listed while the launcher exists, and the launcher row has no Open: the VM's own app shows its window.
 - **`off`:** a seat nobody uses.
 - **Presets:** named splits saved for later.
 - **The plan:** the split in force. Each write is a new generation.

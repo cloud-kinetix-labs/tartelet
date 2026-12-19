@@ -37,6 +37,13 @@ public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
         ManualMachineID(launcher: name)
     }
 
+    /// The name of the Tart machine this VM runs, when its start command runs one: `guestName`, or else its own name.
+    /// A Tart machine of that name, in any library, is this VM and is never listed again as a second one, so another
+    /// Tart machine that shares the name is not listed while this VM exists.
+    public var tartGuestName: String {
+        guestName.flatMap { $0.isEmpty ? nil : $0 } ?? name
+    }
+
     public var spec: GuestSpec {
         GuestSpec(os: .other, cpuCount: cpuCount, memoryBytes: memoryBytes)
     }
