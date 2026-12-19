@@ -199,6 +199,9 @@ public final class ManualMachines {
 
     public func addReference(library: String, name: String) async throws {
         try requireWritableStore()
+        if launchers.contains(where: { $0.tartGuestName == name }) {
+            throw ManualMachineError.unavailable("\(name) is the Tart machine of a launcher VM and is shown on that VM's row")
+        }
         let id = ManualMachineID(library: library, name: name)
         let names = try await host.machines(inLibrary: id.library)
         guard names[name] != nil else {

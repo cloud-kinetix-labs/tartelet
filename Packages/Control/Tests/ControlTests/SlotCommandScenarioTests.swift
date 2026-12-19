@@ -95,14 +95,16 @@ final class SlotCommandScenarioTests: XCTestCase {
         XCTAssertEqual(rows?.count, 1, "the Tart guest a launcher VM runs is its row, not a second one")
         XCTAssertEqual(rows?.first?["ownership"] as? String, "launcher")
         let start = try await rig.run("vm", "start", "lab-2")
-        XCTAssertNotEqual(start.code, "ambiguous", "the name is no longer ambiguous")
+        XCTAssertEqual(start.exit, 0, "the name is no longer ambiguous: \(start.json)")
+        XCTAssertEqual(start.result["state"] as? String, "running")
         let twice = try await rig.run("slots", "role", "add", "lab-2", "--macos")
         XCTAssertEqual(twice.exit, 0)
         let labs = (twice.result["roles"] as? [[String: Any]])?.filter { $0["name"] as? String == "lab-2" }
         XCTAssertEqual(labs?.count, 1, "one role for the VM")
         XCTAssertEqual(labs?.first?["source"] as? String, "launcher")
         let status = try await rig.run("slots")
-        XCTAssertEqual((status.result["actual"] as? [String: Any])?["vms"].flatMap { ($0 as? [[String: Any]])?.filter { $0["name"] as? String == "lab-2" }.count }, 1)
+        let vms = (status.result["actual"] as? [String: Any])?["vms"] as? [[String: Any]]
+        XCTAssertEqual(vms?.filter { $0["name"] as? String == "lab-2" }.count, 1)
 
         rig.world.manualMachines.remove(ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac"))
         rig.world.launcher.add(.example("ci-mac"))

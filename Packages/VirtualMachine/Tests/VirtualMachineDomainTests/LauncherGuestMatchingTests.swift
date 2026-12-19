@@ -121,6 +121,12 @@ final class LauncherGuestMatchingTests: XCTestCase {
         await world.machines.refresh()
         XCTAssertEqual(world.machines.machines.map(\.ownership), [.launcher], "listed once, as the launcher VM")
         XCTAssertEqual(world.store.saved.references.count, 1, "the saved reference is hidden, not deleted")
+        world.host.libraries[qaLibrary] = [:]
+        world.host.deletedLibraries = [qaLibrary]
+        await world.machines.refresh()
+        XCTAssertEqual(world.store.saved.references.count, 1, "not even a vanished library prunes a reference that is hidden")
+        world.host.libraries[qaLibrary] = ["example-vm": .running]
+        world.host.deletedLibraries = []
 
         world.machines.remove(ManualMachineID(launcher: "example-vm"))
         await world.machines.refresh()
@@ -134,5 +140,21 @@ final class LauncherGuestMatchingTests: XCTestCase {
         try await world.machines.addLauncher(.example())
         await world.machines.refresh()
         XCTAssertEqual(Set(world.machines.machines.map(\.ownership)), [.persistentCopy, .launcher], "a machine Tartelet manages stays listed")
+    }
+
+    func testAnEmptyGuestNameClaimsTheLaunchersOwnName() async throws {
+        let world = LauncherWorld(status: "running (pid 1)")
+        runningTartGuest(world, named: "example-vm")
+        try await world.machines.addLauncher(.example(guestName: ""))
+        await world.machines.refresh()
+        XCTAssertEqual(world.machines.machines.map(\.id.name), ["example-vm"])
+    }
+
+    func testAMachineAClaimedNameCannotBeAddedByHand() async throws {
+        let world = LauncherWorld(status: "running (pid 1)")
+        runningTartGuest(world, named: "example-vm")
+        try await world.machines.addLauncher(.example())
+        await expectFailure(try await world.machines.addReference(library: qaLibrary, name: "example-vm"), "its row is the launcher's")
+        XCTAssertEqual(world.store.saved.references, [])
     }
 }
