@@ -118,6 +118,20 @@ final class CLIBinaryHarnessTests: XCTestCase {
                 (resultSchema["description"] as? String ?? "").contains("No result schema is documented"),
                 "\(name) has a complete result schema"
             )
+            if name == "mcp serve" {
+                XCTAssertEqual(command["cliOnly"] as? Bool, true)
+                XCTAssertTrue(
+                    (resultSchema["description"] as? String ?? "").contains("does not return the CLI envelope"),
+                    "mcp serve documents that it has no CLI envelope"
+                )
+            }
+            if name == "completion" {
+                XCTAssertEqual(command["cliOnly"] as? Bool, true)
+                XCTAssertTrue(
+                    (resultSchema["description"] as? String ?? "").contains("not a JSON envelope"),
+                    "completion documents that success is the script, not a JSON envelope"
+                )
+            }
             let errorSchema = try XCTUnwrap(command["errorSchema"] as? [String: Any], "\(name) has an error schema")
             XCTAssertEqual(errorSchema["type"] as? String, "object", name)
             XCTAssertNotNil(command["errors"] as? [[String: Any]], name)
@@ -324,11 +338,16 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["daemon", "stop"], command: "daemon stop")
         try await check(["daemon", "stop", "--nope"], command: "daemon stop")
 
+        try await check(["mcp", "serve", "--nope"], command: "mcp serve")
+
         XCTAssertEqual(
-            sawSuccess, CLIBinaryHarnessCatalog.listedCommands.subtracting(["daemon start", "daemon stop"]),
-            "every command except the daemon lifecycle produced a success reply against this server"
+            sawSuccess, CLIBinaryHarnessCatalog.listedCommands.subtracting(["daemon start", "daemon stop", "mcp serve"]),
+            "every command except the daemon lifecycle and mcp serve produced a success reply against this server"
         )
-        XCTAssertEqual(sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
+        XCTAssertEqual(
+            sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]),
+            "every command except help produced an error reply"
+        )
 
         let current = try await run(harness, ["slots"])
         let generation = try XCTUnwrap((current.result["plan"] as? [String: Any])?["generation"] as? Int)
@@ -428,7 +447,8 @@ private enum CLIBinaryHarnessCatalog {
         (["daemon", "start"], "daemon start"),
         (["daemon", "start", "--nope"], "daemon start"),
         (["daemon", "stop"], "daemon stop"),
-        (["daemon", "stop", "--nope"], "daemon stop")
+        (["daemon", "stop", "--nope"], "daemon stop"),
+        (["mcp", "serve", "--nope"], "mcp serve")
     ]
 
     static let listedCommands: Set<String> = [
@@ -439,6 +459,7 @@ private enum CLIBinaryHarnessCatalog {
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
         "settings get", "settings set",
         "auth status", "auth set", "auth clear",
-        "daemon start", "daemon stop"
+        "daemon start", "daemon stop",
+        "mcp serve"
     ]
 }

@@ -58,7 +58,7 @@ public extension ControlCommands {
             details: "Removes the value from the same Keychain store the Settings window uses. "
                 + "Clearing a credential that is already unset succeeds with exit 0. "
                 + "`auth status` and `tartelet status` then report it unset.",
-            writes: true, result: authChangeResult, errors: AuthErrors.clears
+            writes: true, destructive: true, result: authChangeResult, errors: AuthErrors.clears
         )
     ]
 }

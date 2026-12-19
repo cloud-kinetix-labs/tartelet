@@ -99,7 +99,7 @@ public extension ControlCommands {
                 + "and a Tart machine a launcher VM runs are refused. "
                 + "Repeating a remove of a name that is not on the list is refused as notFound. "
                 + "`--dry-run` reports what would be removed, or the same refusal, and changes nothing.",
-            writes: true,
+            writes: true, destructive: true,
             result: "{name, ownership, files:kept, dryRun}",
             errors: VMErrors.writes
         ),

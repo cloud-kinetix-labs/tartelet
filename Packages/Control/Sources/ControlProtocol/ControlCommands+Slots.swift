@@ -131,7 +131,7 @@ public extension ControlCommands {
             arguments: ["NAME"],
             flags: [dryRun, ifGeneration],
             summary: "Untag a role. Refused while the plan gives it a seat.",
-            writes: true, result: "as `slots roles`",
+            writes: true, destructive: true, result: "as `slots roles`",
             errors: [SlotErrors.notFound, SlotErrors.roleInUse, SlotErrors.generationConflict, SlotErrors.planUnwritable,
                      SlotErrors.storeUnreadable]
         ),
@@ -162,7 +162,8 @@ public extension ControlCommands {
                 dryRun, wait, ifGeneration
             ],
             summary: "Turn the pool's seats off. Running jobs finish; no new guest starts.",
-            writes: true, result: slotsResult, errors: SlotErrors.planWrites + [SlotErrors.noPlan, SlotErrors.planChanged] + SlotErrors.waits
+            writes: true, destructive: true, result: slotsResult,
+            errors: SlotErrors.planWrites + [SlotErrors.noPlan, SlotErrors.planChanged] + SlotErrors.waits
         ),
         ControlCommand(
             ["slots", "use"],
@@ -203,7 +204,7 @@ public extension ControlCommands {
             arguments: ["NAME"],
             flags: [dryRun, ifGeneration],
             summary: "Delete a preset.",
-            writes: true, result: "as `slots preset list`",
+            writes: true, destructive: true, result: "as `slots preset list`",
             errors: [SlotErrors.notFound, SlotErrors.generationConflict, SlotErrors.planUnwritable, SlotErrors.storeUnreadable]
         )
     ]
