@@ -6,9 +6,9 @@ import SettingsDomain
 import VirtualMachineDomain
 
 /// Runs each command through the objects the Settings window and the menu bar use, and answers in JSON.
-/// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do. Nothing here
-/// saves a setting. `vm list` runs the same discovery the Settings window runs, which can add running guests from
-/// other libraries to the saved list.
+/// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do, and the slots
+/// writes, which change only the Slots folder. Nothing here saves a setting. `vm list` and every slots command run the
+/// same discovery the Settings window runs, which can add running guests from other libraries to the saved list.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -19,6 +19,7 @@ public final class ControlService<Store: SettingsStore> {
     private let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
     private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let gitHubCredentialsStore: GitHubCredentialsStore
+    private let slots: SlotController?
 
     public init(
         app: ControlAppInfo,
@@ -28,7 +29,8 @@ public final class ControlService<Store: SettingsStore> {
         jobHistory: JobHistory,
         readCapacity: @escaping @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading,
         sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
-        gitHubCredentialsStore: GitHubCredentialsStore
+        gitHubCredentialsStore: GitHubCredentialsStore,
+        slots: SlotController? = nil
     ) {
         self.app = app
         self.settingsStore = settingsStore
@@ -38,6 +40,7 @@ public final class ControlService<Store: SettingsStore> {
         self.readCapacity = readCapacity
         self.sshCredentialsStores = sshCredentialsStores
         self.gitHubCredentialsStore = gitHubCredentialsStore
+        self.slots = slots
     }
 
     public func handle(_ request: ControlRequest) async -> Data {
@@ -67,6 +70,11 @@ public final class ControlService<Store: SettingsStore> {
             return reply(HistoryProjection(jobHistory))
         case ["version"]:
             return reply(Empty())
+        case let words where words.first == "slots":
+            guard let slots else {
+                return ControlJSON.failure(.usage, code: "usage", message: "This app does not keep slots", app: app)
+            }
+            return await SlotsCommands(controller: slots, app: app).handle(invocation)
         default:
             return ControlJSON.failure(.usage, code: "usage", message: "\(command.name) is not answered by this app", app: app)
         }

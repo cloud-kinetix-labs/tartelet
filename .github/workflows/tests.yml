@@ -25,6 +25,8 @@ jobs:
           submodules: recursive
       - name: Run package tests
         run: scripts/ci/run --only package-tests
+      - name: Run the slots check
+        run: scripts/ci/run --only slots-check
   SignedAppBuild:
     runs-on: xcode-27
     steps:
