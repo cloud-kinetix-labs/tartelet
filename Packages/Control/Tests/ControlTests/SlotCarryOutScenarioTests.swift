@@ -29,9 +29,23 @@ final class SlotCarryOutScenarioTests: XCTestCase {
     }
 
     /// The app's own loop, every 10 ms instead of 15 s.
-    private func keepTicking(_ rig: SlotRig) {
+    @discardableResult
+    private func keepTicking(_ rig: SlotRig) -> Task<Void, Never> {
         let slots = rig.world.slots
-        loops.append(Task { await slots.run(every: .milliseconds(10)) })
+        let loop = Task { await slots.run(every: .milliseconds(10)) }
+        loops.append(loop)
+        return loop
+    }
+
+    /// Waits for something another task does, as long as it takes up to `timeout`, instead of guessing how long that is.
+    private func waitUntil(_ what: String, timeout: Duration = .seconds(10), _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                return XCTFail("Gave up after \(timeout) waiting for \(what)")
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
     }
 
     private var stopsRun: Int {
@@ -78,6 +92,14 @@ final class SlotCarryOutScenarioTests: XCTestCase {
     }
 
     func testABusyQAVMKeepsTheSwitchPendingAndIsNeverForced() async throws {
+        try await busyQAScenario(commandLatency: .zero, wait: 1)
+    }
+
+    func testABusyQAVMScenarioHoldsOnAMacThatAnswersSlowly() async throws {
+        try await busyQAScenario(commandLatency: .milliseconds(100), wait: 2)
+    }
+
+    private func busyQAScenario(commandLatency: Duration, wait: Int) async throws {
         let rig = try await started()
         try await rig.standardSetup()
         let reply4 = try await rig.run("slots", "use", "runner-plus-qa")
@@ -91,24 +113,29 @@ final class SlotCarryOutScenarioTests: XCTestCase {
         rig.qa.stopExit = 10
         rig.qa.stopStops = false
         rig.qa.stopOutput = "BUSY: a session is active"
-        keepTicking(rig)
-        let waited = try await rig.run("slots", "use", "two-runners", "--wait", "1")
+        rig.world.launcher.latency = commandLatency
+        let loop = keepTicking(rig)
+        let waited = try await rig.run("slots", "use", "two-runners", "--wait", "\(wait)")
         XCTAssertEqual(waited.exit, 1)
         XCTAssertEqual(waited.code, "stopRefused")
         XCTAssertTrue(waited.message.contains("BUSY: a session is active"), waited.message)
         XCTAssertTrue(rig.qa.status.hasPrefix("running"), "a refused stop is never forced")
         XCTAssertEqual(stopsRun, 1, "a refused stop waits a minute before it is retried")
 
+        // The loop only had to run while the command waited. From here each pass is one `tick()` the test awaits, so
+        // what it asserts never depends on how soon a running loop gets to its next pass on a busy Mac.
+        loop.cancel()
+        await loop.value
         rig.world.clock += 61
-        try await Task.sleep(for: .milliseconds(100))
+        await rig.world.slots.tick()
         XCTAssertEqual(stopsRun, 2)
         rig.qa.stopExit = 0
         rig.qa.stopStops = true
         rig.world.clock += 61
-        try await Task.sleep(for: .milliseconds(100))
+        await rig.world.slots.tick()
         XCTAssertEqual(rig.qa.status, "stopped")
         try rig.poolApplies(running: 2)
-        try await Task.sleep(for: .milliseconds(100))
+        await rig.world.slots.tick()
         let reply6 = try await rig.run("slots")
         XCTAssertEqual(reply6.state, "settled")
     }
@@ -159,7 +186,8 @@ final class SlotCarryOutScenarioTests: XCTestCase {
         let rig = try await started()
         try await rig.standardSetup()
         let waiting = Task { try await rig.run("slots", "use", "runner-plus-qa", "--wait", "5") }
-        try await Task.sleep(for: .milliseconds(200))
+        let store = FileSlotStore(directory: rig.world.slotsFolder)
+        try await waitUntil("the first write to be saved as generation 2") { (try? store.loadPlan())?.generation == 2 }
         let reply8 = try await rig.run("slots", "use", "two-runners")
         XCTAssertEqual(reply8.generation, 3)
         let replaced = try await waiting.value

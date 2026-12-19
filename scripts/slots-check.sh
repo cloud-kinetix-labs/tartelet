@@ -16,6 +16,7 @@ check() {
   grep -E "^Test Case '.*' (passed|failed)" "$log" || true
   passed=$(grep -cE "^Test Case '.*' passed" "$log" || true)
   if [ "$rc" -ne 0 ] || grep -qE "^Test Case '.*' failed" "$log"; then
+    grep -E ": error: " "$log" || true
     tail -40 "$log"
     echo "FAILED: $package $filter (swift test exited $rc)"
     status=1
@@ -28,5 +29,5 @@ check() {
 }
 
 check Packages/VirtualMachine "SlotPlannerTests|FileSlotStoreTests" 15
-check Packages/Control "SlotCommandScenarioTests|SlotCarryOutScenarioTests|SlotOverlapTests|ControlFlagKindTests" 23
+check Packages/Control "SlotCommandScenarioTests|SlotCarryOutScenarioTests|SlotOverlapTests|ControlFlagKindTests" 27
 exit "$status"
