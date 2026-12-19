@@ -68,8 +68,11 @@ public extension ControlCommands {
         ControlCommand(
             ["history", "import"],
             summary: "Import job history from GitHub.",
-            details: "Reads eligible jobs from GitHub and stores them in the local 28-day history. Running it again updates the same "
-                + "attempts in place and does not duplicate jobs. `tartelet history` still reads only what is already stored.",
+            details: "Reads eligible jobs from GitHub and stores them in the local 28-day history, including each job's name and "
+                + "step timings. When a job uploaded a JUnit XML artifact, import also stores test counts, failing names and the "
+                + "slowest tests. Jobs without one are marked as having no test data. Running it again updates the same attempts "
+                + "in place and does not duplicate jobs or steps. Import stays read-only on GitHub and never stores secrets or raw "
+                + "log bodies. `tartelet history` still reads only what is already stored.",
             writes: true,
             result: "{added, updated, jobs, state}",
             errors: [OpsErrors.unauthorized, OpsErrors.unreachable]

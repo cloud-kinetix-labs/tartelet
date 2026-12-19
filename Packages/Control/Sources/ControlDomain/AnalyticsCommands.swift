@@ -2,7 +2,7 @@ import ControlProtocol
 import Foundation
 import HistoryDomain
 
-/// `analytics job` and `analytics host`: read-only summaries of stored samples.
+/// `analytics job`, `analytics host`, `analytics steps` and `analytics tests`: read-only summaries.
 @MainActor
 struct AnalyticsCommands {
     let app: ControlAppInfo
@@ -17,6 +17,10 @@ struct AnalyticsCommands {
             return job(invocation)
         case ["analytics", "host"]:
             return host(invocation)
+        case ["analytics", "steps"]:
+            return steps(invocation)
+        case ["analytics", "tests"]:
+            return tests(invocation)
         default:
             return ControlJSON.failure(.usage, code: "usage", message: "\(invocation.command.name) is not answered by this app", app: app)
         }
@@ -58,6 +62,44 @@ private extension AnalyticsCommands {
         let samples = telemetry.hostSamples(since: start, until: end)
         let summary = TelemetryAnalytics.host(samples: samples, host: telemetry.host, since: since)
         return reply(HostAnalyticsProjection(summary))
+    }
+
+    func steps(_ invocation: ControlInvocation) -> Data {
+        guard let filter = filter(invocation) else {
+            return invalidSince()
+        }
+        return reply(StepAnalyticsProjection(JobHistoryAnalytics.steps(in: history.historyLedger, filter: filter), invocation: invocation))
+    }
+
+    func tests(_ invocation: ControlInvocation) -> Data {
+        guard let filter = filter(invocation) else {
+            return invalidSince()
+        }
+        return reply(TestAnalyticsProjection(JobHistoryAnalytics.tests(in: history.historyLedger, filter: filter), invocation: invocation))
+    }
+
+    func filter(_ invocation: ControlInvocation) -> AnalyticsFilter? {
+        var since: Date?
+        if let raw = invocation.strings["--since"]?.first {
+            guard let duration = TelemetryDuration.parse(raw) else {
+                return nil
+            }
+            since = Date().addingTimeInterval(-duration)
+        }
+        return AnalyticsFilter(
+            repository: invocation.strings["--repo"]?.first,
+            workflow: invocation.strings["--workflow"]?.first,
+            jobName: invocation.strings["--job-name"]?.first,
+            since: since
+        )
+    }
+
+    func invalidSince() -> Data {
+        ControlJSON.failure(
+            .usage, code: "invalidSince",
+            message: "--since needs a duration such as 30s, 5m, 1h or 7d.",
+            app: app
+        )
     }
 
     func reply(_ result: some Encodable) -> Data {
@@ -206,5 +248,143 @@ struct HostAnalyticsProjection: Encodable {
         idleSeconds = JSONMetric(value: summary.idleSeconds)
         queueDepth = PercentileProjection(summary.queueDepth)
         series = summary.series.map(Sample.init)
+    }
+}
+
+struct DurationPairProjection: Encodable {
+    var p50: JSONMetric<Double>
+    var p90: JSONMetric<Double>
+
+    init(_ percentiles: DurationPercentiles) {
+        p50 = JSONMetric(value: percentiles.p50)
+        p90 = JSONMetric(value: percentiles.p90)
+    }
+}
+
+struct WaitPartSummaryProjection: Encodable {
+    var totalSeconds: Double
+    var p50: JSONMetric<Double>
+    var p90: JSONMetric<Double>
+    var unknown: Int
+
+    init(_ summary: WaitPartSummary) {
+        totalSeconds = summary.totalSeconds
+        p50 = JSONMetric(value: summary.p50)
+        p90 = JSONMetric(value: summary.p90)
+        unknown = summary.unknown
+    }
+}
+
+struct PoolWaitProjection: Encodable {
+    var jobs: Int
+    var upstream: WaitPartSummaryProjection
+    var queue: WaitPartSummaryProjection
+    var provisioning: WaitPartSummaryProjection
+
+    init(_ summary: PoolWaitSummary) {
+        jobs = summary.jobs
+        upstream = WaitPartSummaryProjection(summary.upstream)
+        queue = WaitPartSummaryProjection(summary.queue)
+        provisioning = WaitPartSummaryProjection(summary.provisioning)
+    }
+}
+
+struct AnalyticsFilterProjection: Encodable {
+    var repo: JSONMetric<String>
+    var workflow: JSONMetric<String>
+    var jobName: JSONMetric<String>
+    var since: JSONMetric<String>
+
+    init(_ invocation: ControlInvocation) {
+        repo = JSONMetric(value: invocation.strings["--repo"]?.first)
+        workflow = JSONMetric(value: invocation.strings["--workflow"]?.first)
+        jobName = JSONMetric(value: invocation.strings["--job-name"]?.first)
+        since = JSONMetric(value: invocation.strings["--since"]?.first)
+    }
+}
+
+struct StepAnalyticsProjection: Encodable {
+    struct Step: Encodable {
+        var name: String
+        var number: Int
+        var jobs: Int
+        var duration: DurationPairProjection
+        var shareOfJobTime: DurationPairProjection
+        var slowest: Bool
+
+        init(_ row: StepAnalyticsRow) {
+            name = row.name
+            number = row.number
+            jobs = row.jobs
+            duration = DurationPairProjection(row.duration)
+            shareOfJobTime = DurationPairProjection(row.shareOfJobTime)
+            slowest = row.slowest
+        }
+    }
+
+    var jobs: Int
+    var filters: AnalyticsFilterProjection
+    var steps: [Step]
+    var waits: [String: PoolWaitProjection]
+
+    init(_ summary: StepAnalyticsSummary, invocation: ControlInvocation) {
+        jobs = summary.jobs
+        filters = AnalyticsFilterProjection(invocation)
+        steps = summary.steps.map(Step.init)
+        waits = Dictionary(uniqueKeysWithValues: summary.waits.map { ($0.pool, PoolWaitProjection($0)) })
+    }
+}
+
+struct TestAnalyticsProjection: Encodable {
+    struct Failure: Encodable {
+        var name: String
+        var failures: Int
+        var jobs: Int
+
+        init(_ row: TestFailureRow) {
+            name = row.name
+            failures = row.failures
+            jobs = row.jobs
+        }
+    }
+
+    struct Slow: Encodable {
+        var name: String
+        var duration: DurationPairProjection
+        var runs: Int
+
+        init(_ row: SlowTestRow) {
+            name = row.name
+            duration = DurationPairProjection(row.duration)
+            runs = row.runs
+        }
+    }
+
+    var jobs: Int
+    var jobsWithTestData: Int
+    var jobsWithoutTestData: Int
+    var filters: AnalyticsFilterProjection
+    var total: Int
+    var passed: Int
+    var failed: Int
+    var skipped: Int
+    var failures: [Failure]
+    var repeatedlyFailing: [Failure]
+    var slowest: [Slow]
+    var waits: [String: PoolWaitProjection]
+
+    init(_ summary: TestAnalyticsSummary, invocation: ControlInvocation) {
+        jobs = summary.jobs
+        jobsWithTestData = summary.jobsWithTestData
+        jobsWithoutTestData = summary.jobsWithoutTestData
+        filters = AnalyticsFilterProjection(invocation)
+        total = summary.total
+        passed = summary.passed
+        failed = summary.failed
+        skipped = summary.skipped
+        failures = summary.failures.map(Failure.init)
+        repeatedlyFailing = summary.repeatedlyFailing.map(Failure.init)
+        slowest = summary.slowest.map(Slow.init)
+        waits = Dictionary(uniqueKeysWithValues: summary.waits.map { ($0.pool, PoolWaitProjection($0)) })
     }
 }

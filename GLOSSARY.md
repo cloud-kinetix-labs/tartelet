@@ -221,7 +221,7 @@ The local record of fleet lifecycle events and imported GitHub job attempts, kep
 _Avoid_: audit log, metrics, Actions log
 
 **Job Record**:
-One attempt of one GitHub job a pool could take. It keeps timing and routing only: no job name, steps, output, commit, or credentials. A re-run is a new job ID.
+One attempt of one GitHub job a pool could take. It keeps timing, routing, the job name, step timings, and a JUnit summary when import found a test-report artifact. It keeps no output, commit, command arguments, or credentials. A job without a JUnit artifact is marked as having no test data. A re-run is a new job ID.
 _Avoid_: build, workflow run (when one job attempt is meant)
 
 **Pool Routing**:
@@ -248,6 +248,10 @@ _Avoid_: wizard, optimizer
 **Resource Telemetry**:
 Continuous samples of host and runner-VM CPU, memory, swap, disk I/O and network I/O, kept beside **Job History** for 28 days. `tartelet analytics job` and `tartelet analytics host` read those samples and change nothing. A metric that could not be read is unavailable, never zero.
 _Avoid_: metrics dump, APM, profiler
+
+**Wait Decomposition**:
+The split of one job's delay into upstream workflow dependency wait, runner-pool queue wait, and VM clone, boot and readiness overhead. `tartelet analytics steps` and `tartelet analytics tests` report totals and p50/p90 per pool. A part that cannot be determined is unknown, with a reason.
+_Avoid_: latency budget, queue time (when the three-part split is meant)
 
 ## Control plane
 

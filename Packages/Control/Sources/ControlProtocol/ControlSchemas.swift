@@ -84,7 +84,9 @@ enum ControlSchemas {
         "allocation check": allocationCheck,
         "allocation apply": allocationApply,
         "analytics job": analyticsJob,
-        "analytics host": analyticsHost
+        "analytics host": analyticsHost,
+        "analytics steps": analyticsSteps,
+        "analytics tests": analyticsTests
     ]
 
     static let mcpServe = ControlJSONSchema.object(
