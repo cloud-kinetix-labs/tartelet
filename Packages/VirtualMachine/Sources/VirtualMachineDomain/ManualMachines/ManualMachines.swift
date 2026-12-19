@@ -18,6 +18,8 @@ public protocol ManualMachineHost: AnyObject, Sendable {
     /// Runs a command inside the guest through Tart's agent and waits for it to end, for at most the command's timeout.
     /// The command runs as given, never through a shell. Throws `GuestCommandError` when it did not run or had no answer.
     func exec(_ id: ManualMachineID, _ command: GuestCommand) async throws -> GuestCommandResult
+    /// The guest's current IP address, as Tart reports it. Throws when Tart has no address yet.
+    func ipAddress(of id: ManualMachineID) async throws -> String
     /// What the file system says the library is, so two spellings of one folder (a symlink, a firmlink) share a value.
     /// Nil when it cannot be read in time. The read can block on a volume, so it never runs on the main actor.
     func libraryIdentity(of library: String) async -> String?
@@ -98,7 +100,7 @@ public final class ManualMachines {
     let reservedNames: () -> Set<String>
     let shutdownTimeout: Duration
     let startTimeout: Duration
-    let pollInterval: Duration
+    public let pollInterval: Duration
     let launcherHost: LauncherHost?
     let launcherStore: LauncherMachineStore?
     let protectionStore: ManualMachineProtectionStore?

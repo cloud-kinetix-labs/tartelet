@@ -92,8 +92,24 @@ final class MCPBinaryHarness: @unchecked Sendable {
     func stop() {
         stdin?.closeFile()
         stdin = nil
-        if let process, process.isRunning {
-            process.terminate()
+        stdout?.closeFile()
+        stderr?.closeFile()
+        if let process {
+            let pid = process.processIdentifier
+            let deadline = Date().addingTimeInterval(2)
+            while process.isRunning, Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            if process.isRunning {
+                process.terminate()
+            }
+            let killDeadline = Date().addingTimeInterval(1)
+            while process.isRunning, Date() < killDeadline {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            if process.isRunning {
+                kill(pid, SIGKILL)
+            }
             process.waitUntilExit()
         }
         process = nil
