@@ -255,19 +255,30 @@ final class World {
     var editorStarted = false
     /// Called before each settings key is written; a throw restores the previous settings.
     var settingsWriteHook: ((Int) throws -> Void)?
-    private(set) lazy var slots = SlotController(
-        store: FileSlotStore(directory: slotsFolder), manualMachines: manualMachines,
-        macOSGuests: { [weak self] in self?.macOSGuests() },
-        ownPoolSeats: { [weak self] in
-            guard let self else {
-                return 0
-            }
-            let started = self.pools.fleet(.macOS).isStarted
-                ? self.settings[pool: .macOS, \.numberOfVirtualMachines] : 0
-            return max(self.ownPoolSeats, started)
-        },
-        now: { [weak self] in self?.clock ?? .distantPast }, retryAfter: slotRetryAfter
-    )
+    private(set) lazy var slots: SlotController = {
+        let controller = SlotController(
+            store: FileSlotStore(directory: slotsFolder), manualMachines: manualMachines,
+            macOSGuests: { [weak self] in self?.macOSGuests() },
+            ownPoolSeats: { [weak self] in
+                guard let self else {
+                    return 0
+                }
+                let started = self.pools.fleet(.macOS).isStarted
+                    ? self.settings[pool: .macOS, \.numberOfVirtualMachines] : 0
+                return max(self.ownPoolSeats, started)
+            },
+            now: { [weak self] in self?.clock ?? .distantPast }, retryAfter: slotRetryAfter
+        )
+        controller.onRestart = { [weak self] attempt in
+            self?.service.emit("slotsRoleRestart", data: [
+                "name": attempt.name,
+                "attempt": String(attempt.attempt),
+                "limit": String(attempt.limit),
+                "outcome": attempt.outcome
+            ])
+        }
+        return controller
+    }()
     private(set) lazy var keepAwake = KeepAwakeController(
         settings: settings, pools: pools, manualMachines: manualMachines, slots: slots
     )
@@ -330,7 +341,7 @@ final class World {
             selectedLibrary: { library }, reservedNames: { [] },
             shutdownTimeout: .milliseconds(30), startTimeout: .milliseconds(30), pollInterval: .milliseconds(1),
             launcherHost: launcher, launcherStore: launcherStore, protectionStore: protectionStore,
-            statusTimeout: .milliseconds(30)
+            statusTimeout: .milliseconds(30), launcherSettle: .milliseconds(10)
         )
         let settingsForRouting = settings
         let historyBacking: JobHistoryStore = historyDirectory.map { directory in

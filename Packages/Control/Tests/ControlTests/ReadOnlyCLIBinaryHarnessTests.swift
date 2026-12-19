@@ -341,6 +341,7 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["vm", "launcher", "qa-1", "--cpus", "2"],
         ["slots", "role", "add", "linux-1"],
         ["slots", "role", "remove", "qa-1"],
+        ["slots", "role", "restart", "qa-1", "--on"],
         ["slots", "set", "--pool", "1"],
         ["slots", "switch", "pool", "qa-1"],
         ["slots", "drain"],

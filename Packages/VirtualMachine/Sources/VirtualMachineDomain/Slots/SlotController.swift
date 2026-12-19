@@ -5,6 +5,10 @@ import Foundation
 @MainActor
 public final class SlotController {
     public static let reservedNames: Set<String> = ["pool", "off"]
+    /// How long to wait after an unexpected stop, and between restart attempts.
+    public static let restartBackoff: TimeInterval = 60
+    /// How many times a role is started again after unexpected stops before `slots` reports it blocked.
+    public static let restartLimit = 3
 
     let store: SlotStore
     let manualMachines: ManualMachines
@@ -12,10 +16,17 @@ public final class SlotController {
     private let ownPoolSeats: @MainActor () -> Int
     let now: @MainActor () -> Date
     private let planSaved: @MainActor () -> Void
-    private let seats: Int
+    let seats: Int
     let retryAfter: TimeInterval
+    let restartBackoff: TimeInterval
+    let restartLimit: Int
+    public var onRestart: (@MainActor (SlotRestartAttempt) -> Void)?
     var failures: [String: SlotFailure] = [:]
     var failuresGeneration = 0
+    var lastRoleStates: [String: SlotRoleState] = [:]
+    var requestedStops: Set<String> = []
+    var restarts: [String: SlotRestartState] = [:]
+    var sawRoleStates = false
     private var isTicking = false
     private var tickAgain = false
 
@@ -27,7 +38,10 @@ public final class SlotController {
         now: @escaping @MainActor () -> Date = Date.init,
         planSaved: @escaping @MainActor () -> Void = {},
         seats: Int = SlotPlanner.macOSSeats,
-        retryAfter: TimeInterval = 60
+        retryAfter: TimeInterval = 60,
+        restartBackoff: TimeInterval = 60,
+        restartLimit: Int = 3,
+        onRestart: (@MainActor (SlotRestartAttempt) -> Void)? = nil
     ) {
         self.store = store
         self.manualMachines = manualMachines
@@ -37,6 +51,15 @@ public final class SlotController {
         self.planSaved = planSaved
         self.seats = seats
         self.retryAfter = retryAfter
+        self.restartBackoff = restartBackoff
+        self.restartLimit = restartLimit
+        self.onRestart = onRestart
+        manualMachines.onShutdownRequested = { [weak self] id in
+            self?.noteStopRequested(id.name)
+        }
+        manualMachines.onShutdownRefused = { [weak self] id in
+            self?.noteStopRefused(id.name)
+        }
     }
 
     /// The plan in force, without refreshing VMs. Nil when no plan has been saved.
@@ -89,6 +112,8 @@ public final class SlotController {
             directory: store.directory, config: config, plan: plan, inventory: inventory, machines: machines, now: now()
         )
         observation.hidden = manualMachines.hiddenByLauncher
+        noteRoleStates(observation)
+        observation.restarts = restarts
         observation.assessment = assessment(of: observation)
         return observation
     }
@@ -240,9 +265,40 @@ public final class SlotController {
                 throw SlotError(.roleInUse, "The plan gives \(name) a seat. Switch it off first, for example `tartelet slots switch \(name) pool`.")
             }
             config.roles.removeAll { $0.name == name }
+            config.restart.removeAll { $0 == name }
         }
         observation.machines[name] = nil
+        restarts[name] = nil
+        lastRoleStates[name] = nil
+        requestedStops.remove(name)
         observation.dryRun = dryRun
+        return observation
+    }
+
+    /// Turns restarting after an unexpected stop on or off for one role. Off by default.
+    public func setRestart(
+        _ name: String, enabled: Bool, dryRun: Bool, ifGeneration: Int? = nil
+    ) async throws -> SlotObservation {
+        var observation = try await observe()
+        try requireGeneration(ifGeneration)
+        guard observation.config.roles.contains(where: { $0.name == name }) else {
+            throw SlotError(.notFound, "No role is named \(name). `tartelet slots roles` lists them.")
+        }
+        observation.config = try updateConfig(dryRun: dryRun) { config in
+            if enabled {
+                if !config.restart.contains(name) {
+                    config.restart.append(name)
+                }
+            } else {
+                config.restart.removeAll { $0 == name }
+            }
+        }
+        if !dryRun, !enabled {
+            restarts[name] = nil
+        }
+        observation.restarts = restarts
+        observation.dryRun = dryRun
+        observation.assessment = assessment(of: observation)
         return observation
     }
 
@@ -286,6 +342,7 @@ public final class SlotController {
         repeat {
             tickAgain = false
             await carryOut()
+            await restartUnexpectedStops()
         } while tickAgain
     }
 
@@ -351,7 +408,12 @@ private extension SlotController {
             return nil
         }
         var assessment = SlotPlanner.assess(plan, observation.inventory, now: observation.now)
-        if observation.isCarriedOut, assessment.state != .settled {
+        let restarting = restarts.keys.contains { plan.vms.contains($0) }
+        if observation.isCarriedOut, restarting {
+            assessment.state = .settled
+            assessment.steps = []
+            assessment.blocked = []
+        } else if observation.isCarriedOut, assessment.state != .settled {
             let changes = assessment.steps.compactMap { step in step.vm.map { "\(step.action.rawValue) \($0)" } }
                 + assessment.blocked.map(\.message)
             assessment.notes.append(
@@ -362,7 +424,7 @@ private extension SlotController {
             assessment.steps = []
             assessment.blocked = []
         }
-        return assessment
+        return overlayRestarts(assessment, observation)
     }
 
     func currentSplit(_ observation: SlotObservation) throws -> SlotSplit {

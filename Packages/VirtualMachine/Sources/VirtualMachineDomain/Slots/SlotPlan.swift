@@ -70,10 +70,26 @@ public struct SlotsConfig: Codable, Equatable, Sendable {
     public var roles: [ManualMachineID] = []
     public var presets: [SlotPreset] = []
     /// The newest generation that reached its plan. The app acts on a generation only until it settles, so a VM the
-    /// operator stops or starts by hand afterwards is left as it is until the next write.
+    /// operator stops or starts by hand afterwards is left as it is until the next write, unless that role's restart
+    /// setting is on and the role stopped unexpectedly while the plan still gave it a seat.
     public var settledGeneration = 0
+    /// Role names whose unexpected stop is restarted while the plan still gives them a seat. Off unless named here.
+    public var restart: [String] = []
 
     public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case schema, roles, presets, settledGeneration, restart
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try container.decodeIfPresent(Int.self, forKey: .schema) ?? 1
+        roles = try container.decodeIfPresent([ManualMachineID].self, forKey: .roles) ?? []
+        presets = try container.decodeIfPresent([SlotPreset].self, forKey: .presets) ?? []
+        settledGeneration = try container.decodeIfPresent(Int.self, forKey: .settledGeneration) ?? 0
+        restart = try container.decodeIfPresent([String].self, forKey: .restart) ?? []
+    }
 }
 
 /// `Slots/external-pool.json`: written only by the external pool.

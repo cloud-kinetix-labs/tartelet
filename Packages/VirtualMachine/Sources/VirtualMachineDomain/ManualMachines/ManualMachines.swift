@@ -90,6 +90,10 @@ public final class ManualMachines {
     }
 
     public let selectedLibrary: () -> String
+    /// Called when Tartelet asks a manual VM to shut down, so slots can tell that stop from a guest that stopped on its own.
+    public var onShutdownRequested: (@MainActor (ManualMachineID) -> Void)?
+    /// Called when that shutdown request is refused, so a later unexpected stop can still be restarted.
+    public var onShutdownRefused: (@MainActor (ManualMachineID) -> Void)?
     /// Runner template and clone names the selected library must not reuse.
     public var reservedTemplateNames: Set<String> {
         reservedNames()
@@ -329,12 +333,19 @@ public final class ManualMachines {
     @discardableResult
     public func requestShutdown(_ id: ManualMachineID) async throws -> ManualShutdownOutcome {
         try requireAvailable(.shutDown, id)
+        onShutdownRequested?(id)
         if let launcher = launcher(id) {
-            return try await stopLauncher(launcher)
+            do {
+                return try await stopLauncher(launcher)
+            } catch {
+                onShutdownRefused?(id)
+                throw error
+            }
         }
         do {
             try await host.requestShutdown(id, os: machine(id)?.spec?.os)
         } catch {
+            onShutdownRefused?(id)
             throw ManualMachineError.shutdownNotAccepted(error.localizedDescription)
         }
         transitions[id] = .stopping

@@ -41,6 +41,14 @@ final class DaemonDelegate: NSObject, NSApplicationDelegate {
             }
             Composers.telemetryRecorder.start()
         }
+        Composers.slotController.onRestart = { attempt in
+            Composers.controlService.emit("slotsRoleRestart", data: [
+                "name": attempt.name,
+                "attempt": String(attempt.attempt),
+                "limit": String(attempt.limit),
+                "outcome": attempt.outcome
+            ])
+        }
         Composers.keepAwake.start()
         try? LaunchAtLoginInstaller.apply(Composers.settingsStore.launchAtLogin)
         beginObservingLaunchAtLogin()

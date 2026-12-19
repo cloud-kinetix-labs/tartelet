@@ -166,7 +166,7 @@ private extension ControlCompletion {
             return ["off", "pool"] + names.roles
         case "NAME":
             switch command.words {
-            case ["slots", "role", "remove"]:
+            case ["slots", "role", "remove"], ["slots", "role", "restart"]:
                 return names.roles
             case ["slots", "preset", "save"], ["slots", "preset", "remove"]:
                 return names.presets
