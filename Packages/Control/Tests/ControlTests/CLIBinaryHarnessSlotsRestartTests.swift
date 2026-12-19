@@ -397,6 +397,27 @@ final class CLIBinaryHarnessSlotsRestartTests: XCTestCase {
 
 @MainActor
 extension CLIBinaryHarnessSlotsRestartTests {
+    func testAPendingRestartDoesNotHideAnotherRoleThatStoppedOnItsOwn() async throws {
+        let (rig, harness) = try await started()
+        try await prepareRoles(harness)
+        _ = try await run(harness, ["slots", "role", "restart", "qa-1", "--on"])
+        let set = try await run(harness, ["slots", "set", "--pool", "0", "--vm", "qa-1", "--vm", "ci-mac"])
+        XCTAssertEqual(set.exit, 0, set.stdoutText)
+        try rig.poolApplies(running: 0)
+        for _ in 0 ..< 3 {
+            await rig.world.slots.tick()
+        }
+        try await observeRunning(rig)
+
+        crashQA(rig)
+        crashCIMac(rig)
+        await rig.world.slots.tick()
+        let status = try await run(harness, ["slots"])
+        let notes = (status.result["notes"] as? [String] ?? []).joined(separator: " ")
+        XCTAssertTrue(notes.contains("start ci-mac"), "ci-mac has no restart setting, so its stop is still reported: \(status.stdoutText)")
+        XCTAssertFalse(notes.contains("start qa-1"), "qa-1 is covered by its pending restart: \(notes)")
+    }
+
     func testAGuestThatBootsAndCrashesAgainStopsAtTheRetryLimitAndSlotsReportsBlocked() async throws {
         let (rig, harness) = try await started()
         try await settleRunnerPlusQA(rig, harness)

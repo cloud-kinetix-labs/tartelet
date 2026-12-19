@@ -435,18 +435,18 @@ private extension SlotController {
             return nil
         }
         var assessment = SlotPlanner.assess(plan, observation.inventory, now: observation.now)
-        let restarting = restarts.keys.contains { plan.vms.contains($0) }
-        if observation.isCarriedOut, restarting {
-            assessment.state = .settled
-            assessment.steps = []
-            assessment.blocked = []
-        } else if observation.isCarriedOut, assessment.state != .settled {
-            let changes = assessment.steps.compactMap { step in step.vm.map { "\(step.action.rawValue) \($0)" } }
-                + assessment.blocked.map(\.message)
-            assessment.notes.append(
-                "Generation \(plan.generation) settled and is not acted on again. Since then it would need: "
-                    + changes.joined(separator: "; ") + ". Write the plan again to apply it."
-            )
+        // A role with a restart pending is reported through that restart, so only the other roles' changes are drift.
+        let restarting = Set(restarts.keys).intersection(plan.vms)
+        if observation.isCarriedOut, !restarting.isEmpty || assessment.state != .settled {
+            let steps = assessment.steps.filter { !restarting.contains($0.vm ?? "") }
+            let blocked = assessment.blocked.filter { !restarting.contains($0.vm ?? "") }
+            let changes = steps.compactMap { step in step.vm.map { "\(step.action.rawValue) \($0)" } } + blocked.map(\.message)
+            if !changes.isEmpty {
+                assessment.notes.append(
+                    "Generation \(plan.generation) settled and is not acted on again. Since then it would need: "
+                        + changes.joined(separator: "; ") + ". Write the plan again to apply it."
+                )
+            }
             assessment.state = .settled
             assessment.steps = []
             assessment.blocked = []
