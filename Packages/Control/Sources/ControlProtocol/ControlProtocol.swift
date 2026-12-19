@@ -17,6 +17,8 @@ public struct ControlRequest: Codable, Equatable, Sendable {
     public var standardInput: Data
     /// Who connected. Filled by the control server from the socket; never encoded on the request line.
     public var caller: ControlCaller?
+    /// True when the caller is a named local user granted read-only access. Filled by the control server; never encoded.
+    public var readOnly: Bool
 
     public init(argv: [String], protocol: Int = Self.currentProtocol) {
         self.init(argv: argv, readsStandardInput: false, protocol: `protocol`)
@@ -28,6 +30,7 @@ public struct ControlRequest: Codable, Equatable, Sendable {
         self.readsStandardInput = readsStandardInput
         standardInput = Data()
         caller = nil
+        readOnly = false
     }
 
     enum CodingKeys: String, CodingKey {
@@ -43,6 +46,7 @@ public struct ControlRequest: Codable, Equatable, Sendable {
         readsStandardInput = try container.decodeIfPresent(Bool.self, forKey: .readsStandardInput) ?? false
         standardInput = Data()
         caller = nil
+        readOnly = false
     }
 
     /// A request that reads no input is encoded as it always was, so an older app reads it unchanged.
@@ -99,7 +103,7 @@ public enum ControlExit: Int32, CaseIterable, Sendable {
         case .timedOut:
             "the app did not answer in time"
         case .forbidden:
-            "the socket belongs to another user"
+            "the socket belongs to another user, the caller has no grant, or a read-only caller asked for a write"
         case .unreachableHost:
             "the Mac named by --host could not be reached over ssh"
         }

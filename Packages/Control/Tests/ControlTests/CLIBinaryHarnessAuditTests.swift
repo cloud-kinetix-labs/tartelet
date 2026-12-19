@@ -248,6 +248,50 @@ final class CLIBinaryHarnessAuditTests: XCTestCase {
         XCTAssertEqual(survived.compactMap { ($0["arguments"] as? [String])?.last }, ["4", "5", "6"])
     }
 
+    func testReadOnlyRefusedWritesAreRecorded() async throws {
+        let binary = try CLIBinaryHarness.requireBinary()
+        let (rig, harness) = try await started()
+        let granted = try await run(harness, ["settings", "set", "control.readOnlyUsers", "nobody"])
+        XCTAssertEqual(granted.exit, 0, granted.stdoutText)
+
+        rig.stopServer()
+        let world = rig.world
+        let suiteName = world.suiteName
+        let nobody = getpwnam("nobody")!.pointee.pw_uid
+        let server = ControlServer(
+            socketPath: rig.socket, logger: rig.logs, peerUID: { _ in nobody },
+            readOnlyAccess: { caller in
+                ControlAccess.isGranted(caller, names: ControlAccess.savedNames(suiteName: suiteName))
+            },
+            sharesSocket: {
+                !ControlAccess.names(in: ControlAccess.savedNames(suiteName: suiteName)).isEmpty
+            },
+            stream: { request, write in await world.service.stream(request, write: write) },
+            handle: { request in await world.service.handle(request) }
+        )
+        XCTAssertEqual(server.start(), .listening)
+        defer {
+            server.stop()
+            unlink(rig.socket)
+        }
+
+        let refused = try await run(harness, ["settings", "set", "cpuOvercommit", "2"])
+        XCTAssertEqual(refused.exit, 77, refused.stdoutText)
+        XCTAssertEqual(refused.code, "readOnly")
+
+        server.stop()
+        unlink(rig.socket)
+        rig.startServer()
+        let audit = try await run(harness, ["audit"])
+        XCTAssertEqual(audit.exit, 0, audit.stdoutText)
+        let recorded = try entries(audit)
+        let refusedWrite = try XCTUnwrap(recorded.last { $0["command"] as? String == "settings set" && $0["outcome"] as? String == "refused" })
+        XCTAssertEqual(refusedWrite["errorCode"] as? String, "readOnly")
+        let caller = try XCTUnwrap(refusedWrite["caller"] as? [String: Any])
+        XCTAssertEqual(caller["uid"] as? Int, Int(nobody))
+        XCTAssertEqual(caller["name"] as? String, "tartelet")
+    }
+
     func testAuditExits69WhenTheAppIsClosedAndSchemaDescribesIt() async throws {
         let binary = try CLIBinaryHarness.requireBinary()
         let missing = CLIBinaryHarness(binary: binary, socketPath: "/tmp/tt-aud-missing-\(UUID().uuidString.prefix(8)).sock")

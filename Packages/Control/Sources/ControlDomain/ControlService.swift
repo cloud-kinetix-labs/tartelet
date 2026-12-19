@@ -74,7 +74,19 @@ public final class ControlService<Store: SettingsStore> {
 
     public func handle(_ request: ControlRequest) async -> Data {
         let matched = ControlCommands.match(request.argv)?.command
-        let generationBefore = await planGeneration(for: matched)
+        if request.readOnly, let matched, matched.writes {
+            let generation = planGeneration(for: matched)
+            let reply = ControlJSON.failure(
+                .forbidden, code: "readOnly",
+                message: "The caller is granted read-only access and asked for a write. Nothing was changed.",
+                app: app
+            )
+            await recordWrite(
+                request: request, command: matched, invocation: nil, reply: reply, generationBefore: generation
+            )
+            return reply
+        }
+        let generationBefore = planGeneration(for: matched)
         let invocation: ControlInvocation?
         let reply: Data
         do {
@@ -221,11 +233,11 @@ private extension ControlService {
         ControlJSON.line(ControlReply(app: app, result: result))
     }
 
-    func planGeneration(for command: ControlCommand?) async -> Int? {
+    func planGeneration(for command: ControlCommand?) -> Int? {
         guard command?.writes == true, command?.words.first == "slots", let slots else {
             return nil
         }
-        return (try? await slots.observe())?.plan?.generation ?? 0
+        return (try? slots.currentPlan())?.generation ?? 0
     }
 
     func recordWrite(
@@ -234,7 +246,7 @@ private extension ControlService {
         let object = (try? JSONSerialization.jsonObject(with: reply) as? [String: Any]) ?? [:]
         let ok = object["ok"] as? Bool == true
         let errorCode = ok ? nil : (object["error"] as? [String: Any])?["code"] as? String
-        let generationAfter = command.words.first == "slots" ? await planGeneration(for: command) : nil
+        let generationAfter = command.words.first == "slots" ? planGeneration(for: command) : nil
         let redactor = SecretRedactor(ssh: sshCredentialsStores, gitHub: gitHubCredentialsStore)
         let entry = AuditEntry(
             timestamp: Date(),
