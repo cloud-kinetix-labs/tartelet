@@ -9,7 +9,7 @@ struct LauncherClaim {
 /// VMs another tool starts and stops, driven through the commands saved for each.
 extension ManualMachines {
     /// Adds a VM that another tool starts and stops. Nothing is run: the commands are only saved.
-    public func addLauncher(_ machine: LauncherMachine) async throws {
+    public func addLauncher(_ machine: LauncherMachine, dryRun: Bool = false) async throws {
         try requireWritableStore()
         guard launcherHost != nil, launcherStore != nil else {
             throw ManualMachineError.unavailable("This build cannot run launcher commands")
@@ -17,9 +17,42 @@ extension ManualMachines {
         if let problem = machine.problem(existing: Set(launchers.map(\.name)), reserved: reservedNames()) {
             throw ManualMachineError.invalidName(problem)
         }
+        guard !dryRun else {
+            return
+        }
         launchers.append(machine)
         persistLaunchers()
         await readStates()
+    }
+
+    /// Replaces the saved commands and size of a launcher VM already on the list. The name stays the same.
+    public func updateLauncher(_ machine: LauncherMachine, dryRun: Bool = false) async throws {
+        try requireWritableStore()
+        guard launcherHost != nil, launcherStore != nil else {
+            throw ManualMachineError.unavailable("This build cannot run launcher commands")
+        }
+        guard let index = launchers.firstIndex(where: { $0.name == machine.name }) else {
+            throw ManualMachineError.unavailable("No launcher VM is named \(machine.name)")
+        }
+        let others = Set(launchers.map(\.name).filter { $0 != machine.name })
+        if let problem = machine.problem(existing: others, reserved: reservedNames()) {
+            throw ManualMachineError.invalidName(problem)
+        }
+        guard !dryRun else {
+            return
+        }
+        launchers[index] = machine
+        persistLaunchers()
+        await readStates()
+    }
+
+    public func launcherNamed(_ name: String) -> LauncherMachine? {
+        launchers.first { $0.name == name }
+    }
+
+    /// The launcher VM whose guest name, or else its own name, is `name`.
+    public func launcherClaiming(_ name: String) -> LauncherMachine? {
+        launchers.first { $0.tartGuestName == name || $0.name == name }
     }
 
     func launcher(_ id: ManualMachineID) -> LauncherMachine? {

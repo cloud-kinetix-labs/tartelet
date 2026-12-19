@@ -88,6 +88,10 @@ public final class ManualMachines {
     }
 
     public let selectedLibrary: () -> String
+    /// Runner template and clone names the selected library must not reuse.
+    public var reservedTemplateNames: Set<String> {
+        reservedNames()
+    }
     let host: ManualMachineHost
     private let store: ManualMachineStore
     let admission: ManualMachineAdmission
@@ -97,9 +101,11 @@ public final class ManualMachines {
     let pollInterval: Duration
     let launcherHost: LauncherHost?
     let launcherStore: LauncherMachineStore?
+    let protectionStore: ManualMachineProtectionStore?
     let statusTimeout: Duration
     let launcherSettle: Duration
     var launchers: [LauncherMachine] = []
+    var protectedNames: Set<String> = []
     /// Every guest outside Tart the last refresh found, before launcher VMs claim theirs.
     var runningOtherGuests: [RunningGuest] = []
     /// The running guest each launcher VM owns; see `claimGuests`.
@@ -128,6 +134,7 @@ public final class ManualMachines {
         pollInterval: Duration = .seconds(2),
         launcherHost: LauncherHost? = nil,
         launcherStore: LauncherMachineStore? = nil,
+        protectionStore: ManualMachineProtectionStore? = nil,
         statusTimeout: Duration = .seconds(15),
         launcherSettle: Duration = .seconds(30)
     ) {
@@ -141,6 +148,7 @@ public final class ManualMachines {
         self.pollInterval = pollInterval
         self.launcherHost = launcherHost
         self.launcherStore = launcherStore
+        self.protectionStore = protectionStore
         self.statusTimeout = statusTimeout
         self.launcherSettle = launcherSettle
         do {
@@ -155,6 +163,7 @@ public final class ManualMachines {
             storeProblem = "The saved launcher VMs could not be read (\(error.localizedDescription)). "
                 + "They are left as they are and nothing is saved until they are fixed."
         }
+        loadProtection()
     }
 
     public func machine(_ id: ManualMachineID) -> ManualMachine? {
@@ -205,7 +214,7 @@ public final class ManualMachines {
         return states.filter { $0.value == .stopped && sourceProblem($0.key) == nil }.keys.sorted()
     }
 
-    public func addReference(library: String, name: String) async throws {
+    public func addReference(library: String, name: String, dryRun: Bool = false) async throws {
         try requireWritableStore()
         if launchers.contains(where: { $0.tartGuestName == name }) {
             throw ManualMachineError.unavailable("\(name) is the Tart machine of a launcher VM and is shown on that VM's row")
@@ -219,11 +228,14 @@ public final class ManualMachines {
         guard !mayBeSelectedLibrary(id.library) || !isRunnerClone(name) && !reservedNames().contains(name) else {
             throw ManualMachineError.invalidName("\(name) is a runner template or runner clone name")
         }
+        guard !dryRun else {
+            return
+        }
         try await adopt(ManualMachineReference(id: id, ownership: .external))
     }
 
     /// Clones a stopped machine of the selected library into a new stopped machine. The source is only read.
-    public func createCopy(of source: String, named name: String) async throws {
+    public func createCopy(of source: String, named name: String, dryRun: Bool = false) async throws {
         try requireWritableStore()
         let library = ManualMachineID.standardized(selectedLibrary())
         let states = try await host.machines(inLibrary: library)
@@ -235,6 +247,9 @@ public final class ManualMachines {
         }
         if let problem = ManualMachineName.problem(name, existing: Set(states.keys), reserved: reservedNames()) {
             throw ManualMachineError.invalidName(problem)
+        }
+        guard !dryRun else {
+            return
         }
         let id = ManualMachineID(library: library, name: name)
         try await host.clone(source, as: id)
@@ -333,7 +348,11 @@ public final class ManualMachines {
     }
 
     /// Forgets the reference. The machine, its disk and its controller are left exactly as they are.
+    /// A protected name is left on the list.
     public func remove(_ id: ManualMachineID) {
+        guard !isProtected(id.name) else {
+            return
+        }
         if id.isLauncher {
             launchers.removeAll { $0.id == id }
             machines.removeAll { $0.id == id }
@@ -411,7 +430,8 @@ extension ManualMachines {
             let spec = state == .missing || state == .libraryUnavailable ? previous : (try? await host.spec(of: id)) ?? previous
             result.append(ManualMachine(
                 id: id, ownership: reference.ownership, state: state, spec: spec,
-                isInSelectedLibrary: isSameLibrary(id.library, selectedLibrary())
+                isInSelectedLibrary: isSameLibrary(id.library, selectedLibrary()),
+                isProtected: protectedNames.contains(id.name)
             ))
         }
         if !gone.isEmpty {
@@ -433,7 +453,8 @@ extension ManualMachines {
             let state = transitions[launcher.id] ?? launcherStates[launcher.id] ?? .unknown("not read yet")
             let spec = launcherGuests[launcher.id]?.spec ?? launcher.spec
             result.append(ManualMachine(
-                id: launcher.id, ownership: .launcher, state: state, spec: spec, isInSelectedLibrary: true
+                id: launcher.id, ownership: .launcher, state: state, spec: spec, isInSelectedLibrary: true,
+                isProtected: protectedNames.contains(launcher.name)
             ))
         }
         machines = result.sorted { $0.id < $1.id }

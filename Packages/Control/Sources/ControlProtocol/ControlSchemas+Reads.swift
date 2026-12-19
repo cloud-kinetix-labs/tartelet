@@ -179,11 +179,12 @@ extension ControlSchemas {
             "state": .string(),
             "stateDetail": .string(),
             "inSelectedLibrary": .bool(),
+            "protected": .bool(),
             "spec": .spec,
             "available": .array(.string(enum: ["open", "start", "shutDown"])),
             "unavailable": .dictionary(.string())
         ],
-        required: ["name", "ownership", "state", "inSelectedLibrary", "available", "unavailable"]
+        required: ["name", "ownership", "state", "inSelectedLibrary", "protected", "available", "unavailable"]
     )
 
     static let listedGuest = ControlJSONSchema.object(

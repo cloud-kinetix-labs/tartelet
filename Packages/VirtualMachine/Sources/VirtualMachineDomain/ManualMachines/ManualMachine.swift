@@ -98,13 +98,19 @@ public struct ManualMachine: Identifiable, Equatable, Sendable {
     public var spec: GuestSpec?
     /// True when the machine's library is not the one Tartelet clones runners into.
     public var isInSelectedLibrary: Bool
+    /// True when `vm protect` has marked this name, so `vm remove` refuses it.
+    public var isProtected: Bool
 
-    public init(id: ManualMachineID, ownership: ManualMachineOwnership, state: ManualMachineState, spec: GuestSpec?, isInSelectedLibrary: Bool) {
+    public init(
+        id: ManualMachineID, ownership: ManualMachineOwnership, state: ManualMachineState, spec: GuestSpec?,
+        isInSelectedLibrary: Bool, isProtected: Bool = false
+    ) {
         self.id = id
         self.ownership = ownership
         self.state = state
         self.spec = spec
         self.isInSelectedLibrary = isInSelectedLibrary
+        self.isProtected = isProtected
     }
 
     private static let launcherWindowReason = "Its own app shows its window; Tartelet cannot bring it forward"

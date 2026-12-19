@@ -1,0 +1,377 @@
+import ControlProtocol
+import Foundation
+import SettingsDomain
+import VirtualMachineDomain
+
+/// `tartelet vm add|copy|remove|protect|launcher`: the same ManualMachines calls the Settings window uses.
+@MainActor
+struct VMCommands<Store: SettingsStore> {
+    let manualMachines: ManualMachines
+    let settingsStore: Store
+    let slots: SlotController?
+    let app: ControlAppInfo
+
+    func handle(_ invocation: ControlInvocation) async -> Data {
+        guard !Task.isCancelled else {
+            return cancelled()
+        }
+        await manualMachines.refresh()
+        guard !Task.isCancelled else {
+            return cancelled()
+        }
+        if let problem = manualMachines.storeProblem {
+            return failure(.internalError, code: "storeProblem", message: problem)
+        }
+        let dryRun = invocation.switches.contains("--dry-run")
+        do {
+            switch invocation.command.words {
+            case ["vm", "add"]:
+                return try await add(invocation, dryRun: dryRun)
+            case ["vm", "copy"]:
+                return try await copy(invocation, dryRun: dryRun)
+            case ["vm", "remove"]:
+                return try await remove(invocation.arguments[0], dryRun: dryRun)
+            case ["vm", "protect"]:
+                return try protect(invocation, dryRun: dryRun)
+            case ["vm", "launcher"]:
+                return try await launcher(invocation, dryRun: dryRun)
+            default:
+                return ControlJSON.failure(.usage, code: "usage", message: "\(invocation.command.name) is not answered by this app", app: app)
+            }
+        } catch let error as ManualMachineError {
+            return map(error)
+        } catch {
+            return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
+        }
+    }
+}
+
+private extension VMCommands {
+    func add(_ invocation: ControlInvocation, dryRun: Bool) async throws -> Data {
+        let name = invocation.arguments[0]
+        if invocation.switches.contains("--launcher") {
+            return try await addLauncher(name, invocation, dryRun: dryRun)
+        }
+        if invocation.strings["--start"] != nil || invocation.strings["--stop"] != nil || invocation.strings["--status"] != nil {
+            return usage("vm add needs --launcher to take --start, --stop or --status.")
+        }
+        if let launcher = manualMachines.launcherClaiming(name) {
+            return failure(
+                .refused, code: "hiddenByLauncher",
+                message: "\(name) is the Tart machine of launcher VM \(launcher.name) and is shown on that VM's row."
+            )
+        }
+        let library = invocation.strings["--library"]?.first ?? manualMachines.selectedLibrary()
+        let id = ManualMachineID(library: library, name: name)
+        if let existing = manualMachines.machines.first(where: { $0.id == id }) {
+            return reply(AddProjection(machine: listed(existing), alreadyPresent: true, dryRun: dryRun))
+        }
+        if manualMachines.machines.contains(where: { $0.id.name == name && $0.id != id }) {
+            return failure(.refused, code: "duplicate", message: "A manual VM named \(name) is already on the list.")
+        }
+        let listedNames: [String: TartMachineState]
+        do {
+            listedNames = try await manualMachines.machines(inLibrary: library)
+        } catch {
+            throw error
+        }
+        guard let tartState = listedNames[name] else {
+            return failure(.refused, code: "unknownMachine", message: "Tart lists no machine named \(name) in that library.")
+        }
+        if dryRun {
+            try await manualMachines.addReference(library: library, name: name, dryRun: true)
+            let selected = ManualMachineID(library: library, name: name).library
+                == ManualMachineID(library: manualMachines.selectedLibrary(), name: name).library
+            let preview = ManualMachine(
+                id: id, ownership: .external, state: previewState(tartState),
+                spec: nil, isInSelectedLibrary: selected,
+                isProtected: manualMachines.isProtected(name)
+            )
+            return reply(AddProjection(machine: listed(preview), alreadyPresent: false, dryRun: true))
+        }
+        try await manualMachines.addReference(library: library, name: name)
+        guard let machine = manualMachines.machine(id) ?? manualMachines.machines.first(where: { $0.id.name == name }) else {
+            return failure(.internalError, code: "internal", message: "\(name) was added but is not on the list.")
+        }
+        return reply(AddProjection(machine: listed(machine), alreadyPresent: false, dryRun: false))
+    }
+
+    func addLauncher(_ name: String, _ invocation: ControlInvocation, dryRun: Bool) async throws -> Data {
+        if invocation.strings["--library"] != nil {
+            return usage("vm add --launcher does not take --library.")
+        }
+        guard let start = invocation.strings["--start"]?.first,
+              let stop = invocation.strings["--stop"]?.first,
+              let status = invocation.strings["--status"]?.first else {
+            return usage("vm add --launcher needs --start, --stop and --status.")
+        }
+        let machine = LauncherMachine(
+            name: name,
+            startCommand: start,
+            stopCommand: stop,
+            statusCommand: status,
+            cpuCount: invocation.counts["--cpus"] ?? 4,
+            memoryBytes: UInt64(invocation.counts["--memory"] ?? 8) << 30,
+            guestName: invocation.strings["--guest-name"]?.first
+        )
+        if let existing = manualMachines.launcherNamed(name) {
+            if existing == machine {
+                await manualMachines.refresh()
+                guard let row = manualMachines.machine(existing.id) else {
+                    return failure(.internalError, code: "internal", message: "\(name) is saved but is not on the list.")
+                }
+                return reply(AddProjection(machine: listed(row), alreadyPresent: true, dryRun: dryRun))
+            }
+            return failure(.refused, code: "duplicate", message: "A launcher VM named \(name) is already on the list.")
+        }
+        if manualMachines.machines.contains(where: { $0.id.name == name }) {
+            return failure(.refused, code: "duplicate", message: "A manual VM named \(name) is already on the list.")
+        }
+        if let problem = machine.problem(existing: [], reserved: []) {
+            return failure(.refused, code: "invalidLauncher", message: problem)
+        }
+        if dryRun {
+            try await manualMachines.addLauncher(machine, dryRun: true)
+            let preview = ManualMachine(
+                id: machine.id, ownership: .launcher, state: .stopped, spec: machine.spec,
+                isInSelectedLibrary: false, isProtected: manualMachines.isProtected(name)
+            )
+            return reply(AddProjection(machine: listed(preview), alreadyPresent: false, dryRun: true))
+        }
+        try await manualMachines.addLauncher(machine)
+        guard let row = manualMachines.machine(machine.id) else {
+            return failure(.internalError, code: "internal", message: "\(name) was added but is not on the list.")
+        }
+        return reply(AddProjection(machine: listed(row), alreadyPresent: false, dryRun: false))
+    }
+
+    func copy(_ invocation: ControlInvocation, dryRun: Bool) async throws -> Data {
+        let source = invocation.arguments[0]
+        guard let named = invocation.strings["--as"]?.first else {
+            return usage("vm copy needs --as NAME. Usage: tartelet \(invocation.command.usage)")
+        }
+        try await manualMachines.createCopy(of: source, named: named, dryRun: dryRun)
+        return reply(CopyProjection(name: named, ownership: "persistentCopy", source: source, dryRun: dryRun))
+    }
+
+    func remove(_ name: String, dryRun: Bool) async throws -> Data {
+        if let launcher = manualMachines.launcherClaiming(name), launcher.name != name {
+            return failure(
+                .refused, code: "hiddenByLauncher",
+                message: "\(name) is the Tart machine of launcher VM \(launcher.name). Remove \(launcher.name) instead."
+            )
+        }
+        let matches = manualMachines.machines.filter { $0.id.name == name }
+        guard let machine = matches.first, matches.count == 1 else {
+            let message = matches.isEmpty
+                ? "No manual VM is named \(name). `tartelet vm list` shows them."
+                : "More than one manual VM is named \(name), so none was changed."
+            return failure(.usage, code: matches.isEmpty ? "notFound" : "ambiguous", message: message)
+        }
+        if let refusal = try removeRefusal(machine) {
+            return refusal
+        }
+        if !dryRun {
+            manualMachines.remove(machine.id)
+            await manualMachines.refresh()
+        }
+        return reply(RemoveProjection(name: name, ownership: machine.ownership.rawValue, files: "kept", dryRun: dryRun))
+    }
+
+    func protect(_ invocation: ControlInvocation, dryRun: Bool) throws -> Data {
+        let name = invocation.arguments[0]
+        let state = invocation.optionalArguments.first
+        if let state, state != "on", state != "off" {
+            return usage("vm protect STATE is on or off. Usage: tartelet \(invocation.command.usage)")
+        }
+        guard canProtect(name) else {
+            return failure(.usage, code: "notFound", message: "No manual VM, launcher VM or saved pool template is named \(name).")
+        }
+        let currently = manualMachines.isProtected(name)
+        let wanted: Bool
+        switch state {
+        case "on":
+            wanted = true
+        case "off":
+            wanted = false
+        default:
+            return reply(ProtectProjection(name: name, protected: currently, dryRun: false))
+        }
+        if !dryRun, wanted != currently {
+            try manualMachines.setProtected(name, wanted)
+        }
+        return reply(ProtectProjection(name: name, protected: dryRun ? wanted : manualMachines.isProtected(name), dryRun: dryRun))
+    }
+
+    func launcher(_ invocation: ControlInvocation, dryRun: Bool) async throws -> Data {
+        let name = invocation.arguments[0]
+        guard let existing = manualMachines.launcherNamed(name) else {
+            if manualMachines.machines.contains(where: { $0.id.name == name }) {
+                return failure(.refused, code: "notLauncher", message: "\(name) is a Tart machine, not a launcher VM.")
+            }
+            return failure(.usage, code: "notFound", message: "No launcher VM is named \(name).")
+        }
+        let changing = Self.launcherWouldChange(invocation)
+        var updated = existing
+        Self.applyLauncherFlags(invocation, to: &updated)
+        if changing {
+            if let problem = updated.problem(existing: [], reserved: []) {
+                return failure(.refused, code: "invalidLauncher", message: problem)
+            }
+            try await manualMachines.updateLauncher(updated, dryRun: dryRun)
+        }
+        let shown = changing ? updated : existing
+        return reply(LauncherProjection(shown, dryRun: dryRun))
+    }
+
+    func removeRefusal(_ machine: ManualMachine) throws -> Data? {
+        if machine.isProtected || manualMachines.isProtected(machine.id.name) {
+            return failure(
+                .refused, code: "protected",
+                message: "\(machine.id.name) is protected. Run `tartelet vm protect \(machine.id.name) off` before removing it."
+            )
+        }
+        if let plan = try slots?.currentPlan(), plan.vms.contains(machine.id.name) {
+            return failure(
+                .refused, code: "roleInPlan",
+                message: "The current slots plan gives \(machine.id.name) a seat. Remove that seat before removing the VM."
+            )
+        }
+        if poolTemplates().contains(machine.id.name) {
+            return failure(
+                .refused, code: "templateInUse",
+                message: "A saved pool setting uses \(machine.id.name) as its template. Change the template before removing it."
+            )
+        }
+        return nil
+    }
+
+    func canProtect(_ name: String) -> Bool {
+        manualMachines.machines.contains { $0.id.name == name } || poolTemplates().contains(name) || manualMachines.isProtected(name)
+    }
+
+    func poolTemplates() -> Set<String> {
+        Set(RunnerPool.allCases.compactMap { settingsStore[pool: $0, \.virtualMachine].templateName })
+    }
+
+    func listed(_ machine: ManualMachine) -> ManualMachinesProjection.Machine {
+        ManualMachinesProjection.machine(machine)
+    }
+
+    func previewState(_ state: TartMachineState) -> ManualMachineState {
+        switch state {
+        case .running:
+            .running
+        case .stopped:
+            .stopped
+        case .suspended:
+            .suspended
+        }
+    }
+
+    static func launcherWouldChange(_ invocation: ControlInvocation) -> Bool {
+        invocation.strings["--start"] != nil || invocation.strings["--stop"] != nil
+            || invocation.strings["--status"] != nil || invocation.strings["--guest-name"] != nil
+            || invocation.counts["--cpus"] != nil || invocation.counts["--memory"] != nil
+    }
+
+    static func applyLauncherFlags(_ invocation: ControlInvocation, to machine: inout LauncherMachine) {
+        if let start = invocation.strings["--start"]?.first {
+            machine.startCommand = start
+        }
+        if let stop = invocation.strings["--stop"]?.first {
+            machine.stopCommand = stop
+        }
+        if let status = invocation.strings["--status"]?.first {
+            machine.statusCommand = status
+        }
+        if let guest = invocation.strings["--guest-name"]?.first {
+            machine.guestName = guest
+        }
+        if let cpus = invocation.counts["--cpus"] {
+            machine.cpuCount = cpus
+        }
+        if let memory = invocation.counts["--memory"] {
+            machine.memoryBytes = UInt64(memory) << 30
+        }
+    }
+
+    func map(_ error: ManualMachineError) -> Data {
+        switch error {
+        case let .invalidName(reason):
+            ControlJSON.failure(.usage, code: "invalidName", message: reason, app: app)
+        case let .unqualifiedSource(reason), let .unavailable(reason):
+            ControlJSON.failure(.refused, code: "refused", message: reason, app: app)
+        default:
+            ControlJSON.failure(.refused, code: "refused", message: error.localizedDescription, app: app)
+        }
+    }
+
+    func reply(_ result: some Encodable) -> Data {
+        ControlJSON.line(ControlReply(app: app, result: result))
+    }
+
+    func failure(_ exit: ControlExit, code: String, message: String) -> Data {
+        ControlJSON.failure(exit, code: code, message: message, app: app)
+    }
+
+    func usage(_ message: String) -> Data {
+        ControlJSON.failure(.usage, code: "usage", message: message, app: app)
+    }
+
+    func cancelled() -> Data {
+        ControlJSON.failure(
+            .refused, code: "cancelled",
+            message: "The command stopped waiting before this ran, so nothing was changed.",
+            app: app
+        )
+    }
+}
+
+private struct AddProjection: Encodable {
+    var machine: ManualMachinesProjection.Machine
+    var alreadyPresent: Bool
+    var dryRun: Bool
+}
+
+private struct CopyProjection: Encodable {
+    var name: String
+    var ownership: String
+    var source: String
+    var dryRun: Bool
+}
+
+private struct RemoveProjection: Encodable {
+    var name: String
+    var ownership: String
+    var files: String
+    var dryRun: Bool
+}
+
+private struct ProtectProjection: Encodable {
+    var name: String
+    var protected: Bool
+    var dryRun: Bool
+}
+
+private struct LauncherProjection: Encodable {
+    var name: String
+    var start: String
+    var stop: String
+    var status: String
+    var guestName: String?
+    var cpus: Int
+    var memoryGiB: Int
+    var dryRun: Bool
+
+    init(_ machine: LauncherMachine, dryRun: Bool) {
+        name = machine.name
+        start = machine.startCommand
+        stop = machine.stopCommand
+        status = machine.statusCommand
+        guestName = machine.guestName
+        cpus = machine.cpuCount
+        memoryGiB = Int(machine.memoryBytes >> 30)
+        self.dryRun = dryRun
+    }
+}

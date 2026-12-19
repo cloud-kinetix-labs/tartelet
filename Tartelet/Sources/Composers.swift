@@ -105,6 +105,9 @@ enum Composers {
         launcherHost: ProcessLauncherHost(),
         launcherStore: FileLauncherMachineStore(
             fileURL: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "ManualMachines/launchers.json")
+        ),
+        protectionStore: FileManualMachineProtectionStore(
+            fileURL: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "ManualMachines/protection.json")
         )
     )
 

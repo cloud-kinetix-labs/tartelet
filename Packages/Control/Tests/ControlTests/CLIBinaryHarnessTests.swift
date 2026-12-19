@@ -124,6 +124,11 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["vm", "start", "ci-mac"],
             ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
             ["vm", "stop", "ci-mac"],
+            ["vm", "add", "desk"],
+            ["vm", "copy", "base", "--as", "cli-copy"],
+            ["vm", "launcher", "qa-1"],
+            ["vm", "protect", "ci-mac"],
+            ["vm", "remove", "desk"],
             ["history"],
             ["version"],
             ["schema"],
@@ -149,7 +154,11 @@ final class CLIBinaryHarnessTests: XCTestCase {
         }
 
         rig.stopServer()
-        for arguments in [["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"]] {
+        for arguments in [
+            ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
+            ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
+            ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"]
+        ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
             XCTAssertEqual(reply.exit, 69, arguments.joined(separator: " "))
@@ -273,6 +282,16 @@ final class CLIBinaryHarnessTests: XCTestCase {
         (["vm", "start", "no-such-vm"], "vm start"),
         (["vm", "stop", "ci-mac"], "vm stop"),
         (["vm", "stop", "no-such-vm"], "vm stop"),
+        (["vm", "add", "desk"], "vm add"),
+        (["vm", "add", "no-such-machine"], "vm add"),
+        (["vm", "copy", "base", "--as", "schema-copy"], "vm copy"),
+        (["vm", "copy", "base"], "vm copy"),
+        (["vm", "launcher", "qa-1"], "vm launcher"),
+        (["vm", "launcher", "ci-mac"], "vm launcher"),
+        (["vm", "protect", "linux-1"], "vm protect"),
+        (["vm", "protect", "no-such"], "vm protect"),
+        (["vm", "remove", "desk"], "vm remove"),
+        (["vm", "remove", "no-such"], "vm remove"),
         (["history"], "history"),
         (["history", "--nope"], "history"),
         (["version"], "version"),
@@ -311,6 +330,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
     private func prepareWorld(_ rig: SlotRig) async throws {
         rig.world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
         rig.world.settings[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
+        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["desk"] = .stopped
         rig.world.host.otherGuests = [
             RunningGuest(
                 vmDirectory: "process 1", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30), displayName: "Desk"
@@ -321,7 +341,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
     private static let listedCommands: Set<String> = [
         "status", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
-        "vm exec",
+        "vm exec", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove"
     ]

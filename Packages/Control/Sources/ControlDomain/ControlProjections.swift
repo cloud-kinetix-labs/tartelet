@@ -280,6 +280,7 @@ struct ManualMachinesProjection: Encodable {
         var stateDetail: String?
         /// False for a VM another tool runs, which has no Tart library.
         var inSelectedLibrary: Bool
+        var protected: Bool
         var spec: SpecProjection?
         /// Actions the Settings window would offer now.
         var available: [String]
@@ -311,26 +312,30 @@ struct ManualMachinesProjection: Encodable {
     @MainActor
     init(_ manualMachines: ManualMachines) {
         selectedLibrary = ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library
-        machines = manualMachines.machines.map { machine in
-            let actions: [(String, ManualMachineAction)] = [("open", .open), ("start", .start), ("shutDown", .shutDown)]
-            let (state, detail) = Self.state(machine.state)
-            return Machine(
-                name: machine.id.name,
-                library: machine.id.isLauncher ? nil : machine.id.library,
-                ownership: machine.ownership.rawValue,
-                state: state,
-                stateDetail: detail,
-                inSelectedLibrary: !machine.id.isLauncher && machine.isInSelectedLibrary,
-                spec: machine.spec.map(SpecProjection.init),
-                available: actions.filter { machine.unavailableReason($0.1) == nil }.map(\.0),
-                unavailable: Dictionary(uniqueKeysWithValues: actions.compactMap { name, action in machine.unavailableReason(action).map { (name, $0) } })
-            )
-        }
+        machines = manualMachines.machines.map(Self.machine)
+
         otherGuests = manualMachines.otherGuests.map { Guest(name: $0.displayName, directory: $0.vmDirectory, spec: SpecProjection($0.spec)) }
         hiddenByLauncher = manualMachines.hiddenByLauncher.compactMap { hidden in
             hidden.note.map { Hidden(name: hidden.id.name, library: hidden.id.library, launcher: hidden.launcher, note: $0) }
         }
         storeProblem = manualMachines.storeProblem
+    }
+
+    static func machine(_ machine: ManualMachine) -> Machine {
+        let actions: [(String, ManualMachineAction)] = [("open", .open), ("start", .start), ("shutDown", .shutDown)]
+        let (state, detail) = Self.state(machine.state)
+        return Machine(
+            name: machine.id.name,
+            library: machine.id.isLauncher ? nil : machine.id.library,
+            ownership: machine.ownership.rawValue,
+            state: state,
+            stateDetail: detail,
+            inSelectedLibrary: !machine.id.isLauncher && machine.isInSelectedLibrary,
+            protected: machine.isProtected,
+            spec: machine.spec.map(SpecProjection.init),
+            available: actions.filter { machine.unavailableReason($0.1) == nil }.map(\.0),
+            unavailable: Dictionary(uniqueKeysWithValues: actions.compactMap { name, action in machine.unavailableReason(action).map { (name, $0) } })
+        )
     }
 
     static func state(_ state: ManualMachineState) -> (String, String?) {

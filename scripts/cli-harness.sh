@@ -26,7 +26,7 @@ export TARTELET_CLI
 log=$(mktemp -t cli-harness)
 trap 'rm -f "$log"' EXIT
 echo "== CLI binary harness: $TARTELET_CLI"
-swift test --package-path Packages/Control --filter CLIBinaryHarnessTests >"$log" 2>&1 || rc=$?
+swift test --package-path Packages/Control --filter 'CLIBinaryHarnessTests|VMCRUDHarnessTests' >"$log" 2>&1 || rc=$?
 rc=${rc:-0}
 grep -E "^Test Case '.*' (passed|failed|skipped)" "$log" || true
 passed=$(grep -cE "^Test Case '.*' passed" "$log" || true)
@@ -38,11 +38,11 @@ if [ "$rc" -ne 0 ] || grep -qE "^Test Case '.*' failed" "$log"; then
   exit 1
 fi
 if [ "$skipped" -ne 0 ]; then
-  echo "FAILED: CLIBinaryHarnessTests skipped $skipped tests; TARTELET_CLI must be set"
+  echo "FAILED: CLI harness tests skipped $skipped tests; TARTELET_CLI must be set"
   exit 1
 fi
-if [ "$passed" -lt 6 ]; then
-  echo "FAILED: CLIBinaryHarnessTests ran $passed tests, expected at least 6"
+if [ "$passed" -lt 12 ]; then
+  echo "FAILED: CLI harness ran $passed tests, expected at least 12"
   exit 1
 fi
 echo "ok: $passed tests passed"

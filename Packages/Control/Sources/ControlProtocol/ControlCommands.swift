@@ -56,6 +56,8 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     public var words: [String]
     /// Names of the values that follow the words, before any flag, such as `NAME`.
     public var arguments: [String]
+    /// Trailing values that may be left out, such as `STATE` on `vm protect`.
+    public var optionalArguments: [String]
     public var flags: [ControlFlag]
     public var summary: String
     public var details: String?
@@ -78,7 +80,7 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     }
 
     public var usage: String {
-        var words = [name] + arguments.map { "<\($0)>" } + flags.map(\.usage)
+        var words = [name] + arguments.map { "<\($0)>" } + optionalArguments.map { "[\($0)]" } + flags.map(\.usage)
         if let rest {
             words.append("-- <\(rest)>...")
         }
@@ -86,12 +88,13 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     }
 
     init(
-        _ words: [String], arguments: [String] = [], flags: [ControlFlag] = [], summary: String,
+        _ words: [String], arguments: [String] = [], optionalArguments: [String] = [], flags: [ControlFlag] = [], summary: String,
         details: String? = nil, writes: Bool = false, answeredLocally: Bool = false, result: String? = nil,
         errors: [ControlErrorCode] = [], rest: String? = nil
     ) {
         self.words = words
         self.arguments = arguments
+        self.optionalArguments = optionalArguments
         self.flags = flags
         self.summary = summary
         self.details = details
@@ -115,6 +118,8 @@ public struct ControlInvocation: Equatable, Sendable {
     /// The numbers given to count flags.
     public var counts: [String: Int]
     public var arguments: [String]
+    /// The optional trailing values that were given, in order.
+    public var optionalArguments: [String] = []
     /// The values given to string flags, in order; one value unless the flag is repeatable.
     public var strings: [String: [String]] = [:]
     /// The bool flags given.
@@ -127,7 +132,7 @@ public struct ControlInvocation: Equatable, Sendable {
 public enum ControlCommands {
     /// A key marked `?` is left out when it has no value.
     static let vmListResult = "{selectedLibrary, machines:[{name, library?, ownership:external|persistentCopy|launcher, state, stateDetail?, "
-        + "inSelectedLibrary, spec?:{cpus,memoryBytes,os}, available:[open|start|shutDown], unavailable:{open?,start?,shutDown?}}], "
+        + "inSelectedLibrary, protected, spec?:{cpus,memoryBytes,os}, available:[open|start|shutDown], unavailable:{open?,start?,shutDown?}}], "
         + "otherGuests:[{name?, directory, spec}], hiddenByLauncher:[{name, library, launcher, note}], storeProblem?}"
 
     public static let all: [ControlCommand] = [
@@ -196,7 +201,7 @@ public enum ControlCommands {
         ControlCommand(["version"], summary: "This command's version and, when it runs, the app's.", answeredLocally: true),
         ControlCommand(["schema"], summary: "Every command, its flags and the exit codes, as JSON.", answeredLocally: true),
         ControlCommand(["help"], summary: "This text; `help <command>` for one command.", answeredLocally: true)
-    ] + exec + slots
+    ] + exec + vmManagement + slots
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -226,6 +231,9 @@ public enum ControlCommands {
                 invocation.rest = Array(remaining)
                 break
             }
+            if takeOptional(argument, into: &invocation) {
+                continue
+            }
             guard let flag = command.flags.first(where: { $0.name == argument }) else {
                 throw ControlUsageError(message: "\(command.name) does not take \(argument). Usage: tartelet \(command.usage)")
             }
@@ -251,6 +259,14 @@ public enum ControlCommands {
             throw ControlUsageError(message: "\(command.name) needs `--` and a \(rest) after it. Usage: tartelet \(command.usage)")
         }
         return invocation
+    }
+
+    static func takeOptional(_ argument: String, into invocation: inout ControlInvocation) -> Bool {
+        guard !argument.hasPrefix("--"), invocation.optionalArguments.count < invocation.command.optionalArguments.count else {
+            return false
+        }
+        invocation.optionalArguments.append(argument)
+        return true
     }
 
     public static func helpText(for argv: [String] = []) -> String {

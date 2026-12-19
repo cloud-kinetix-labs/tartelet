@@ -7,9 +7,11 @@ import VirtualMachineDomain
 
 /// Runs each command through the objects the Settings window and the menu bar use, and answers in JSON.
 /// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do, `vm exec`, which
-/// runs a command inside a guest, and the slots writes, which change only the Slots folder. Nothing here saves a setting.
-/// `vm list`, `vm exec` and every slots command run the same discovery the Settings window runs, which can add running
-/// guests from other libraries to the saved list.
+/// runs a command inside a guest, `vm add`, `vm copy`, `vm remove`, `vm protect` and `vm launcher`, which change the
+/// same manual VM list the Settings window edits, and the slots writes, which change only the Slots folder.
+/// Nothing here saves a pool setting.
+/// `vm list`, `vm exec`, the VM writes and every slots command run the same discovery the Settings window runs, which can
+/// add running guests from other libraries to the saved list.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -68,6 +70,9 @@ public final class ControlService<Store: SettingsStore> {
             return await change(invocation.arguments[0], starting: false)
         case ["vm", "exec"]:
             return await exec(invocation, input: request.standardInput)
+        case ["vm", "add"], ["vm", "copy"], ["vm", "remove"], ["vm", "protect"], ["vm", "launcher"]:
+            return await VMCommands(manualMachines: manualMachines, settingsStore: settingsStore, slots: slots, app: app)
+                .handle(invocation)
         case ["history"]:
             jobHistory.refreshReport()
             return reply(HistoryProjection(jobHistory))
