@@ -64,12 +64,10 @@ enum ControlSchemas {
     ]
 
     static let mcpServe = ControlJSONSchema.object(
-        [
-            "transport": .string(enum: ["stdio"]),
-            "protocol": .string(description: "MCP JSON-RPC on stdin and stdout. The server does not emit the CLI envelope.")
-        ],
-        required: ["transport", "protocol"],
-        description: "mcp serve is CLI-only: it speaks MCP on stdio rather than returning one CLI envelope."
+        [:],
+        required: [],
+        additional: .allowed(true),
+        description: "mcp serve is CLI-only. It speaks MCP on stdin and stdout and does not return the CLI envelope."
     )
 
     static let version = ControlJSONSchema.object(

@@ -233,8 +233,4 @@ enum MCPTools {
     static func name(for command: String) -> String {
         command.replacingOccurrences(of: " ", with: "_")
     }
-
-    static func command(for tool: String) -> String {
-        tool.replacingOccurrences(of: "_", with: " ")
-    }
 }

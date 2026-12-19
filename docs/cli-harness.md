@@ -35,7 +35,7 @@ TARTELET_CONTROL_SOCKET=/tmp/tt-cli.sock "$TARTELET" status
 
 Add scenarios to `CLIBinaryHarnessTests`, `CLIBinaryHarnessSlotsGenerationTests`, `VMCRUDHarnessTests`, `SettingsCLIBinaryHarnessTests`, `CLIBinaryHarnessPoolTests`, `CLIBinaryHarnessImagesTests`, `MCPCLIBinaryHarnessTests`, or a new test class that uses `CLIBinaryHarness`. Keep the socket path under `ControlSocket.maximumPathBytes` (103). Point `TARTELET_CLI` at the helper you built. If you add a test class, name it in the `--filter` of `scripts/cli-harness.sh` and raise the minimum passed count.
 
-`tartelet mcp serve` is proved by driving that subprocess over stdio JSON-RPC against the same control server.
+`tartelet mcp serve` is proved by driving that subprocess over stdio JSON-RPC against the same control server. It is listed in `schema` and has a usage-error reply; it does not return the CLI envelope on success, so the harness checks each tool's structured envelope against the matching command schema instead.
 
 A new command belongs in `ControlCommands.all`. Give it a `resultSchema` and an `errorSchema` in `ControlSchemas`, list its error codes, and add a harness scenario that checks a real success reply and a real error reply against those schemas.
 

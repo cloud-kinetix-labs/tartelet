@@ -12,7 +12,7 @@ public extension ControlCommands {
                 + "A streaming command stays CLI-only and is not a tool. Secret values never appear in tool results or errors. "
                 + "The server writes only JSON-RPC on stdout.",
             answeredLocally: true, cliOnly: true,
-            result: "{transport:stdio, protocol:mcp}"
+            result: "MCP on stdio; no CLI envelope. Streaming commands stay CLI-only and are not tools."
         )
     ]
 }

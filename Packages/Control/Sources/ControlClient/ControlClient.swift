@@ -8,7 +8,7 @@ public struct ControlClientResult: Equatable, Sendable {
     public var stderr: String
 }
 
-/// The `tartelet` command: answers help, schema and version itself and forwards everything else to the app.
+/// The `tartelet` command: answers help, schema, version and mcp serve itself and forwards everything else to the app.
 /// It never parses a command's flags, so a newer command can still talk to an older app. `vm exec` is where a transport
 /// is needed anyway: its standard input travels with the request, and `--host` runs the command on another Mac.
 public struct ControlClient: Sendable {

@@ -101,6 +101,7 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
 
         let mcpStatus = try await Self.offMain { try session.mcp.call("status") }
         assertEnvelope(mcpStatus)
+        try await assertMatchesSchema(mcpStatus, command: "status", cli: session.cli)
         XCTAssertEqual(mcpStatus.exit, cliStatus.exit)
         XCTAssertEqual(mcpStatus.ok, cliStatus.ok)
         XCTAssertEqual(mcpStatus.result as NSDictionary, cliStatus.result as NSDictionary)
@@ -123,6 +124,7 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
             try session.mcp.call("slots_set", arguments: ["pool": 1, "dryRun": true])
         }
         assertEnvelope(mcpDry)
+        try await assertMatchesSchema(mcpDry, command: "slots set", cli: session.cli)
         XCTAssertEqual(mcpDry.exit, cliDry.exit)
         XCTAssertEqual(mcpDry.result["dryRun"] as? Bool, true)
         XCTAssertEqual((mcpDry.result["plan"] as? [String: Any])?["pool"] as? Int, 1)
@@ -137,6 +139,7 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
             try session.mcp.call("slots_switch", arguments: ["from": "qa-1", "to": "pool", "ifGeneration": generation])
         }
         assertEnvelope(stale)
+        try await assertMatchesSchema(stale, command: "slots switch", cli: session.cli)
         XCTAssertEqual(stale.exit, 1)
         XCTAssertEqual(stale.code, "generationConflict")
         XCTAssertEqual(stale.error?["generation"] as? Int, next)
@@ -148,6 +151,7 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
             try session.mcp.call("slots_set", arguments: ["pool": 2, "ifGeneration": next])
         }
         assertEnvelope(matched)
+        try await assertMatchesSchema(matched, command: "slots set", cli: session.cli)
         XCTAssertEqual(matched.exit, 0, matched.text)
         XCTAssertEqual((matched.result["plan"] as? [String: Any])?["generation"] as? Int, next + 1)
         XCTAssertEqual((matched.result["plan"] as? [String: Any])?["pool"] as? Int, 2)
@@ -176,6 +180,9 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
         XCTAssertEqual(reply.envelope["ok"] as? Bool, false)
         XCTAssertTrue(reply.isError)
         XCTAssertNotNil(reply.raw["structuredContent"], "exit 69 is structured content")
+        let binary = try CLIBinaryHarness.requireBinary()
+        let schemaCLI = CLIBinaryHarness(binary: binary, socketPath: nil)
+        try await assertMatchesSchema(reply, command: "status", cli: schemaCLI, socketPath: .some(nil))
     }
 
     func testToolsAreAnnotatedReadOnlyWriteOrDestructiveMatchingTheCommandTable() async throws {
@@ -284,6 +291,26 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
             XCTAssertNotNil(call.error?["message"] as? String, file: file, line: line)
         }
         XCTAssertNotNil(call.raw["structuredContent"], "envelope is structured content", file: file, line: line)
+    }
+
+    private func assertMatchesSchema(
+        _ call: MCPBinaryHarness.ToolCall, command name: String, cli: CLIBinaryHarness,
+        socketPath: String?? = nil, file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let schema = try await cli.run(["schema"], socketPath: socketPath)
+        let envelope = try XCTUnwrap(schema.result["envelope"] as? [String: Any], file: file, line: line)
+        ControlJSONSchemaCheck.assertValid(call.envelope, schema: envelope, file: file, line: line)
+        let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]], file: file, line: line)
+        let command = try XCTUnwrap(
+            commands.first { ($0["words"] as? [String])?.joined(separator: " ") == name }, name, file: file, line: line
+        )
+        if call.ok {
+            let resultSchema = try XCTUnwrap(command["resultSchema"] as? [String: Any], name, file: file, line: line)
+            ControlJSONSchemaCheck.assertValid(call.envelope["result"] as Any, schema: resultSchema, file: file, line: line)
+        } else {
+            let errorSchema = try XCTUnwrap(command["errorSchema"] as? [String: Any], name, file: file, line: line)
+            ControlJSONSchemaCheck.assertValid(call.envelope["error"] as Any, schema: errorSchema, file: file, line: line)
+        }
     }
 
     private func prepareWorld(_ rig: SlotRig) async throws {

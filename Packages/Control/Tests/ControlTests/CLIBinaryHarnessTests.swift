@@ -114,6 +114,13 @@ final class CLIBinaryHarnessTests: XCTestCase {
                 (resultSchema["description"] as? String ?? "").contains("No result schema is documented"),
                 "\(name) has a complete result schema"
             )
+            if name == "mcp serve" {
+                XCTAssertEqual(command["cliOnly"] as? Bool, true)
+                XCTAssertTrue(
+                    (resultSchema["description"] as? String ?? "").contains("does not return the CLI envelope"),
+                    "mcp serve documents that it has no CLI envelope"
+                )
+            }
             let errorSchema = try XCTUnwrap(command["errorSchema"] as? [String: Any], "\(name) has an error schema")
             XCTAssertEqual(errorSchema["type"] as? String, "object", name)
             XCTAssertNotNil(command["errors"] as? [[String: Any]], name)
