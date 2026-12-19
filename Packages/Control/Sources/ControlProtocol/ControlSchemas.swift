@@ -75,6 +75,8 @@ enum ControlSchemas {
         "auth status": authStatus,
         "auth set": authChange,
         "auth clear": authChange,
+        "daemon start": daemonStart,
+        "daemon stop": daemonStop,
         "mcp serve": mcpServe,
         "events": eventLine,
         "logs export": logsExport,
