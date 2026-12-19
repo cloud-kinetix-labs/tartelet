@@ -32,7 +32,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         return (rig, harness)
     }
 
-    private func run(
+    fileprivate func run(
         _ harness: CLIBinaryHarness, _ arguments: [String], file: StaticString = #filePath, line: UInt = #line
     ) async throws -> CLIBinaryHarness.Reply {
         let reply = try await harness.run(arguments)
@@ -162,6 +162,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["history", "import"],
             ["allocation", "check"],
             ["allocation", "apply", "--dry-run"],
+            ["tasks"],
+            ["tasks", "--all"],
+            ["tasks", "status", "no-such-operation"],
             ["analytics", "job", "1"],
             ["analytics", "host"],
             ["analytics", "steps"],
@@ -182,6 +185,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
             ["auth", "status"], ["auth", "clear", "gitHub.appID"], ["daemon", "stop"],
             ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
+            ["tasks"], ["tasks", "--all"], ["tasks", "status", "no-such-operation"],
             ["analytics", "job", "1"], ["analytics", "host"],
             ["analytics", "steps"], ["analytics", "tests"],
             ["events", "--duration", "0"]
@@ -304,6 +308,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["allocation", "check", "--nope"], command: "allocation check")
         try await check(["allocation", "apply", "--dry-run"], command: "allocation apply")
         try await check(["allocation", "apply", "--nope"], command: "allocation apply")
+        try await checkTaskCommands(self, harness: harness, byName: byName, envelope: envelope, sawSuccess: &sawSuccess, sawError: &sawError)
         try await CLIAnalyticsSchema.check(rig, check: check)
 
         let authSet = try await harness.run(["auth", "set", "linux.sshUsername", "--stdin"], stdin: Data("runner\n".utf8))
@@ -345,16 +350,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             "every command except help produced an error reply"
         )
 
-        let current = try await run(harness, ["slots"])
-        let generation = try XCTUnwrap((current.result["plan"] as? [String: Any])?["generation"] as? Int)
-        try await check(
-            ["slots", "set", "--pool", "1", "--if-generation", String(generation + 9)],
-            command: "slots set"
-        )
-        let conflict = try await run(harness, ["slots", "set", "--pool", "1", "--if-generation", String(generation + 9)])
-        XCTAssertEqual(conflict.exit, 1)
-        XCTAssertEqual(conflict.code, "generationConflict")
-        XCTAssertEqual(conflict.error?["generation"] as? Int, generation)
+        try await checkGenerationConflict(harness, byName: byName, envelope: envelope, sawError: &sawError)
     }
 
     /// Templates so capacity can admit, a stopped persistent copy, a launcher role VM, and a pool report.
@@ -371,6 +367,61 @@ final class CLIBinaryHarnessTests: XCTestCase {
         ]
         try rig.report(applied: 0, running: 0)
     }
+
+    private func checkGenerationConflict(
+        _ harness: CLIBinaryHarness,
+        byName: [String: [String: Any]],
+        envelope: [String: Any],
+        sawError: inout Set<String>
+    ) async throws {
+        let current = try await run(harness, ["slots"])
+        let generation = try XCTUnwrap((current.result["plan"] as? [String: Any])?["generation"] as? Int)
+        let stale = ["slots", "set", "--pool", "1", "--if-generation", String(generation + 9)]
+        let refused = try await run(harness, stale)
+        sawError.insert("slots set")
+        ControlJSONSchemaCheck.assertValid(refused.json, schema: envelope)
+        ControlJSONSchemaCheck.assertValid(
+            try XCTUnwrap(refused.json["error"]), schema: try XCTUnwrap(byName["slots set"]?["errorSchema"] as? [String: Any])
+        )
+        XCTAssertEqual(refused.exit, 1)
+        XCTAssertEqual(refused.code, "generationConflict")
+        XCTAssertEqual(refused.error?["generation"] as? Int, generation)
+    }
+}
+
+@MainActor
+private func checkTaskCommands(
+    _ tests: CLIBinaryHarnessTests,
+    harness: CLIBinaryHarness,
+    byName: [String: [String: Any]],
+    envelope: [String: Any],
+    sawSuccess: inout Set<String>,
+    sawError: inout Set<String>
+) async throws {
+    func check(_ arguments: [String], command name: String) async throws {
+        let reply = try await tests.run(harness, arguments)
+        ControlJSONSchemaCheck.assertValid(reply.json, schema: envelope)
+        let command = try XCTUnwrap(byName[name], name)
+        if reply.ok {
+            sawSuccess.insert(name)
+            ControlJSONSchemaCheck.assertValid(
+                try XCTUnwrap(reply.json["result"]), schema: try XCTUnwrap(command["resultSchema"] as? [String: Any])
+            )
+        } else {
+            sawError.insert(name)
+            ControlJSONSchemaCheck.assertValid(
+                try XCTUnwrap(reply.json["error"]), schema: try XCTUnwrap(command["errorSchema"] as? [String: Any])
+            )
+        }
+    }
+
+    try await check(["tasks"], command: "tasks")
+    try await check(["tasks", "--nope"], command: "tasks")
+    try await check(["tasks", "--all"], command: "tasks")
+    try await check(["tasks", "status", "no-such-operation"], command: "tasks status")
+    let listed = try await tests.run(harness, ["tasks", "--all"])
+    let id = (listed.result["operations"] as? [[String: Any]])?.compactMap { $0["id"] as? String }.first
+    try await check(["tasks", "status", try XCTUnwrap(id, "a slots write reports an operation id")], command: "tasks status")
 }
 
 /// Running-guest commands so `vm exec`, `vm ip` and `vm wait` can succeed against their schemas.
@@ -475,7 +526,10 @@ private enum CLISchemaContracts {
             XCTAssertEqual(command["streaming"] as? Bool, true, file: file, line: line)
             XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
         }
-        if ["logs export", "history import", "allocation check", "allocation apply", "analytics job", "analytics host", "analytics steps", "analytics tests"].contains(name) {
+        if [
+            "logs export", "history import", "allocation check", "allocation apply",
+            "tasks", "tasks status", "analytics job", "analytics host", "analytics steps", "analytics tests"
+        ].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(
@@ -580,6 +634,7 @@ private enum CLIBinaryHarnessCatalog {
         "daemon start", "daemon stop",
         "mcp serve",
         "events", "logs export", "history import", "allocation check", "allocation apply",
+        "tasks", "tasks status",
         "analytics job", "analytics host", "analytics steps", "analytics tests"
     ]
 }

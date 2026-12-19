@@ -53,7 +53,7 @@ A write returns as soon as the plan is saved. `--wait S` then re-reads `slots` e
 | 1 | the first blocker's code, such as `stopRefused` | `--wait` ended while the plan was blocked |
 | 1 | `replaced` | `--wait` saw a newer write replace the plan |
 | 2 | `usage`, `notFound`, `ambiguous`, `reservedName`, `invalidName` | Usage error or unknown name. A negative number is a usage error, including a negative `--if-generation`. Roles are known by name, so two VMs of one name cannot both be roles |
-| 3 | `stillPending` | `--wait` ended while the plan was still being carried out |
+| 3 | `stillPending` | `--wait` ended while the plan was still being carried out. `error.id` is the operation; `tartelet tasks status ID` checks it later |
 | 69 | `not-running` | The app is not running |
 | 70 | `planUnwritable`, `storeUnreadable` | A file in the Slots folder could not be written or read |
 | 75 | `timed-out` | The app did not answer at all |

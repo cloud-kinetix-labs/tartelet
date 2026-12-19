@@ -245,7 +245,7 @@ public enum ControlCommands {
             answeredLocally: true, cliOnly: true
         )
     ] + pool + exec + guest + vmManagement + slots + settings + auth + daemon + mcp + events + logs + historyImport + allocation
-        + analytics
+        + tasks + analytics
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -376,6 +376,7 @@ public enum ControlCommands {
             "auth set reads a secret from --stdin or --env NAME, never from a command-line argument.",
             "daemon start runs Tartelet without the menu-bar UI; daemon stop drains pools and releases the control socket.",
             "events writes NDJSON, one JSON object per line, not the usual envelope; it exits 0 when the stream ends.",
+            "A wait that ends pending (exit 3) reports the operation id; `tartelet tasks` lists running operations, and `tasks status ID` returns one.",
             "mcp serve speaks the Model Context Protocol on stdin and stdout; each tool is one control command.",
             "Streaming commands stay CLI-only in `schema` and are not MCP tools.",
             "",
