@@ -251,6 +251,25 @@ struct MachineChangeProjection: Encodable {
     var state: String
 }
 
+/// A command that ran in a guest. The command's own exit code is the reply's, so a caller sees it as this command's.
+struct GuestCommandProjection: Encodable {
+    var vm: String
+    var exitCode: Int32
+    var stdout: String
+    var stderr: String
+    var stdoutTruncated: Bool
+    var stderrTruncated: Bool
+
+    init(vm: String, _ result: GuestCommandResult) {
+        self.vm = vm
+        exitCode = result.exitCode
+        stdout = result.stdout
+        stderr = result.stderr
+        stdoutTruncated = result.stdoutTruncated
+        stderrTruncated = result.stderrTruncated
+    }
+}
+
 struct ManualMachinesProjection: Encodable {
     struct Machine: Encodable {
         var name: String

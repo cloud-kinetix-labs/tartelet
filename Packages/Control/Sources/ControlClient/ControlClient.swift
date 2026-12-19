@@ -9,7 +9,8 @@ public struct ControlClientResult: Equatable, Sendable {
 }
 
 /// The `tartelet` command: answers help, schema and version itself and forwards everything else to the app.
-/// It never parses a command's flags, so a newer command can still talk to an older app.
+/// It never parses a command's flags, so a newer command can still talk to an older app. `vm exec` is where a transport
+/// is needed anyway: its standard input travels with the request, and `--host` runs the command on another Mac.
 public struct ControlClient: Sendable {
     public struct Version: Encodable, Equatable, Sendable {
         public var version: String
@@ -31,6 +32,11 @@ public struct ControlClient: Sendable {
     public var sleep: @Sendable (Duration) -> Void = { duration in
         Thread.sleep(forTimeInterval: Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18)
     }
+    /// The Macs `--host` may name: `{"hosts": {"name": {"ssh": "user@host", "tartelet": "how it runs there"}}}`.
+    public var hostsFile = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/tartelet/hosts.json")
+    public var sshExecutable = "/usr/bin/ssh"
+    /// A request's standard input: nil when there is none to pass on, as for a terminal or an agent's socket.
+    public var standardInput: @Sendable () throws -> Data? = ControlClient.pipedStandardInput
 
     public init(socketPath: String, version: Version, timeout: Duration = .seconds(200)) {
         self.socketPath = socketPath
@@ -57,8 +63,10 @@ public struct ControlClient: Sendable {
         if argv.isEmpty || ["help", "--help", "-h"].contains(argv[0]) {
             return ControlClientResult(exit: 0, stdout: ControlCommands.helpText(for: Array(argv.dropFirst())), stderr: "")
         }
-        if argv.contains("--help") || argv.contains("-h") {
-            return ControlClientResult(exit: 0, stdout: ControlCommands.helpText(for: argv.filter { $0 != "--help" && $0 != "-h" }), stderr: "")
+        // After `--` a `--help` is a command's own argument, as in `vm exec qa-1 -- git --help`.
+        let own = Array(argv.prefix(while: { $0 != "--" }))
+        if own.contains("--help") || own.contains("-h") {
+            return ControlClientResult(exit: 0, stdout: ControlCommands.helpText(for: own.filter { $0 != "--help" && $0 != "-h" }), stderr: "")
         }
         switch argv {
         case ["schema"]:
@@ -66,6 +74,9 @@ public struct ControlClient: Sendable {
         case ["version"], ["--version"]:
             return versions()
         default:
+            if let host = Self.host(in: argv) {
+                return remote(argv, host: host)
+            }
             return waiting(argv) ?? forward(argv)
         }
     }
@@ -103,17 +114,19 @@ private extension ControlClient {
     }
 
     func forward(_ argv: [String]) -> ControlClientResult {
-        switch exchange(ControlRequest(argv: argv)) {
+        var limit = timeout
+        var input: (() throws -> Data?)?
+        if let invocation = try? ControlCommands.parse(argv), invocation.command.words == ["vm", "exec"] {
+            // The app ends the command at --timeout; a minute more covers its start and the reply.
+            limit = max(timeout, .seconds(Int64((invocation.counts["--timeout"] ?? ControlCommands.defaultExecTimeout) + 60)))
+            input = standardInput
+        }
+        switch exchange(ControlRequest(argv: argv), timeout: limit, input: input) {
         case let .reply(data):
             return output(data)
         case let .failure(exit, code, message):
             return failure(exit, code: code, message: message)
         }
-    }
-
-    func failure(_ exit: ControlExit, code: String, message: String, reasons: [String]? = nil) -> ControlClientResult {
-        let line = ControlJSON.failure(exit, code: code, message: message, reasons: reasons)
-        return ControlClientResult(exit: exit.rawValue, stdout: String(bytes: line, encoding: .utf8) ?? "", stderr: message + "\n")
     }
 
     /// `--wait S` on a slots write: the write is sent without it, then `slots` is re-read until that generation settles.
@@ -182,16 +195,8 @@ private extension ControlClient {
         )
     }
 
-    func output(_ line: Data) -> ControlClientResult {
-        let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any]
-        guard let exit = object?["exit"] as? Int, let code = Int32(exactly: exit), let text = String(bytes: line, encoding: .utf8) else {
-            return failure(.internalError, code: "internal", message: "The app's reply could not be read")
-        }
-        let message = (object?["error"] as? [String: Any])?["message"] as? String
-        return ControlClientResult(exit: code, stdout: text, stderr: message.map { $0 + "\n" } ?? "")
-    }
-
-    func exchange(_ request: ControlRequest) -> Exchange {
+    /// `input` is read only once an app is there to take it, so a closed app leaves a pipe unread.
+    func exchange(_ request: ControlRequest, timeout: Duration? = nil, input: (() throws -> Data?)? = nil) -> Exchange {
         let fd = UnixSocket.make()
         guard fd >= 0 else {
             return .failure(.internalError, code: "internal", message: "No socket could be created: \(String(cString: strerror(errno)))")
@@ -204,9 +209,25 @@ private extension ControlClient {
         guard peerUID(fd) == getuid() else {
             return .failure(.forbidden, code: "forbidden", message: "The control socket at \(socketPath) is served by another user, so nothing was sent to it")
         }
+        var request = request
+        switch carried(input) {
+        case let .input(data?):
+            request.readsStandardInput = true
+            request.standardInput = data
+        case .input:
+            break
+        case let .refused(failure):
+            return failure
+        }
         // A refused connection is answered and closed before the request is read, so a failed write still reads the answer.
         let sent = UnixSocket.writeAll(fd, ControlJSON.line(request))
-        let deadline = ContinuousClock.now.advanced(by: timeout)
+        if request.readsStandardInput {
+            // The app runs the request once it has read to the end of the input, which only this closing of the sending side says.
+            _ = UnixSocket.writeAll(fd, request.standardInput)
+            _ = shutdown(fd, SHUT_WR) == 0
+        }
+        let limit = timeout ?? self.timeout
+        let deadline = ContinuousClock.now.advanced(by: limit)
         switch UnixSocket.read(fd, until: deadline, limit: 64 << 20) {
         case let .complete(data) where !data.isEmpty:
             return .reply(data)
@@ -216,7 +237,7 @@ private extension ControlClient {
             return .failure(.internalError, code: "internal", message: "The app closed the connection without answering")
         case .timedOut:
             return .failure(.timedOut, code: "timed-out", message: """
-            Tartelet did not answer within \(timeout.components.seconds) s. It is most likely waiting on a macOS prompt on its screen: \
+            Tartelet did not answer within \(limit.components.seconds) s. It is most likely waiting on a macOS prompt on its screen: \
             a Keychain access request (status reads the Keychain) or a Files & Folders permission for a Tart library. \
             Unlock the Mac and answer the prompt. The app goes on with the request, so it may still complete: \
             check the app's state before running the command again.
@@ -225,6 +246,24 @@ private extension ControlClient {
             return .failure(.internalError, code: "internal", message: "The app's reply was too large")
         case let .failed(error):
             return .failure(.internalError, code: "internal", message: "Reading the app's reply failed: \(String(cString: strerror(error)))")
+        }
+    }
+
+    /// The input read for a request, which is nil when there is none; too much of it is refused here, unsent.
+    func carried(_ input: (() throws -> Data?)?) -> Carried {
+        do {
+            guard let data = try input?(), !data.isEmpty else {
+                return .input(nil)
+            }
+            guard data.count <= ControlRequest.maximumStandardInputBytes else {
+                return .refused(.failure(
+                    .refused, code: "stdinTooLarge",
+                    message: "The command's standard input is larger than \(ControlRequest.maximumStandardInputBytes) bytes, so it was not passed on"
+                ))
+            }
+            return .input(data)
+        } catch {
+            return .refused(.failure(.internalError, code: "internal", message: "The command's standard input could not be read: \(error.localizedDescription)"))
         }
     }
 
@@ -252,6 +291,27 @@ private extension ControlClient {
         }
         return nil
     }
+}
+
+extension ControlClient {
+    func failure(_ exit: ControlExit, code: String, message: String, reasons: [String]? = nil) -> ControlClientResult {
+        let line = ControlJSON.failure(exit, code: code, message: message, reasons: reasons)
+        return ControlClientResult(exit: exit.rawValue, stdout: String(bytes: line, encoding: .utf8) ?? "", stderr: message + "\n")
+    }
+
+    func output(_ line: Data) -> ControlClientResult {
+        let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any]
+        guard let exit = object?["exit"] as? Int, let code = Int32(exactly: exit), let text = String(bytes: line, encoding: .utf8) else {
+            return failure(.internalError, code: "internal", message: "The app's reply could not be read")
+        }
+        let message = (object?["error"] as? [String: Any])?["message"] as? String
+        return ControlClientResult(exit: code, stdout: text, stderr: message.map { $0 + "\n" } ?? "")
+    }
+}
+
+private enum Carried {
+    case input(Data?)
+    case refused(ControlClient.Exchange)
 }
 
 /// The fields of a `slots` answer that `--wait` reads.

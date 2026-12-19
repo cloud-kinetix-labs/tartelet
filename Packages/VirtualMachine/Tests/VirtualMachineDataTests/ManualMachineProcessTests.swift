@@ -203,6 +203,121 @@ final class ManualMachineProcessTests: XCTestCase {
         XCTAssertEqual(stillRunning.count, 1, "no request starts a replacement")
     }
 
+    /// `vm exec` at the process boundary: the stand-in's guest agent runs the command in no shell, with the input written
+    /// to one pipe and both outputs drained from two more, so neither a flooding guest nor one that leaves its input
+    /// unread can hold the app. The guest's commands are stubs on the agent's PATH.
+    func testExecRunsACommandInAGuestThroughRealProcesses() async throws {
+        let home = directory.appending(path: "home").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
+        let machines = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
+            selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
+        )
+        try await machines.createCopy(of: "base", named: "desk")
+        let desk = ManualMachineID(library: home, name: "desk")
+        let guest = directory.appending(path: "home/vms/desk")
+        try installGuestCommands(in: guest)
+        try await machines.start(desk)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let input = Data(repeating: 0x61, count: 300_000)
+        func exec(_ arguments: [String], input: Data = Data(), timeout: Duration = .seconds(20)) async throws -> GuestCommandResult {
+            try await machines.exec("desk", GuestCommand(arguments: arguments, timeout: timeout, standardInput: input))
+        }
+
+        let read = try await exec(["record"], input: input)
+        XCTAssertEqual(read, GuestCommandResult(exitCode: 0, stdout: "read 300000 bytes\n"), "the whole input arrives, more than a pipe holds")
+        XCTAssertEqual(try Data(contentsOf: guest.appending(path: "read")), input)
+        let unread = try await exec(["record"])
+        XCTAssertEqual(unread.stdout, "read 0 bytes\n", "with no input to pass on, the command reads none, as from /dev/null")
+        let shown = try await exec(["show", "$GUEST", "a b", "*", ";", "`id`"])
+        XCTAssertEqual(shown.stdout, "$GUEST\na b\n*\n;\n`id`\n", "the command runs in no shell: nothing in it is expanded or split")
+        let both = try await exec(["speak"])
+        XCTAssertEqual(both, GuestCommandResult(exitCode: 7, stdout: "out\n", stderr: "err\n"), "the command's own exit code and each output on its own")
+        let left = try await exec(["leave"], input: input)
+        XCTAssertEqual(left.exitCode, 0, "a command that leaves its input unread ends, and neither hangs the app nor signals it")
+        let flooded = try await exec(["flood"])
+        XCTAssertEqual(flooded, GuestCommandResult(exitCode: 0, stdout: flooded.stdout, stdoutTruncated: true), "the start is kept and the rest read and dropped")
+        XCTAssertEqual(flooded.stdout.count, GuestCommand.outputLimit)
+        XCTAssertTrue(flooded.stdout.allSatisfy { $0 == "x" })
+        await refusal(of: { try await exec(["/nowhere/no-such-program"]) }, is: .guestAgent, "a program the agent cannot start answers 125 with no output")
+        XCTAssertEqual(machines.machine(desk)?.state, .running, "a command neither starts nor stops the guest")
+
+        try Data().write(to: guest.appending(path: "agent-silent"))
+        await refusal(of: { try await exec(["speak"]) }, is: .guestAgent)
+        try FileManager.default.removeItem(at: guest.appending(path: "agent-silent"))
+        try Data().write(to: guest.appending(path: "agent-away"))
+        await refusal(of: { try await exec(["speak"]) }, is: .guestAgent)
+        try FileManager.default.removeItem(at: guest.appending(path: "agent-away"))
+
+        let began = ContinuousClock.now
+        await refusal(of: { try await exec(["hang"], timeout: .milliseconds(400)) }, is: .timedOut)
+        XCTAssertLessThan(began.duration(to: ContinuousClock.now), .seconds(5), "a hanging command is ended at its timeout, not waited out")
+        let waited = Task { try await exec(["hang"], timeout: .seconds(60)) }
+        try await Task.sleep(for: .milliseconds(300))
+        waited.cancel()
+        await refusal(of: { try await waited.value }, is: .timedOut, "a command nobody waits for any more is ended too")
+        XCTAssertLessThan(began.duration(to: ContinuousClock.now), .seconds(10))
+    }
+
+    /// A guest that is not running is refused by name before Tart is asked, and by what Tart says when it stopped meanwhile.
+    func testExecRefusesAGuestThatIsNotRunningByWhatTartSays() async throws {
+        let home = directory.appending(path: "home").path(percentEncoded: false)
+        let tartPath = directory.appending(path: "bin/tart").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: tartPath)
+        let machines = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
+            selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
+        )
+        try await machines.createCopy(of: "base", named: "desk")
+        let desk = ManualMachineID(library: home, name: "desk")
+        await machines.refresh()
+        let command = GuestCommand(arguments: ["/bin/echo"], timeout: .seconds(5))
+        do {
+            _ = try await machines.exec("desk", command)
+            XCTFail("a stopped VM is refused")
+        } catch {
+            XCTAssertEqual(error as? GuestCommandError, GuestCommandError(.notRunning, "desk is stopped. Start it first; no command was run."))
+        }
+        await refusal(of: { try await host.exec(desk, command) }, is: .notRunning, "Tart asked anyway says the VM is not running")
+        try FileManager.default.removeItem(at: directory.appending(path: "home/vms/desk"))
+        await refusal(of: { try await host.exec(desk, command) }, is: .missing, "Tart no longer has the machine")
+        let noTart = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "nowhere/tart").path(percentEncoded: false))
+        await refusal(of: { try await noTart.exec(desk, command) }, is: .tart, "Tart itself cannot be run")
+    }
+
+}
+
+private extension ManualMachineProcessTests {
+    func installGuestCommands(in guest: URL) throws {
+        try Data().write(to: guest.appending(path: "guest-exec"))
+        let bin = guest.appending(path: "guest-bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let stubs = [
+            "record": #"/bin/cat > "$GUEST/read"; printf 'read %s bytes\n' "$(/usr/bin/wc -c < "$GUEST/read" | /usr/bin/tr -d ' ')""#,
+            "show": #"printf '%s\n' "$@""#,
+            "speak": #"echo out; echo err >&2; exit 7"#,
+            "leave": #"exit 0"#,
+            "flood": #"/usr/bin/head -c 1200000 /dev/zero | /usr/bin/tr '\0' x"#,
+            // exec, so the stub takes the stand-in's own process: ending that ends the wait, with nothing left behind.
+            "hang": #"exec /bin/sleep 30"#
+        ]
+        for (name, body) in stubs {
+            let url = bin.appending(path: name)
+            try Data(("#!/bin/sh\n" + body + "\n").utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path(percentEncoded: false))
+        }
+    }
+
+    func refusal(
+        of run: () async throws -> GuestCommandResult, is code: GuestCommandError.Code, _ what: String = "", line: UInt = #line
+    ) async {
+        do {
+            let result = try await run()
+            XCTFail("\(what): expected \(code), got exit \(result.exitCode) \(result.stderr)", line: line)
+        } catch {
+            XCTAssertEqual((error as? GuestCommandError)?.code, code, "\(what): \(error)", line: line)
+        }
+    }
 }
 
 private struct GuestExample {
@@ -259,7 +374,8 @@ private extension ManualMachineProcessTests {
 
     static let source = #"""
 // A stand-in for Tart used only by ManualMachineProcessTests. State lives under $TART_HOME/vms/<name>/:
-// `state` holds running or stopped, `exit-now` makes `run` exit at once, `refuse-shutdown` makes a macOS `exec` fail.
+// `state` holds running or stopped, `exit-now` makes `run` exit at once, `refuse-shutdown` makes a macOS `exec` fail,
+// `guest-exec` makes `exec` run a command the way Tart's guest agent does, with the `guest-bin` stubs as its PATH.
 // A Linux request (`exec <name> sh -c ...`) runs in /bin/sh with PATH set to the machine's `guest-bin` stubs only.
 #include <dirent.h>
 #include <fcntl.h>
@@ -305,6 +421,34 @@ int main(int argc, char **argv) {
         while (is_running(name)) usleep(50000);
         close(config);
         return 0;
+    }
+    if (strcmp(command, "exec") == 0 && argc > 3) {
+        // What Tart says of a VM it cannot run a command in. A VM marked `guest-exec` then runs the command the way Tart's
+        // guest agent does: no shell, the guest's `guest-bin` stubs as its PATH, and standard input only for `-i`.
+        // `agent-silent` and `agent-away` are an agent that cannot start the command and one that does not answer.
+        static char guest[4096];
+        int interactive = strcmp(argv[2], "-i") == 0;
+        int a = interactive ? 3 : 2;
+        const char *name = argv[a];
+        if (access(vm(name, "config.json"), F_OK) != 0 && access(vm(name, "state"), F_OK) != 0) { fprintf(stderr, "the specified VM \"%s\" does not exist\n", name); return 2; }
+        if (access(vm(name, "guest-exec"), F_OK) == 0) {
+            if (access(vm(name, "agent-silent"), F_OK) == 0) return 125;
+            if (access(vm(name, "agent-away"), F_OK) == 0) {
+                fputs("Failed to connect to the VM using its control socket: code = -1, is the Tart Guest Agent running?\n", stderr);
+                return 1;
+            }
+        }
+        if (!is_running(name)) { fprintf(stderr, "VM \"%s\" is not running\n", name); return 2; }
+        if (access(vm(name, "guest-exec"), F_OK) == 0) {
+            if (!interactive) { int none = open("/dev/null", O_RDONLY); dup2(none, 0); close(none); }
+            snprintf(guest, sizeof guest, "%s", vm(name, NULL));
+            setenv("GUEST", guest, 1);
+            setenv("PATH", vm(name, "guest-bin"), 1);
+            unsetenv("ENV");
+            unsetenv("BASH_ENV");
+            execvp(argv[a + 1], argv + a + 1);
+            return 125;
+        }
     }
     if (strcmp(command, "exec") == 0 && argc > 3 && strcmp(argv[3], "sh") == 0) {
         static char guest[4096];

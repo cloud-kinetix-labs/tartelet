@@ -1,16 +1,54 @@
 import Foundation
 
 /// One JSON line from the command to the app. The app answers with one JSON line and closes.
+/// A request that reads standard input has more on the connection after its line: the input itself, ending when the
+/// command closes its sending side of the connection.
 public struct ControlRequest: Codable, Equatable, Sendable {
     public static let currentProtocol = 1
     public static let maximumBytes = 1 << 16
+    /// The most standard input one request carries; the app answers `stdinTooLarge` beyond it.
+    public static let maximumStandardInputBytes = 1 << 20
 
     public var `protocol`: Int
     public var argv: [String]
+    /// True when the command's standard input follows the request line.
+    public var readsStandardInput: Bool
+    /// The standard input the app read after the line. It is never encoded: only the connection carries it.
+    public var standardInput: Data
 
     public init(argv: [String], protocol: Int = Self.currentProtocol) {
+        self.init(argv: argv, readsStandardInput: false, protocol: `protocol`)
+    }
+
+    public init(argv: [String], readsStandardInput: Bool, protocol: Int = Self.currentProtocol) {
         self.protocol = `protocol`
         self.argv = argv
+        self.readsStandardInput = readsStandardInput
+        standardInput = Data()
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case `protocol`
+        case argv
+        case readsStandardInput
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.protocol = try container.decode(Int.self, forKey: .protocol)
+        self.argv = try container.decode([String].self, forKey: .argv)
+        readsStandardInput = try container.decodeIfPresent(Bool.self, forKey: .readsStandardInput) ?? false
+        standardInput = Data()
+    }
+
+    /// A request that reads no input is encoded as it always was, so an older app reads it unchanged.
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`protocol`, forKey: .protocol)
+        try container.encode(argv, forKey: .argv)
+        if readsStandardInput {
+            try container.encode(true, forKey: .readsStandardInput)
+        }
     }
 }
 
@@ -24,6 +62,8 @@ public enum ControlExit: Int32, CaseIterable, Sendable {
     case internalError = 70
     case timedOut = 75
     case forbidden = 77
+    /// Only `--host`: ssh could not run the command on that Mac. It is ssh's own exit code.
+    case unreachableHost = 255
 
     public var meaning: String {
         switch self {
@@ -43,6 +83,8 @@ public enum ControlExit: Int32, CaseIterable, Sendable {
             "the app did not answer in time"
         case .forbidden:
             "the socket belongs to another user"
+        case .unreachableHost:
+            "the Mac named by --host could not be reached over ssh"
         }
     }
 }
@@ -85,12 +127,24 @@ public struct ControlReply<Result: Encodable>: Encodable {
         self.app = app
         self.result = result
     }
+
+    /// A success that ends with an exit code of its own, such as a command that ran in a guest and failed there.
+    public init(app: ControlAppInfo?, exit: Int32, result: Result) {
+        ok = true
+        self.exit = exit
+        self.app = app
+        self.result = result
+    }
 }
 
 public extension ControlReply where Result == Empty {
     init(app: ControlAppInfo?, exit: ControlExit, error: ControlFailure) {
+        self.init(app: app, exitCode: exit.rawValue, error: error)
+    }
+
+    init(app: ControlAppInfo?, exitCode: Int32, error: ControlFailure) {
         ok = false
-        self.exit = exit.rawValue
+        exit = exitCode
         self.app = app
         result = nil
         self.error = error
@@ -118,6 +172,11 @@ public enum ControlJSON {
         _ exit: ControlExit, code: String, message: String, reasons: [String]? = nil, app: ControlAppInfo? = nil
     ) -> Data {
         line(ControlReply(app: app, exit: exit, error: ControlFailure(code: code, message: message, reasons: reasons)))
+    }
+
+    /// A failure with an exit code that is not one of the app's own, such as ssh's, when a command speaks for it.
+    public static func failure(exitCode: Int32, code: String, message: String, reasons: [String]? = nil) -> Data {
+        line(ControlReply(app: nil, exitCode: exitCode, error: ControlFailure(code: code, message: message, reasons: reasons)))
     }
 }
 

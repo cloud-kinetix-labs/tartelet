@@ -14,9 +14,11 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
     private let readTimeout: Duration
     private let libraryHasMachines: @Sendable (String) -> Bool
     private let diskIdentity: @Sendable (String) -> String?
+    let runGuestCommand: @Sendable (String, [String], [String: String], GuestCommand) async throws -> GuestCommandResult
 
     /// `tartPath` replaces the located Tart, for fixtures only. Every read of a library's folder is bounded by
     /// `readTimeout`, and the two closures are the file system calls themselves, replaceable so a test can block one.
+    /// `guestCommandProcess` is the process `tart exec` runs in, replaceable so no test needs a guest.
     public init(
         shell: Shell,
         tartPath: String? = nil,
@@ -24,7 +26,8 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
         libraryHasMachines: @escaping @Sendable (String) -> Bool = TartManualMachineHost.hasMachinesFolder,
         libraryIdentityOnDisk: @escaping @Sendable (String) -> String? = TartManualMachineHost.identityOnDisk,
         launchProcess: @escaping @Sendable (String, [String], [String: String]) throws -> ManualLaunch = TartManualMachineHost.detach,
-        activate: @escaping @Sendable (Int32) async -> WindowActivation = TartManualMachineHost.activateWindow
+        activate: @escaping @Sendable (Int32) async -> WindowActivation = TartManualMachineHost.activateWindow,
+        guestCommandProcess: (@Sendable (String, [String], [String: String], GuestCommand) async throws -> GuestCommandResult)? = nil
     ) {
         self.shell = shell
         self.tartPath = tartPath
@@ -33,6 +36,7 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
         self.diskIdentity = libraryIdentityOnDisk
         self.launchProcess = launchProcess
         self.activate = activate
+        self.runGuestCommand = guestCommandProcess ?? TartManualMachineHost.runGuestCommand
     }
 
     public func machines(inLibrary library: String) async throws -> [String: TartMachineState] {
@@ -212,6 +216,13 @@ protocol TartWindowApplication: AnyObject {
 
 extension NSRunningApplication: TartWindowApplication {}
 
+extension TartManualMachineHost {
+    /// The Tart of this host: the fixture's path, or else the first installed one that answers.
+    func locateTart() throws -> String {
+        try tartPath ?? TartLocator(shell: shell).locate()
+    }
+}
+
 public extension TartManualMachineHost {
     enum WindowActivation: Equatable, Sendable {
         /// macOS accepted the request to bring the guest's Tart app forward.
@@ -297,10 +308,6 @@ private extension TartManualMachineHost {
             }
         }
         return (tart, processes.otherGuests)
-    }
-
-    func locateTart() throws -> String {
-        try tartPath ?? TartLocator(shell: shell).locate()
     }
 
     @discardableResult
