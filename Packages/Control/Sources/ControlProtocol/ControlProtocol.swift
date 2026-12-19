@@ -56,7 +56,7 @@ public enum ControlExit: Int32, CaseIterable, Sendable {
     case ok = 0
     case refused = 1
     case usage = 2
-    /// Only `--wait`: the change was saved and is still being carried out when the wait ended.
+    /// A wait ended before the requested state was reached: `--wait`, or `vm wait` / `vm ip --wait`.
     case pending = 3
     case notRunning = 69
     case internalError = 70
@@ -74,7 +74,7 @@ public enum ControlExit: Int32, CaseIterable, Sendable {
         case .usage:
             "usage error"
         case .pending:
-            "--wait ended while the saved change was still being carried out"
+            "a wait ended before the requested state was reached"
         case .notRunning:
             "the app is not running, or is too old to have a control socket"
         case .internalError:

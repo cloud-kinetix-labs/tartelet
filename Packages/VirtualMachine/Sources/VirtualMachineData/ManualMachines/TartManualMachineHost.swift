@@ -128,6 +128,16 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
         try await tart(["clone", source, id.name], library: id.library)
     }
 
+    /// The guest address Tart reports. Empty or a Tart failure means the address is not ready yet.
+    public func ipAddress(of id: ManualMachineID) async throws -> String {
+        do {
+            let result = try await tart(["ip", id.name], library: id.library)
+            return result.trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch {
+            throw ManualMachineError.unavailable("Tart has no IP address for \(id.name): \(error.localizedDescription)")
+        }
+    }
+
     /// Refuses rather than share the operator's clipboard when Tart cannot be shown to support turning it off.
     public func launch(_ id: ManualMachineID) async throws -> ManualLaunch {
         let runHelp = try? await tart(["run", "--help"], library: id.library)

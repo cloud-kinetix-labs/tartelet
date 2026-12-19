@@ -154,6 +154,7 @@ final class World {
     let historyClient = CountingHistoryClient()
     let history: JobHistory
     let ssh = [RunnerPool.macOS: MemorySSHCredentials(), .linux: MemorySSHCredentials()]
+    let sshProbe = FakeGuestSSHProbe()
     let gitHub = MemoryGitHubCredentials()
     let app = ControlAppInfo(version: "9.9.9", build: "42", pid: 42)
     let selectedLibrary = "/Users/runner/.tart"
@@ -180,7 +181,7 @@ final class World {
     private(set) lazy var service = ControlService(
         app: app, settingsStore: settings, pools: pools, manualMachines: manualMachines, jobHistory: history,
         readCapacity: { [admission] in try await admission.read(templates: $0) },
-        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, slots: slots, keepAwake: keepAwake,
+        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, sshProbe: sshProbe, slots: slots, keepAwake: keepAwake,
         isEditorStarted: { [unowned self] in self.editorStarted },
         beforeSettingsWrite: { [unowned self] index in try self.settingsWriteHook?(index) }
     )

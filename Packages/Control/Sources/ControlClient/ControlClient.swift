@@ -141,6 +141,11 @@ private extension ControlClient {
                 // The app ends the command at --timeout; a minute more covers its start and the reply.
                 limit = max(timeout, .seconds(Int64((invocation.counts["--timeout"] ?? ControlCommands.defaultExecTimeout) + 60)))
                 input = standardInput
+            } else if invocation.command.words == ["vm", "ip"], let wait = invocation.counts["--wait"] {
+                limit = max(timeout, .seconds(Int64(wait + 60)))
+            } else if invocation.command.words == ["vm", "wait"] {
+                let wait = invocation.counts["--timeout"] ?? ControlCommands.defaultWaitTimeout
+                limit = max(timeout, .seconds(Int64(wait + 60)))
             } else if invocation.command.words == ["auth", "set"] {
                 if let resolved = authSecret(invocation) {
                     switch resolved {
@@ -165,6 +170,8 @@ private extension ControlClient {
     /// cancels nothing.
     func waiting(_ argv: [String]) -> ControlClientResult? {
         guard let index = argv.firstIndex(of: "--wait"),
+              let words = ControlCommands.match(argv)?.command.words,
+              words.first == "slots" || words.first == "pool",
               ControlCommands.match(argv)?.command.flags.contains(where: { $0.name == "--wait" }) == true else {
             return nil
         }
