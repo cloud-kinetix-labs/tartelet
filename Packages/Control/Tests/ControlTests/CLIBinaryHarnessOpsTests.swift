@@ -187,7 +187,7 @@ final class CLIBinaryHarnessOpsTests: XCTestCase {
         let bundled = try await run(harness, ["logs", "export", "--bundle", "--output", archive.path])
         XCTAssertEqual(bundled.exit, 0, bundled.stdoutText)
         XCTAssertEqual(bundled.result["path"] as? String, archive.path)
-        try assertBundleRedacts(archive, secret: planted)
+        try OpsBundleCheck.assertRedacts(archive, secret: planted)
 
         let locked = FileManager.default.temporaryDirectory.appending(path: "tartelet-locked-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
@@ -238,6 +238,55 @@ final class CLIBinaryHarnessOpsTests: XCTestCase {
         let report = try await run(harness, ["history"])
         XCTAssertEqual(report.exit, 0)
         XCTAssertGreaterThan((report.result["pools"] as? [String: [String: Any]])?["macOS"]?["jobs"] as? Int ?? 0, 0)
+    }
+
+    func testAllocationApplyPersistsTheSuggestedMixAndDryRunSavesNothing() async throws {
+        let (rig, harness) = try await started()
+        rig.world.configurePoolsReady(linuxCount: 5)
+        rig.world.seedAllocationHistory()
+        XCTAssertEqual(rig.world.capacityHost.specs["mac-template"]?.cpuCount, 3)
+        XCTAssertEqual(rig.world.capacityHost.specs["linux-template"]?.cpuCount, 2)
+
+        let before = try await run(harness, ["settings", "get"])
+        let beforeSettings = try XCTUnwrap(before.result["settings"] as? [String: Any])
+        XCTAssertEqual(beforeSettings["macOS.count"] as? Int, 1)
+        XCTAssertEqual(beforeSettings["linux.count"] as? Int, 5)
+
+        let check = try await run(harness, ["allocation", "check"])
+        XCTAssertEqual(check.exit, 0, check.stdoutText)
+        let suggestion = try XCTUnwrap(check.result["suggestion"] as? [String: Any], check.stdoutText)
+        let proposed = try XCTUnwrap(suggestion["proposed"] as? [String: Any])
+        let proposedMac = try XCTUnwrap(proposed["macOS"] as? Int)
+        let proposedLinux = try XCTUnwrap(proposed["linux"] as? Int)
+        XCTAssertNotEqual([proposedMac, proposedLinux], [1, 5], "check recommends a different mix")
+        XCTAssertEqual(check.result["reasons"] as? [String], [])
+
+        let dry = try await run(harness, ["allocation", "apply", "--dry-run"])
+        XCTAssertEqual(dry.exit, 0, dry.stdoutText)
+        XCTAssertEqual(dry.result["dryRun"] as? Bool, true)
+        XCTAssertEqual(dry.result["changed"] as? Bool, true)
+        XCTAssertEqual(dry.result["saved"] as? Bool, false)
+        XCTAssertEqual((dry.result["proposed"] as? [String: Any])?["macOS"] as? Int, proposedMac)
+        XCTAssertEqual((dry.result["proposed"] as? [String: Any])?["linux"] as? Int, proposedLinux)
+        let afterDry = try await run(harness, ["settings", "get"])
+        let drySettings = try XCTUnwrap(afterDry.result["settings"] as? [String: Any])
+        XCTAssertEqual(drySettings["macOS.count"] as? Int, 1)
+        XCTAssertEqual(drySettings["linux.count"] as? Int, 5)
+
+        let applied = try await run(harness, ["allocation", "apply"])
+        XCTAssertEqual(applied.exit, 0, applied.stdoutText)
+        XCTAssertEqual(applied.result["dryRun"] as? Bool, false)
+        XCTAssertEqual(applied.result["changed"] as? Bool, true)
+        XCTAssertEqual(applied.result["saved"] as? Bool, true)
+        XCTAssertEqual((applied.result["proposed"] as? [String: Any])?["macOS"] as? Int, proposedMac)
+        XCTAssertEqual((applied.result["proposed"] as? [String: Any])?["linux"] as? Int, proposedLinux)
+
+        let saved = try await run(harness, ["settings", "get"])
+        let savedSettings = try XCTUnwrap(saved.result["settings"] as? [String: Any])
+        XCTAssertEqual(savedSettings["macOS.count"] as? Int, proposedMac)
+        XCTAssertEqual(savedSettings["linux.count"] as? Int, proposedLinux)
+        XCTAssertEqual(rig.world.settings[pool: .macOS, \.numberOfVirtualMachines], proposedMac)
+        XCTAssertEqual(rig.world.settings[pool: .linux, \.numberOfVirtualMachines], proposedLinux)
     }
 
     func testAllocationCheckAndDryRunApplyChangeNothing() async throws {
@@ -332,8 +381,10 @@ final class CLIBinaryHarnessOpsTests: XCTestCase {
             ControlJSONSchemaCheck.assertValid(line, schema: eventSchema)
         }
     }
+}
 
-    private func assertBundleRedacts(_ archive: URL, secret: String) throws {
+private enum OpsBundleCheck {
+    static func assertRedacts(_ archive: URL, secret: String) throws {
         let listing = try unzip(["-Z1", archive.path])
         for entry in ["manifest.json", "logs.txt", "status.json", "slots.json", "capacity.json", "vm-list.json", "history.json", "events.ndjson"] {
             XCTAssertTrue(listing.contains(entry), "bundle lists \(entry) in \(listing)")
@@ -343,7 +394,7 @@ final class CLIBinaryHarnessOpsTests: XCTestCase {
         XCTAssertTrue(try unzip(["-p", archive.path, "manifest.json"]).contains("logs.txt"))
     }
 
-    private func unzip(_ arguments: [String]) throws -> String {
+    private static func unzip(_ arguments: [String]) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
         process.arguments = arguments

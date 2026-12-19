@@ -103,9 +103,14 @@ final class MemoryGitHubCredentials: GitHubCredentialsStore {
 
 final class MemoryHistoryStore: JobHistoryStore, @unchecked Sendable {
     private(set) var saves = 0
+    /// Nil until a test seeds a ledger or history saves one.
+    var ledger: JobHistoryLedger?
 
-    func load() async throws -> JobHistoryLedger? { nil }
-    func save(_ ledger: JobHistoryLedger) async throws { saves += 1 }
+    func load() async throws -> JobHistoryLedger? { ledger }
+    func save(_ ledger: JobHistoryLedger) async throws {
+        saves += 1
+        self.ledger = ledger
+    }
 }
 
 /// Counts every GitHub call; reads must make none. Import tests replace the token error and jobs.
