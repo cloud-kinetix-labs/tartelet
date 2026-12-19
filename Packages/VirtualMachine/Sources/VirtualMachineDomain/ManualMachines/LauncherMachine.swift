@@ -13,6 +13,8 @@ public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
     public var memoryBytes: UInt64
     /// The `-name` its running guest carries, such as the QEMU `-name guest=Example`. When set, that guest is this
     /// VM's own: it is shown once, on this VM's row, and not again as a guest outside Tart. An exact match only.
+    /// Without a match, a running VM whose status line names its process (`running (pid 4242)`) owns the one guest
+    /// started under that process; see `LauncherStatus.processID`.
     public var guestName: String?
 
     public init(
@@ -118,6 +120,20 @@ public protocol LauncherMachineStore: Sendable {
 
 /// What a launcher's status command says, read from its first line so a launcher may append details after it.
 public enum LauncherStatus {
+    /// The process the first line names as the VM's own, as in `running (pid 4242)`; nil when it names none.
+    /// A guest started under that process is this VM's, whatever the guest is called.
+    public static func processID(output: String) -> Int32? {
+        guard let line = output.split(whereSeparator: \.isNewline).first, let marker = line.range(of: "(pid ") else {
+            return nil
+        }
+        let rest = line[marker.upperBound...]
+        let digits = rest.prefix(while: \.isNumber)
+        guard rest.dropFirst(digits.count).first == ")", let pid = Int32(digits), pid > 1 else {
+            return nil
+        }
+        return pid
+    }
+
     public static func state(exitStatus: Int32, output: String) -> ManualMachineState {
         guard exitStatus == 0 else {
             return .unknown("its status command exited with status \(exitStatus)")

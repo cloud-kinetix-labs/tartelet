@@ -30,39 +30,76 @@ extension ManualMachines {
         guard let launcherHost else {
             return .unknown("this build cannot run launcher commands")
         }
-        return await Self.readState(of: launcher, host: launcherHost, timeout: statusTimeout)
+        return await Self.readState(of: launcher, host: launcherHost, timeout: statusTimeout).state
     }
 
+    /// The state its status command reports and, only while the VM runs, the process that command names as its own.
     nonisolated static func readState(
         of launcher: LauncherMachine, host: LauncherHost, timeout: Duration
-    ) async -> ManualMachineState {
+    ) async -> (state: ManualMachineState, processID: Int32?) {
         do {
             let result = try await host.run(launcher.statusCommand, timeout: timeout)
-            return LauncherStatus.state(exitStatus: result.exitStatus, output: result.output)
+            let state = LauncherStatus.state(exitStatus: result.exitStatus, output: result.output)
+            return (state, state == .running ? LauncherStatus.processID(output: result.output) : nil)
         } catch LauncherCommandError.timedOut {
-            return .unknown("its status command did not answer within \(timeout.components.seconds) s")
+            return (.unknown("its status command did not answer within \(timeout.components.seconds) s"), nil)
         } catch {
-            return .unknown(error.localizedDescription)
+            return (.unknown(error.localizedDescription), nil)
         }
     }
 
     func readLauncherStates() async -> [ManualMachineID: ManualMachineState] {
         guard let launcherHost else {
+            launcherProcessIDs = [:]
             return [:]
         }
         let timeout = statusTimeout
-        return await withTaskGroup(of: (ManualMachineID, ManualMachineState).self) { group in
+        let readings = await withTaskGroup(of: (ManualMachineID, (state: ManualMachineState, processID: Int32?)).self) { group in
             for launcher in launchers {
                 group.addTask {
                     (launcher.id, await Self.readState(of: launcher, host: launcherHost, timeout: timeout))
                 }
             }
-            var states: [ManualMachineID: ManualMachineState] = [:]
-            for await (id, state) in group {
-                states[id] = state
+            var readings: [ManualMachineID: (state: ManualMachineState, processID: Int32?)] = [:]
+            for await (id, reading) in group {
+                readings[id] = reading
             }
-            return states
+            return readings
         }
+        launcherProcessIDs = readings.compactMapValues(\.processID)
+        return readings.mapValues(\.state)
+    }
+
+    /// Splits the guests outside Tart into the one each launcher VM runs and the rest, which are unknown to Tartelet.
+    /// A guest carrying the exact name a VM declares is that VM's. A VM whose declared name matches nothing, or that
+    /// declares none, owns the one still unclaimed guest started under the process its status line names; with two
+    /// such guests, or none, it owns nothing, so a guess never hides a guest or frees a reservation.
+    static func claimGuests(
+        _ guests: [RunningGuest], by launchers: [LauncherMachine], processIDs: [ManualMachineID: Int32]
+    ) -> (own: [ManualMachineID: RunningGuest], unclaimed: [RunningGuest]) {
+        let declared = Set(launchers.compactMap(\.guestName))
+        var claimed = Set(guests.filter { $0.displayName.map(declared.contains) == true }.map(\.vmDirectory))
+        var own: [ManualMachineID: RunningGuest] = [:]
+        for launcher in launchers {
+            if let name = launcher.guestName, let guest = guests.first(where: { $0.displayName == name }) {
+                own[launcher.id] = guest
+            }
+        }
+        for launcher in launchers where own[launcher.id] == nil {
+            guard let process = processIDs[launcher.id] else {
+                continue
+            }
+            let started = guests.filter { !claimed.contains($0.vmDirectory) && $0.ancestorProcessIDs.contains(process) }
+            if started.count == 1, let guest = started.first {
+                own[launcher.id] = guest
+                claimed.insert(guest.vmDirectory)
+            }
+        }
+        return (own, guests.filter { !claimed.contains($0.vmDirectory) })
+    }
+
+    func claimGuests() {
+        (launcherGuests, otherGuests) = Self.claimGuests(runningOtherGuests, by: launchers, processIDs: launcherProcessIDs)
     }
 
     /// Frees a launcher start's reservation once its guest is counted by the host's own inventory, or once it has
@@ -72,11 +109,15 @@ extension ManualMachines {
             return
         }
         let visible = await host.runningGuests().other
+        let own = Self.claimGuests(visible, by: launchers, processIDs: launcherProcessIDs).own
         for (id, entry) in launcherClaims {
-            // A VM that names its guest is counted once that guest runs; otherwise once any guest has appeared.
+            // A VM whose own guest is known is counted once that guest runs; one that names its guest waits for that
+            // guest; otherwise once any guest has appeared.
             let appeared: Bool
-            if let name = launcher(id)?.guestName {
-                appeared = visible.contains { $0.displayName == name }
+            if own[id] != nil {
+                appeared = true
+            } else if launcher(id)?.guestName != nil {
+                appeared = false
             } else {
                 appeared = visible.count > entry.guestsBefore
             }

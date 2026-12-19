@@ -58,7 +58,7 @@ public enum ManualShutdownOutcome: Equatable, Sendable {
 public final class ManualMachines {
     public private(set) var machines: [ManualMachine] = []
     /// Running guests outside Tart, such as QEMU desktops; shown read-only.
-    public private(set) var otherGuests: [RunningGuest] = []
+    public internal(set) var otherGuests: [RunningGuest] = []
     /// Tart machines a launcher VM's name claims, found running or saved earlier: listed on the launcher's row only.
     public private(set) var hiddenByLauncher: [HiddenMachine] = []
     /// The running Tart machines the last refresh found under a launcher's claimed name, saved or not.
@@ -97,8 +97,12 @@ public final class ManualMachines {
     let statusTimeout: Duration
     let launcherSettle: Duration
     var launchers: [LauncherMachine] = []
-    /// The running guests that launcher VMs declare as their own, by their guest name.
-    var launcherGuests: [String: RunningGuest] = [:]
+    /// Every guest outside Tart the last refresh found, before launcher VMs claim theirs.
+    var runningOtherGuests: [RunningGuest] = []
+    /// The running guest each launcher VM owns; see `claimGuests`.
+    var launcherGuests: [ManualMachineID: RunningGuest] = [:]
+    /// The process each running launcher VM's status line names as its own.
+    var launcherProcessIDs: [ManualMachineID: Int32] = [:]
     /// A launcher start's reservation outlives the start until its guest shows in the host's inventory, so the
     /// seconds between "running" and a visible QEMU process are not counted as free.
     var launcherClaims: [ManualMachineID: LauncherClaim] = [:]
@@ -158,14 +162,8 @@ public final class ManualMachines {
     public func refresh() async {
         let running = await host.runningGuests()
         await readLibraryIdentities(librariesInUse().union(running.tart.map(\.library)), onlyMissing: false)
-        let declared = Set(launchers.compactMap(\.guestName))
-        launcherGuests = [:]
-        for guest in running.other {
-            if let name = guest.displayName, declared.contains(name), launcherGuests[name] == nil {
-                launcherGuests[name] = guest
-            }
-        }
-        otherGuests = running.other.filter { $0.displayName.map(declared.contains) != true }
+        runningOtherGuests = running.other
+        claimGuests()
         let reserved = reservedNames()
         let known = Set(list.references.map(\.id))
         let dismissed = Set(list.dismissed)
@@ -418,6 +416,7 @@ extension ManualMachines {
             persist()
         }
         let launcherStates = await readLauncherStates()
+        claimGuests()
         await settleLauncherClaims(launcherStates)
         hiddenByLauncher = HiddenMachine.find(
             runningGuests: claimedGuests, references: hiddenReferences, launchers: launchers,
@@ -429,7 +428,7 @@ extension ManualMachines {
         )
         for launcher in launchers {
             let state = transitions[launcher.id] ?? launcherStates[launcher.id] ?? .unknown("not read yet")
-            let spec = launcher.guestName.flatMap { launcherGuests[$0]?.spec } ?? launcher.spec
+            let spec = launcherGuests[launcher.id]?.spec ?? launcher.spec
             result.append(ManualMachine(
                 id: launcher.id, ownership: .launcher, state: state, spec: spec, isInSelectedLibrary: true
             ))

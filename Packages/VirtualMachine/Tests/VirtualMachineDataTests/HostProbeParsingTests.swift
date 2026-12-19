@@ -48,7 +48,10 @@ final class HostProbeParsingTests: XCTestCase {
         """
         let result = HostProbeParsing.virtualMachineProcesses(processes)
         XCTAssertEqual(result.otherGuests, [
-            RunningGuest(vmDirectory: "process 700", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 << 30), displayName: "guest"),
+            RunningGuest(
+                vmDirectory: "process 700", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 << 30),
+                displayName: "guest", ancestorProcessIDs: [650]
+            ),
             RunningGuest(vmDirectory: "process 710", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30)),
             RunningGuest(vmDirectory: "process 720", spec: GuestSpec(os: .other, cpuCount: 1, memoryBytes: 2 << 30))
         ])
@@ -95,6 +98,65 @@ final class HostProbeParsingTests: XCTestCase {
         """
         let result = HostProbeParsing.virtualMachineProcesses(processes)
         XCTAssertEqual(result.otherGuests.map(\.vmDirectory), ["process 901"])
+    }
+
+    // `ps` joins a process's arguments with single spaces, so a name with a space reaches us as two words.
+    func testAQEMUGuestNameWithSpacesIsReadWholeAndStopsAtTheNextOption() {
+        let cases: [(String, String?)] = [
+            ("-name guest=Example Desk -machine virt -accel hvf", "Example Desk"),
+            ("-accel hvf -name guest=Example Desk,process=desk -m 4G", "Example Desk"),
+            ("-name Example Desk -accel hvf", "Example Desk"),
+            ("-name guest=Example -accel hvf", "Example"),
+            ("-name process=desk,debug-threads=on -accel hvf", nil),
+            ("-accel hvf -name", nil),
+            ("-name -accel hvf", nil),
+            ("-name guest=/tmp/Example -accel hvf", nil)
+        ]
+        for (arguments, expected) in cases {
+            let words = arguments.split(separator: " ")
+            XCTAssertEqual(HostProbeParsing.qemuDisplayName(words), expected, arguments)
+        }
+    }
+
+    func testAQEMUGuestRemembersTheProcessesThatStartedIt() {
+        let processes = """
+          700     1 /Applications/Example Launcher.app/Contents/MacOS/Example Launcher
+          710   700 /bin/bash /tmp/run-guest.sh
+          720   710 /tmp/Example.app/Contents/MacOS/Example -name guest=Example Desk -accel hvf -m 8G -smp 4
+          730     1 /opt/homebrew/bin/qemu-system-aarch64 -accel hvf -m 2G -smp 2
+          740   741 /opt/homebrew/bin/qemu-system-aarch64 -accel hvf -m 2G -smp 2
+          741   740 /bin/sh -c loop
+        """
+        let guests = Dictionary(
+            uniqueKeysWithValues: HostProbeParsing.virtualMachineProcesses(processes).otherGuests.map { ($0.vmDirectory, $0) }
+        )
+        XCTAssertEqual(guests["process 720"]?.ancestorProcessIDs, [710, 700], "nearest first, never the system's own process 1")
+        XCTAssertEqual(guests["process 720"]?.displayName, "Example Desk")
+        XCTAssertEqual(guests["process 730"]?.ancestorProcessIDs, [])
+        XCTAssertEqual(guests["process 740"]?.ancestorProcessIDs, [741], "a loop in the process list ends the walk")
+    }
+
+    // Apple's limit of two virtual machines covers macOS guests only; a QEMU or Linux guest never takes one of those seats.
+    func testNoQEMUOrLinuxGuestTakesAMacOSSeat() {
+        let processes = """
+          700     1 /Applications/Example Launcher.app/Contents/MacOS/Example Launcher
+          710   700 /bin/bash /tmp/run-guest.sh
+          720   710 /tmp/Example.app/Contents/MacOS/Example -name guest=Example Desk -accel hvf -m 16G -smp 8
+          730     1 /tmp/Other.app/Contents/MacOS/Other -name guest=Other -machine virt,accel=hvf -m 32G -smp 8
+        """
+        let qemu = HostProbeParsing.virtualMachineProcesses(processes).otherGuests
+        XCTAssertEqual(qemu.count, 2)
+        let linux = RunningGuest(vmDirectory: "/a/vms/ci", spec: GuestSpec(os: .linux, cpuCount: 4, memoryBytes: 6 << 30))
+        let macOS = RunningGuest(vmDirectory: "/a/vms/qa", spec: GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30))
+        func count(_ tart: [RunningGuest]) -> Int? {
+            HostProbeParsing.inventory(
+                tartGuests: tart, virtualizationProcesses: [], otherGuests: qemu, unreadableProcessIDs: []
+            ).macOSGuestCount
+        }
+        XCTAssertEqual(count([]), 0, "two QEMU guests and no macOS guest leave both seats free")
+        XCTAssertEqual(count([linux]), 0)
+        XCTAssertEqual(count([linux, macOS]), 1)
+        XCTAssertNil(GuestInventory.unknown("a guest could not be read").macOSGuestCount, "an unreadable inventory is not a count of zero")
     }
 
     func testUnreadableQEMUGuestMakesInventoryUnknownWithoutQuotingArguments() {
