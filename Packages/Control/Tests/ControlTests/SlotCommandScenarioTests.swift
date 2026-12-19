@@ -94,6 +94,11 @@ final class SlotCommandScenarioTests: XCTestCase {
         let rows = (list.result["machines"] as? [[String: Any]])?.filter { $0["name"] as? String == "lab-2" }
         XCTAssertEqual(rows?.count, 1, "the Tart guest a launcher VM runs is its row, not a second one")
         XCTAssertEqual(rows?.first?["ownership"] as? String, "launcher")
+        let hiddenRows = list.result["hiddenByLauncher"] as? [[String: Any]]
+        XCTAssertEqual(hiddenRows?.map { $0["name"] as? String }, ["lab-2"], "vm list names the machine it left off")
+        XCTAssertEqual(hiddenRows?.first?["launcher"] as? String, "lab-2")
+        XCTAssertEqual(hiddenRows?.first?["library"] as? String, SlotRig.lab)
+        XCTAssertTrue((hiddenRows?.first?["note"] as? String)?.contains("launcher VM lab-2") == true)
         let start = try await rig.run("vm", "start", "lab-2")
         XCTAssertEqual(start.exit, 0, "the name is no longer ambiguous: \(start.json)")
         XCTAssertEqual(start.result["state"] as? String, "running")
@@ -103,6 +108,8 @@ final class SlotCommandScenarioTests: XCTestCase {
         XCTAssertEqual(labs?.count, 1, "one role for the VM")
         XCTAssertEqual(labs?.first?["source"] as? String, "launcher")
         let status = try await rig.run("slots")
+        let notes = status.result["notes"] as? [String]
+        XCTAssertTrue(notes?.contains { $0.contains("lab-2") && $0.contains("launcher VM lab-2") } == true, "slots names it too: \(notes ?? [])")
         let vms = (status.result["actual"] as? [String: Any])?["vms"] as? [[String: Any]]
         XCTAssertEqual(vms?.filter { $0["name"] as? String == "lab-2" }.count, 1)
 
@@ -112,6 +119,24 @@ final class SlotCommandScenarioTests: XCTestCase {
         let clash = try await rig.run("slots", "role", "add", "ci-mac", "--macos")
         XCTAssertEqual(clash.code, "ambiguous", "a role is known by its name, so a second VM of that name cannot be one")
         XCTAssertEqual(rig.world.host.launched, [], "tagging starts nothing")
+    }
+
+    func testRoleAddReportsTheVMsRealStateInTheReplyAndTheDryRun() async throws {
+        let rig = try await started()
+        func state(_ reply: SlotRig.Reply) -> String? {
+            (reply.result["roles"] as? [[String: Any]])?.first { $0["name"] as? String == "qa-1" }?["state"] as? String
+        }
+        let stoppedDry = try await rig.run("slots", "role", "add", "qa-1", "--macos", "--dry-run")
+        XCTAssertEqual(state(stoppedDry), "stopped")
+        rig.qa.status = "running (pid 1)"
+        let runningDry = try await rig.run("slots", "role", "add", "qa-1", "--macos", "--dry-run")
+        XCTAssertEqual(state(runningDry), "running", "a dry run shows the VM as it runs, not unavailable")
+        let afterDryRuns = try await rig.run("slots", "roles")
+        XCTAssertEqual((afterDryRuns.result["roles"] as? [[String: Any]])?.count, 0, "neither dry run saved the role")
+        let added = try await rig.run("slots", "role", "add", "qa-1", "--macos")
+        XCTAssertEqual(state(added), "running")
+        let listed = try await rig.run("slots", "roles")
+        XCTAssertEqual(state(listed), "running", "and a later read agrees")
     }
 
     func testSetChecksTheSplitBeforeItSavesAnything() async throws {
