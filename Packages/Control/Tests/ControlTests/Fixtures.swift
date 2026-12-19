@@ -117,6 +117,7 @@ final class World {
     let manualAdmission = FakeManualAdmission()
     let launcher = FakeLauncherHost()
     let launcherStore = FakeLauncherStore()
+    let protectionStore = FakeProtectionStore()
     let manualMachines: ManualMachines
     let historyStore = MemoryHistoryStore()
     let historyClient = CountingHistoryClient()
@@ -180,7 +181,8 @@ final class World {
             host: host, store: manualStore, admission: manualAdmission,
             selectedLibrary: { library }, reservedNames: { [] },
             shutdownTimeout: .milliseconds(30), startTimeout: .milliseconds(30), pollInterval: .milliseconds(1),
-            launcherHost: launcher, launcherStore: launcherStore, statusTimeout: .milliseconds(30)
+            launcherHost: launcher, launcherStore: launcherStore, protectionStore: protectionStore,
+            statusTimeout: .milliseconds(30)
         )
         history = JobHistory(
             host: "Example Mac", store: historyStore, client: historyClient,

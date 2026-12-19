@@ -39,6 +39,15 @@ public final class SlotController {
         self.retryAfter = retryAfter
     }
 
+    /// The plan in force, without refreshing VMs. Nil when no plan has been saved.
+    public func currentPlan() throws -> SlotPlan? {
+        do {
+            return try store.loadPlan()
+        } catch {
+            throw SlotError(.storeUnreadable, "The slot files in \(store.directory) cannot be read (\(error.localizedDescription)). Nothing was changed.")
+        }
+    }
+
     /// Role VMs tagged in the slots file. Reads the file only; it does not refresh the manual list.
     public func taggedRoles() throws -> [ManualMachineID] {
         do {
