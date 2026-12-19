@@ -142,6 +142,10 @@ final class World {
     var clock = Date(timeIntervalSince1970: 1_800_000_000)
     /// Read once, when `slots` is first used.
     var slotRetryAfter: TimeInterval = 60
+    /// Matches the Settings window: GitHub, Tart home and the macOS pool lock while the template editor runs.
+    var editorStarted = false
+    /// Called before each settings key is written; a throw restores the previous settings.
+    var settingsWriteHook: ((Int) throws -> Void)?
     private(set) lazy var slots = SlotController(
         store: FileSlotStore(directory: slotsFolder), manualMachines: manualMachines,
         macOSGuests: { [weak self] in self?.macOSGuests() }, ownPoolSeats: { [weak self] in self?.ownPoolSeats ?? 0 },
@@ -150,7 +154,9 @@ final class World {
     private(set) lazy var service = ControlService(
         app: app, settingsStore: settings, pools: pools, manualMachines: manualMachines, jobHistory: history,
         readCapacity: { [admission] in try await admission.read(templates: $0) },
-        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, slots: slots
+        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, slots: slots,
+        isEditorStarted: { [unowned self] in self.editorStarted },
+        beforeSettingsWrite: { [unowned self] index in try self.settingsWriteHook?(index) }
     )
 
     init() {

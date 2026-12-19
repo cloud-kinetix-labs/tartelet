@@ -180,7 +180,7 @@ private extension VMCommands {
 
     func protect(_ invocation: ControlInvocation, dryRun: Bool) throws -> Data {
         let name = invocation.arguments[0]
-        let state = invocation.optionalArguments.first
+        let state = invocation.arguments.dropFirst().first
         if let state, state != "on", state != "off" {
             return usage("vm protect STATE is on or off. Usage: tartelet \(invocation.command.usage)")
         }

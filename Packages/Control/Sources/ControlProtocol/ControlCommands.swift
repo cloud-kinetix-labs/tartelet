@@ -56,8 +56,10 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     public var words: [String]
     /// Names of the values that follow the words, before any flag, such as `NAME`.
     public var arguments: [String]
-    /// Trailing values that may be left out, such as `STATE` on `vm protect`.
+    /// Names of values that may follow the required ones, such as `KEY` on `settings get`.
     public var optionalArguments: [String]
+    /// Names of a group that may repeat after the required and optional values, such as `KEY` `VALUE` on `settings set`.
+    public var repeatingArguments: [String]
     public var flags: [ControlFlag]
     public var summary: String
     public var details: String?
@@ -80,7 +82,12 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     }
 
     public var usage: String {
-        var words = [name] + arguments.map { "<\($0)>" } + optionalArguments.map { "[\($0)]" } + flags.map(\.usage)
+        var words = [name] + arguments.map { "<\($0)>" } + optionalArguments.map { "[<\($0)>]" }
+        if !repeatingArguments.isEmpty {
+            let group = repeatingArguments.map { "<\($0)>" }.joined(separator: " ")
+            words.append(arguments.isEmpty && optionalArguments.isEmpty ? "\(group) [\(group)]..." : "[\(group)]...")
+        }
+        words += flags.map(\.usage)
         if let rest {
             words.append("-- <\(rest)>...")
         }
@@ -88,13 +95,15 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     }
 
     init(
-        _ words: [String], arguments: [String] = [], optionalArguments: [String] = [], flags: [ControlFlag] = [], summary: String,
+        _ words: [String], arguments: [String] = [], optionalArguments: [String] = [], repeatingArguments: [String] = [],
+        flags: [ControlFlag] = [], summary: String,
         details: String? = nil, writes: Bool = false, answeredLocally: Bool = false, result: String? = nil,
         errors: [ControlErrorCode] = [], rest: String? = nil
     ) {
         self.words = words
         self.arguments = arguments
         self.optionalArguments = optionalArguments
+        self.repeatingArguments = repeatingArguments
         self.flags = flags
         self.summary = summary
         self.details = details
@@ -118,8 +127,6 @@ public struct ControlInvocation: Equatable, Sendable {
     /// The numbers given to count flags.
     public var counts: [String: Int]
     public var arguments: [String]
-    /// The optional trailing values that were given, in order.
-    public var optionalArguments: [String] = []
     /// The values given to string flags, in order; one value unless the flag is repeatable.
     public var strings: [String: [String]] = [:]
     /// The bool flags given.
@@ -201,7 +208,7 @@ public enum ControlCommands {
         ControlCommand(["version"], summary: "This command's version and, when it runs, the app's.", answeredLocally: true),
         ControlCommand(["schema"], summary: "Every command, its flags and the exit codes, as JSON.", answeredLocally: true),
         ControlCommand(["help"], summary: "This text; `help <command>` for one command.", answeredLocally: true)
-    ] + exec + vmManagement + slots
+    ] + exec + vmManagement + slots + settings
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -215,24 +222,13 @@ public enum ControlCommands {
             let problem = argv.isEmpty ? "No command given" : "Unknown command: \(argv.joined(separator: " "))"
             throw ControlUsageError(message: "\(problem). Run `tartelet help` for the list.")
         }
-        var values: [String] = []
         var remaining = arguments[...]
-        while values.count < command.arguments.count, let value = remaining.first, !value.hasPrefix("--") {
-            values.append(value)
-            remaining = remaining.dropFirst()
-        }
-        guard values.count == command.arguments.count else {
-            let missing = command.arguments[values.count]
-            throw ControlUsageError(message: "\(command.name) needs \(missing). Usage: tartelet \(command.usage)")
-        }
+        let values = try positionalValues(for: command, remaining: &remaining)
         var invocation = ControlInvocation(command: command, counts: [:], arguments: values)
         while let argument = remaining.popFirst() {
             if argument == "--", command.rest != nil {
                 invocation.rest = Array(remaining)
                 break
-            }
-            if takeOptional(argument, into: &invocation) {
-                continue
             }
             guard let flag = command.flags.first(where: { $0.name == argument }) else {
                 throw ControlUsageError(message: "\(command.name) does not take \(argument). Usage: tartelet \(command.usage)")
@@ -261,12 +257,37 @@ public enum ControlCommands {
         return invocation
     }
 
-    static func takeOptional(_ argument: String, into invocation: inout ControlInvocation) -> Bool {
-        guard !argument.hasPrefix("--"), invocation.optionalArguments.count < invocation.command.optionalArguments.count else {
-            return false
+    private static func positionalValues(
+        for command: ControlCommand, remaining: inout ArraySlice<String>
+    ) throws -> [String] {
+        var values: [String] = []
+        while values.count < command.arguments.count, let value = remaining.first, !value.hasPrefix("--") {
+            values.append(value)
+            remaining = remaining.dropFirst()
         }
-        invocation.optionalArguments.append(argument)
-        return true
+        guard values.count == command.arguments.count else {
+            let missing = command.arguments[values.count]
+            throw ControlUsageError(message: "\(command.name) needs \(missing). Usage: tartelet \(command.usage)")
+        }
+        while values.count < command.arguments.count + command.optionalArguments.count,
+              let value = remaining.first, !value.hasPrefix("--") {
+            values.append(value)
+            remaining = remaining.dropFirst()
+        }
+        guard !command.repeatingArguments.isEmpty else {
+            return values
+        }
+        var extra: [String] = []
+        while let value = remaining.first, !value.hasPrefix("--") {
+            extra.append(value)
+            remaining = remaining.dropFirst()
+        }
+        let width = command.repeatingArguments.count
+        guard extra.count >= width, extra.count.isMultiple(of: width) else {
+            let names = command.repeatingArguments.joined(separator: " and ")
+            throw ControlUsageError(message: "\(command.name) needs \(names) pairs. Usage: tartelet \(command.usage)")
+        }
+        return values + extra
     }
 
     public static func helpText(for argv: [String] = []) -> String {

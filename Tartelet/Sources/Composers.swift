@@ -160,7 +160,8 @@ enum Composers {
         readCapacity: { try await admission.read(templates: $0) },
         sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
         gitHubCredentialsStore: gitHubCredentialsStore,
-        slots: slotController
+        slots: slotController,
+        isEditorStarted: { editor.isStarted }
     )
 
     static let gitHubCredentialsStore = KeychainGitHubCredentialsStore(
