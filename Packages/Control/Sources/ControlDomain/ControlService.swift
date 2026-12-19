@@ -7,9 +7,10 @@ import VirtualMachineDomain
 
 /// Runs each command through the objects the Settings window and the menu bar use, and answers in JSON.
 /// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do, `vm exec`, which
-/// runs a command inside a guest, `vm add`, `vm copy`, `vm remove`, `vm protect` and `vm launcher`, which change the
-/// same manual VM list the Settings window edits, `settings set`, which saves the Settings window's store, and the
-/// slots writes, which change only the Slots folder.
+/// runs a command inside a guest, `pool start` (the menu bar's Start), `pool drain` (the menu bar's Stop), `pool stop`
+/// (an immediate stop that deletes clones), `vm add`, `vm copy`, `vm remove`, `vm protect` and `vm launcher`, which
+/// change the same manual VM list the Settings window edits, `settings set`, which saves the Settings window's store,
+/// and the slots writes, which change only the Slots folder.
 /// `vm list`, `vm exec`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list.
 @MainActor
@@ -65,6 +66,12 @@ public final class ControlService<Store: SettingsStore> {
         switch command.words {
         case ["status"]:
             return reply(status())
+        case let words where words.first == "pool":
+            return await PoolCommands(
+                app: app, settingsStore: settingsStore, pools: pools, readCapacity: readCapacity,
+                sshCredentialsStores: sshCredentialsStores, gitHubCredentialsStore: gitHubCredentialsStore,
+                maximumCounts: maximumCounts
+            ).handle(invocation)
         case ["capacity"]:
             return await capacity(invocation.counts)
         case ["vm", "list"]:
