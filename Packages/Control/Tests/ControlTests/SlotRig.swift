@@ -54,6 +54,10 @@ final class SlotRig {
     let socket: String
     let qa: FakeLauncherHost.Machine
     private var server: ControlServer?
+    /// What each command reads on its standard input; the real command's is a pipe or a terminal.
+    var input: @Sendable () throws -> Data? = { Data() }
+    /// Raised by every command that read its standard input.
+    let inputRead = ReadFlag()
     /// The simulated pool's macOS guests; the host counts them with every running role.
     var poolRunning = 0
     var outsideGuests = 0
@@ -109,6 +113,12 @@ final class SlotRig {
     func run(_ argv: [String], pollInterval: Duration = .milliseconds(20)) async throws -> Reply {
         var client = ControlClient(socketPath: socket, version: .init(version: "1.0", build: "7"), timeout: .seconds(10))
         client.pollInterval = pollInterval
+        let input = self.input
+        let read = inputRead
+        client.standardInput = {
+            read.raise()
+            return try input()
+        }
         let result = await Self.blocking(client, argv)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any], result.stdout)
         XCTAssertEqual(json["exit"] as? Int, Int(result.exit), "the JSON's exit is the command's exit")
@@ -161,5 +171,18 @@ final class SlotRig {
         await world.slots.tick()
         let status = try await run("slots")
         XCTAssertEqual(status.state, "settled")
+    }
+}
+
+final class ReadFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raised = false
+
+    var isRaised: Bool {
+        lock.withLock { raised }
+    }
+
+    func raise() {
+        lock.withLock { raised = true }
     }
 }

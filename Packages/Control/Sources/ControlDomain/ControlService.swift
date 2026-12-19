@@ -6,9 +6,10 @@ import SettingsDomain
 import VirtualMachineDomain
 
 /// Runs each command through the objects the Settings window and the menu bar use, and answers in JSON.
-/// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do, and the slots
-/// writes, which change only the Slots folder. Nothing here saves a setting. `vm list` and every slots command run the
-/// same discovery the Settings window runs, which can add running guests from other libraries to the saved list.
+/// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do, `vm exec`, which
+/// runs a command inside a guest, and the slots writes, which change only the Slots folder. Nothing here saves a setting.
+/// `vm list`, `vm exec` and every slots command run the same discovery the Settings window runs, which can add running
+/// guests from other libraries to the saved list.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -65,6 +66,8 @@ public final class ControlService<Store: SettingsStore> {
             return await change(invocation.arguments[0], starting: true)
         case ["vm", "stop"]:
             return await change(invocation.arguments[0], starting: false)
+        case ["vm", "exec"]:
+            return await exec(invocation, input: request.standardInput)
         case ["history"]:
             jobHistory.refreshReport()
             return reply(HistoryProjection(jobHistory))
@@ -199,6 +202,35 @@ private extension ControlService {
         let state = manualMachines.machine(machine.id).map { ManualMachinesProjection.state($0.state) }
         let action = starting ? "start" : "stop"
         return reply(MachineChangeProjection(name: name, action: action, state: state?.0 ?? "unknown"))
+    }
+
+    /// `vm exec`: the VM by the name `vm start` takes, then its command through Tart's guest agent. A command that ran
+    /// answers with its own exit code, whatever it is; only a command that did not run is an error.
+    func exec(_ invocation: ControlInvocation, input: Data) async -> Data {
+        let name = invocation.arguments[0]
+        let command = GuestCommand(
+            arguments: invocation.rest, user: invocation.strings["--user"]?.first,
+            timeout: .seconds(Int64(invocation.counts["--timeout"] ?? ControlCommands.defaultExecTimeout)), standardInput: input
+        )
+        guard !Task.isCancelled else {
+            return commandWentAway()
+        }
+        await manualMachines.refresh()
+        guard !Task.isCancelled else {
+            return commandWentAway()
+        }
+        do {
+            let result = try await manualMachines.exec(name, command)
+            return ControlJSON.line(ControlReply(app: app, exit: result.exitCode, result: GuestCommandProjection(vm: name, result)))
+        } catch let error as GuestCommandError {
+            return ControlJSON.failure(
+                ControlCommands.ExecErrors.exit(for: error.code.rawValue), code: error.code.rawValue, message: error.message, app: app
+            )
+        } catch is CancellationError {
+            return commandWentAway()
+        } catch {
+            return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
+        }
     }
 
     func commandWentAway() -> Data {

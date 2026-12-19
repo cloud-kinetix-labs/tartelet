@@ -109,6 +109,40 @@ public final class FakeManualHost: ManualMachineHost {
     public func bringForward(_ id: ManualMachineID) async throws {
         broughtForward.append(id)
     }
+
+    public private(set) var execCommands: [GuestExec] = []
+    /// What an exec answers once it ran, when `execFailure` stays nil.
+    public var execResult = GuestCommandResult(exitCode: 0)
+    /// The defect a test injects: every exec throws it, after `execDelay`.
+    public var execFailure: GuestCommandError?
+    public var execDelay: Duration?
+    /// The command answers with what it read on its standard input, as a guest round trip would.
+    public var execEchoesInput = false
+
+    public func exec(_ id: ManualMachineID, _ command: GuestCommand) async throws -> GuestCommandResult {
+        execCommands.append(GuestExec(id: id, command: command))
+        try Task.checkCancellation()
+        if let execDelay {
+            try await Task.sleep(for: execDelay)
+        }
+        if let execFailure {
+            throw execFailure
+        }
+        return execEchoesInput
+            ? GuestCommandResult(exitCode: execResult.exitCode, stdout: String(decoding: command.standardInput, as: UTF8.self))
+            : execResult
+    }
+}
+
+/// One command a test's Tart ran in a guest.
+public struct GuestExec: Equatable, Sendable {
+    public var id: ManualMachineID
+    public var command: GuestCommand
+
+    public init(id: ManualMachineID, command: GuestCommand) {
+        self.id = id
+        self.command = command
+    }
 }
 
 public final class FakeLaunch: ManualLaunch, @unchecked Sendable {

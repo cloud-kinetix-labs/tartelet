@@ -3,7 +3,8 @@ import Darwin
 import Foundation
 import LoggingDomain
 
-/// The app's end of the control socket: one JSON line in, one JSON line out, then the connection closes.
+/// The app's end of the control socket: one JSON line in, one JSON line out, then the connection closes. A request that
+/// reads standard input has the input on the connection after its line, read to its end before the request runs.
 /// Only the user the app runs as may connect: the folder is 0700, the socket 0600, and each peer's uid is checked.
 public final class ControlServer: @unchecked Sendable {
     public enum StartOutcome: Equatable, Sendable {
@@ -20,6 +21,7 @@ public final class ControlServer: @unchecked Sendable {
     private let requestTimeout: Duration
     private let replyTimeout: Duration
     private let answerLimit: Duration
+    private let inputTimeout: Duration
     private let peerUID: @Sendable (Int32) -> uid_t?
     private let handle: Handler
     private let queue = DispatchQueue(label: "dk.shape.Tartelet.control")
@@ -34,6 +36,7 @@ public final class ControlServer: @unchecked Sendable {
         requestTimeout: Duration = .seconds(5),
         replyTimeout: Duration = .seconds(30),
         answerLimit: Duration = .seconds(600),
+        inputTimeout: Duration = .seconds(60),
         peerUID: @escaping @Sendable (Int32) -> uid_t? = ControlServer.peerUID,
         handle: @escaping Handler
     ) {
@@ -42,6 +45,7 @@ public final class ControlServer: @unchecked Sendable {
         self.requestTimeout = requestTimeout
         self.replyTimeout = replyTimeout
         self.answerLimit = answerLimit
+        self.inputTimeout = inputTimeout
         self.peerUID = peerUID
         self.handle = handle
     }
@@ -172,7 +176,13 @@ private extension ControlServer {
         let end = UnixSocket.read(connection, until: deadline, limit: ControlRequest.maximumBytes) { $0.contains(UInt8(ascii: "\n")) }
         switch end {
         case let .complete(data):
-            let line = data.split(separator: UInt8(ascii: "\n"), maxSplits: 1, omittingEmptySubsequences: false).first ?? Data()
+            // Input that arrived with the line, in the same read, is the request's and not lost with the line.
+            let parts = data.split(separator: UInt8(ascii: "\n"), maxSplits: 1, omittingEmptySubsequences: false)
+            let line = parts.first ?? Data()
+            let arrived = parts.count > 1 ? parts[1] : Data()
+            guard line.count <= ControlRequest.maximumBytes else {
+                return reply(ControlJSON.failure(.usage, code: "usage", message: "The request is larger than \(ControlRequest.maximumBytes) bytes"))
+            }
             guard let request = try? JSONDecoder().decode(ControlRequest.self, from: line) else {
                 return reply(ControlJSON.failure(.usage, code: "usage", message: "The request is not a control request line"))
             }
@@ -183,13 +193,50 @@ private extension ControlServer {
                     message: "This app speaks control protocol \(ControlRequest.currentProtocol), not \(request.protocol)"
                 ))
             }
-            respond(to: request, on: connection)
+            guard request.readsStandardInput else {
+                return respond(to: request, on: connection)
+            }
+            guard let withInput = input(behind: request, arrived: arrived, on: connection, reply: reply) else {
+                return
+            }
+            respond(to: withInput, on: connection)
         case .timedOut:
             reply(ControlJSON.failure(.usage, code: "usage", message: "No complete request arrived within \(requestTimeout.components.seconds) s"))
         case .tooLarge:
             reply(ControlJSON.failure(.usage, code: "usage", message: "The request is larger than \(ControlRequest.maximumBytes) bytes"))
         case .failed:
             close(connection)
+        }
+    }
+
+    /// The request with the standard input that follows its line, `arrived` bytes of which came with the line. Nil once
+    /// the connection is answered or closed and nothing more may run on it. The input ends when the command closes its
+    /// sending side, which is also how a command that went away looks: only one of the two may have its request run.
+    func input(behind read: ControlRequest, arrived: Data, on connection: Int32, reply: (Data) -> Void) -> ControlRequest? {
+        var request = read
+        let limit = ControlRequest.maximumStandardInputBytes
+        switch UnixSocket.read(connection, until: ContinuousClock.now.advanced(by: inputTimeout), limit: limit - arrived.count) {
+        case let .complete(input) where !UnixSocket.peerClosed(connection):
+            request.standardInput = arrived + input
+            return request
+        case .complete:
+            close(connection)
+            return nil
+        case .timedOut:
+            reply(ControlJSON.failure(
+                .timedOut, code: "stdinTimeout",
+                message: "The command's standard input did not end within \(inputTimeout.components.seconds) s, so the request was not run"
+            ))
+            return nil
+        case .tooLarge:
+            reply(ControlJSON.failure(
+                .refused, code: "stdinTooLarge",
+                message: "The command's standard input is larger than \(limit) bytes, so the request was not run"
+            ))
+            return nil
+        case .failed:
+            close(connection)
+            return nil
         }
     }
 

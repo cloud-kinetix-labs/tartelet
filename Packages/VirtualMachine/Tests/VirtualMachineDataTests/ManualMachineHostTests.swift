@@ -157,6 +157,108 @@ final class ManualMachineHostTests: XCTestCase {
         try store.save(list)
         XCTAssertEqual(try store.load(), list)
     }
+
+    /// One command the process `tart exec` runs in was asked to run.
+    private struct Asked: Equatable {
+        var executable: String
+        var arguments: [String]
+        var environment: [String: String]
+        var command: GuestCommand
+    }
+
+    /// The process `tart exec` runs in, which writes down what it is asked, so no guest is needed.
+    private final class GuestCommands: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [Asked] = []
+        var answer = GuestCommandResult(exitCode: 0)
+        var failure: Error?
+
+        func run(
+            _ executable: String, _ arguments: [String], _ environment: [String: String], _ command: GuestCommand
+        ) async throws -> GuestCommandResult {
+            lock.withLock {
+                stored.append(Asked(executable: executable, arguments: arguments, environment: environment, command: command))
+            }
+            if let failure {
+                throw failure
+            }
+            return answer
+        }
+
+        var calls: [Asked] {
+            lock.withLock { stored }
+        }
+    }
+
+    func testExecRunsTheCommandAsGivenThroughTartInTheMachinesOwnLibrary() async throws {
+        let process = GuestCommands()
+        process.answer = GuestCommandResult(exitCode: 3, stdout: "out", stderr: "err", stderrTruncated: true)
+        let host = TartManualMachineHost(shell: RecordingShell(), tartPath: fixtureTartPath, guestCommandProcess: process.run)
+        let desk = ManualMachineID(library: "/tmp/library", name: "desk")
+        let answer = try await host.exec(desk, GuestCommand(arguments: ["/bin/echo", "a b", "-n", "--", "$HOME"], timeout: .seconds(9)))
+        XCTAssertEqual(answer, process.answer, "the command's own exit code and outputs are the answer")
+        let first = try XCTUnwrap(process.calls.first)
+        XCTAssertEqual(first.executable, fixtureTartPath)
+        XCTAssertEqual(first.arguments, ["exec", "desk", "/bin/echo", "a b", "-n", "--", "$HOME"], "as given, after the VM: no shell, no --")
+        XCTAssertEqual(first.environment, ["TART_HOME": "/tmp/library"], "the machine's own library, as the list and the start use it")
+        XCTAssertEqual(first.command.timeout, .seconds(9))
+
+        _ = try await host.exec(desk, GuestCommand(arguments: ["cat"], timeout: .seconds(5), standardInput: Data("x".utf8)))
+        XCTAssertEqual(process.calls.last?.arguments, ["exec", "-i", "desk", "cat"], "standard input is attached only when there is any")
+        XCTAssertEqual(process.calls.last?.command.standardInput, Data("x".utf8))
+
+        _ = try await host.exec(desk, GuestCommand(arguments: ["id", "-un"], user: "admin", timeout: .seconds(5)))
+        XCTAssertEqual(
+            process.calls.last?.arguments, ["exec", "desk", "sudo", "-H", "-n", "-u", "admin", "--", "id", "-un"],
+            "another user is asked of the guest's sudo, which never prompts"
+        )
+    }
+
+    func testExecTellsWhatTartSaysOfACommandThatNeverRanFromWhatTheCommandPrinted() {
+        let desk = "desk"
+        func failure(_ result: GuestCommandResult) -> GuestCommandError? {
+            TartManualMachineHost.failure(behind: result, name: desk)
+        }
+        XCTAssertEqual(failure(GuestCommandResult(exitCode: 125))?.code, .guestAgent, "125 with nothing at all is the agent's own")
+        let away = GuestCommandResult(
+            exitCode: 1, stderr: "Failed to connect to the VM using its control socket: connectToSocket: code = -1, is the Tart Guest Agent running?\n"
+        )
+        XCTAssertEqual(failure(away)?.code, .guestAgent)
+        XCTAssertEqual(failure(GuestCommandResult(exitCode: 2, stderr: "VM \"desk\" is not running\n"))?.code, .notRunning)
+        XCTAssertEqual(failure(GuestCommandResult(exitCode: 2, stderr: "the specified VM \"desk\" does not exist\n"))?.code, .missing)
+        for ran in [
+            GuestCommandResult(exitCode: 125, stderr: "usage: my-tool needs an argument\n"),
+            GuestCommandResult(exitCode: 125, stdout: "partial output"),
+            GuestCommandResult(exitCode: 2, stdout: "a line", stderr: "VM \"desk\" is not running\n"),
+            GuestCommandResult(exitCode: 2, stderr: "VM \"other\" is not running\n"),
+            GuestCommandResult(exitCode: 1, stderr: "Error: of the command's own")
+        ] {
+            XCTAssertNil(failure(ran), "a command that printed something ran, whatever it exited with: \(ran)")
+        }
+        XCTAssertTrue(failure(GuestCommandResult(exitCode: 125))?.message.contains("give its full path in the guest") == true)
+    }
+
+    func testExecReportsATimeoutAndATartThatCouldNotRun() async throws {
+        for (thrown, code) in [
+            (GuestCommandProcessError.timedOut as Error, GuestCommandError.Code.timedOut),
+            (GuestCommandProcessError.couldNotRun("posix_spawn failed"), .tart)
+        ] {
+            let process = GuestCommands()
+            process.failure = thrown
+            let host = TartManualMachineHost(shell: RecordingShell(), tartPath: fixtureTartPath, guestCommandProcess: process.run)
+            do {
+                _ = try await host.exec(ManualMachineID(library: "/tmp/library", name: "desk"), GuestCommand(arguments: ["true"], timeout: .seconds(9)))
+                XCTFail("\(code) is reported")
+            } catch let error as GuestCommandError {
+                XCTAssertEqual(error.code, code, error.message)
+                if code == .timedOut {
+                    XCTAssertTrue(error.message.contains("within 9 s"), error.message)
+                    XCTAssertTrue(error.message.contains("may still be running in desk"), error.message)
+                }
+            }
+        }
+    }
+
 }
 
 private let fixtureTartPath = "/opt/test/bin/tart"

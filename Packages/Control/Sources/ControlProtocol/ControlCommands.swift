@@ -16,13 +16,18 @@ public struct ControlFlag: Codable, Equatable, Sendable {
     public var kind: Kind
     /// May be given more than once; every value is kept, in order. Otherwise the last one counts.
     public var repeatable: Bool
+    /// The numbers a count flag takes; any whole number, zero or more, when nil.
+    public var limits: ClosedRange<Int>?
 
-    public init(_ name: String, value: String, summary: String, kind: Kind = .count, repeatable: Bool = false) {
+    public init(
+        _ name: String, value: String, summary: String, kind: Kind = .count, repeatable: Bool = false, limits: ClosedRange<Int>? = nil
+    ) {
         self.name = name
         self.value = value
         self.summary = summary
         self.kind = kind
         self.repeatable = repeatable
+        self.limits = limits
     }
 
     public static func bool(_ name: String, summary: String) -> Self {
@@ -61,19 +66,25 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     public var result: String?
     /// The error codes this command can end with, beyond a usage error and the transport's own exits.
     public var errors: [ControlErrorCode]
+    /// The name of the values taken verbatim after `--`, such as `COMMAND`; nil when the command takes none.
+    public var rest: String?
 
     public var name: String {
         words.joined(separator: " ")
     }
 
     public var usage: String {
-        ([name] + arguments.map { "<\($0)>" } + flags.map(\.usage)).joined(separator: " ")
+        var words = [name] + arguments.map { "<\($0)>" } + flags.map(\.usage)
+        if let rest {
+            words.append("-- <\(rest)>...")
+        }
+        return words.joined(separator: " ")
     }
 
     init(
         _ words: [String], arguments: [String] = [], flags: [ControlFlag] = [], summary: String,
         details: String? = nil, writes: Bool = false, answeredLocally: Bool = false, result: String? = nil,
-        errors: [ControlErrorCode] = []
+        errors: [ControlErrorCode] = [], rest: String? = nil
     ) {
         self.words = words
         self.arguments = arguments
@@ -84,6 +95,7 @@ public struct ControlCommand: Codable, Equatable, Sendable {
         self.answeredLocally = answeredLocally
         self.result = result
         self.errors = errors
+        self.rest = rest
     }
 }
 
@@ -101,6 +113,8 @@ public struct ControlInvocation: Equatable, Sendable {
     public var strings: [String: [String]] = [:]
     /// The bool flags given.
     public var switches: Set<String> = []
+    /// The values after `--`, verbatim, for a command that takes them.
+    public var rest: [String] = []
 }
 
 /// The one table behind help, schema and parsing, compiled into both the command and the app.
@@ -160,7 +174,7 @@ public enum ControlCommands {
         ControlCommand(["version"], summary: "This command's version and, when it runs, the app's.", answeredLocally: true),
         ControlCommand(["schema"], summary: "Every command, its flags and the exit codes, as JSON.", answeredLocally: true),
         ControlCommand(["help"], summary: "This text; `help <command>` for one command.", answeredLocally: true)
-    ] + slots
+    ] + exec + slots
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -186,6 +200,10 @@ public enum ControlCommands {
         }
         var invocation = ControlInvocation(command: command, counts: [:], arguments: values)
         while let argument = remaining.popFirst() {
+            if argument == "--", command.rest != nil {
+                invocation.rest = Array(remaining)
+                break
+            }
             guard let flag = command.flags.first(where: { $0.name == argument }) else {
                 throw ControlUsageError(message: "\(command.name) does not take \(argument). Usage: tartelet \(command.usage)")
             }
@@ -196,6 +214,9 @@ public enum ControlCommands {
                 guard let value = remaining.popFirst(), let number = Int(value), number >= 0 else {
                     throw ControlUsageError(message: "\(flag.name) needs a whole number, 0 or more")
                 }
+                if let limits = flag.limits, !limits.contains(number) {
+                    throw ControlUsageError(message: "\(flag.name) needs a whole number from \(limits.lowerBound) to \(limits.upperBound)")
+                }
                 invocation.counts[flag.name] = number
             case .string:
                 guard let value = remaining.popFirst(), !value.isEmpty, !value.hasPrefix("--") else {
@@ -203,6 +224,9 @@ public enum ControlCommands {
                 }
                 invocation.strings[flag.name] = (flag.repeatable ? invocation.strings[flag.name] ?? [] : []) + [value]
             }
+        }
+        if let rest = command.rest, invocation.rest.isEmpty {
+            throw ControlUsageError(message: "\(command.name) needs `--` and a \(rest) after it. Usage: tartelet \(command.usage)")
         }
         return invocation
     }
@@ -230,6 +254,7 @@ public enum ControlCommands {
         ] + exits + [
             "",
             "vm start and vm stop wait for the VM, up to a minute or two.",
+            "vm exec waits for its command, up to --timeout S; it ends with the command's own exit code.",
             "A slots write returns once the plan is saved; --wait S re-reads `slots` until it settles or S seconds pass.",
             "",
             "A read can wait on macOS: status reads the Keychain, and capacity and vm list run tart against each Tart library,",

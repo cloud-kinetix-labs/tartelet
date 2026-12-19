@@ -109,10 +109,20 @@ public enum UnixSocket {
                 }
                 inputEnded = count == 0
             }
-            if inputEnded, Darwin.write(connection, buffer, 0) < 0, errno != EINTR, errno != EAGAIN {
+            if inputEnded, peerClosed(connection) {
                 return .hungUp
             }
         }
+    }
+
+    /// True once the peer of `connection` has closed it altogether, as a command that went away has. A peer that only
+    /// ended its input keeps the connection: an empty write then succeeds, and fails with EPIPE only once it is closed.
+    public static func peerClosed(_ connection: Int32) -> Bool {
+        var byte: UInt8 = 0
+        guard Darwin.write(connection, &byte, 0) < 0 else {
+            return false
+        }
+        return errno != EINTR && errno != EAGAIN
     }
 
     public enum ReadEnd: Equatable {
@@ -159,11 +169,12 @@ public enum UnixSocket {
                 return .complete(data)
             }
             data.append(contentsOf: buffer[0 ..< count])
-            if data.count > limit {
-                return .tooLarge
-            }
+            // What follows the end in the same read belongs to whoever reads next, so the limit is judged after it.
             if stop(data) {
                 return .complete(data)
+            }
+            if data.count > limit {
+                return .tooLarge
             }
         }
     }
