@@ -22,7 +22,7 @@ public extension ControlCommands {
         )
         public static let stillPending = ControlErrorCode(
             "stillPending", .pending,
-            "--wait ended while the pool change was still being carried out. Not the app failing to answer, which is 75."
+            "--wait ended while the pool change was still being carried out. `id` is the operation. Not the app failing to answer, which is 75."
         )
 
         public static let start = [notReady, capacity, draining, refused, unavailable, stillPending]

@@ -131,7 +131,7 @@ _Avoid_: slot, license, VM quota
 _Not to be confused with_: a **Fleet slot**.
 
 **Slots**:
-The feature, and the `tartelet slots` commands, that split the Mac's two **Seats** among the **External Pool**, **Role** VMs, and unused seats. Every switch is a command; nothing moves a seat on its own.
+The feature, and the `tartelet slots` commands, that split the Mac's two **Seats** among the **External Pool**, **Role** VMs, and unused seats. Every switch is a command; nothing moves a seat on its own. A role whose restart setting is on may be started again after an unexpected stop, while the plan still gives it that seat.
 _Avoid_: scheduler, orchestrator
 _Not to be confused with_: a **Fleet slot**.
 
@@ -145,7 +145,7 @@ _Avoid_: Lease, version, revision, epoch
 _Not to be confused with_: **Schema**, which versions a JSON file format. This repository has no Lease type. A capacity hold is a **Reservation**.
 
 **Settled**:
-A **Generation** whose plan matches what is running. Once settled, the app stops acting on it. A role started or stopped by hand afterwards stays that way until the next write.
+A **Generation** whose plan matches what is running. Once settled, the app stops acting on it. A role started or stopped by hand afterwards stays that way until the next write, unless that role's restart setting is on and the role stopped unexpectedly while the plan still gave it a seat.
 _Avoid_: converged, applied (when the app's own carry-out is meant)
 _Not to be confused with_: **Applied Generation**, which is the external pool's report.
 
@@ -281,10 +281,25 @@ _Not to be confused with_: the `tartelet` command.
 The app object that runs each forwarded command through the same pools, manual VMs, history, and slots objects the Settings window and menu bar use.
 _Avoid_: API server, handler
 
+**Operation**:
+A long-running change the app is still carrying out after a command returns, such as a **Slots** plan being applied, a **Runner Pool** draining, or a history import. `tartelet tasks` lists operations. A command that ends pending reports the operation id.
+_Avoid_: job, task (when the `tasks` command's operations are meant)
+_Not to be confused with_: a GitHub Actions job, or a **Job Record**.
+
 **Schema**:
 The `tartelet schema` listing of commands, flags, machine-readable result and error schemas, and error codes. `mcp serve`, `completion`, and `events` are listed there as CLI-only. In slots files, `schema` is also the JSON format version; a reader refuses a version it does not know.
 _Avoid_: API spec, OpenAPI
 _Not to be confused with_: **Generation**.
+
+**Audit Log**:
+The bounded record of control-socket writes, kept across app restarts. Each entry names the command, its non-secret arguments, the caller, the outcome, and the plan generation before and after a **Slots** write. `tartelet audit` reads it. Secret values are never stored.
+_Avoid_: job history, event stream
+_Not to be confused with_: **Job History**, which records fleet lifecycle and GitHub jobs.
+
+**Hook**:
+A saved host command Tartelet runs when a documented lifecycle event happens, such as a **Runner Pool** starting or a `slots` generation settling. `tartelet hooks` lists, saves, removes and tests them. A hook runs for at most 30 seconds, and its failure never changes **Runner Pool** or **Slots** behaviour.
+_Avoid_: callback, webhook, plugin
+_Not to be confused with_: the guest **Pre-run script** and **Post-run script**.
 
 ## GitHub, SSH, and guest setup
 

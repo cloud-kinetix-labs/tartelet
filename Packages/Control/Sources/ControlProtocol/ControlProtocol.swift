@@ -15,6 +15,10 @@ public struct ControlRequest: Codable, Equatable, Sendable {
     public var readsStandardInput: Bool
     /// The standard input the app read after the line. It is never encoded: only the connection carries it.
     public var standardInput: Data
+    /// Who connected. Filled by the control server from the socket; never encoded on the request line.
+    public var caller: ControlCaller?
+    /// True when the caller is a named local user granted read-only access. Filled by the control server; never encoded.
+    public var readOnly: Bool
 
     public init(argv: [String], protocol: Int = Self.currentProtocol) {
         self.init(argv: argv, readsStandardInput: false, protocol: `protocol`)
@@ -25,6 +29,8 @@ public struct ControlRequest: Codable, Equatable, Sendable {
         self.argv = argv
         self.readsStandardInput = readsStandardInput
         standardInput = Data()
+        caller = nil
+        readOnly = false
     }
 
     enum CodingKeys: String, CodingKey {
@@ -39,6 +45,8 @@ public struct ControlRequest: Codable, Equatable, Sendable {
         self.argv = try container.decode([String].self, forKey: .argv)
         readsStandardInput = try container.decodeIfPresent(Bool.self, forKey: .readsStandardInput) ?? false
         standardInput = Data()
+        caller = nil
+        readOnly = false
     }
 
     /// A request that reads no input is encoded as it always was, so an older app reads it unchanged.
@@ -49,6 +57,19 @@ public struct ControlRequest: Codable, Equatable, Sendable {
         if readsStandardInput {
             try container.encode(true, forKey: .readsStandardInput)
         }
+    }
+}
+
+/// The process at the other end of the control socket.
+public struct ControlCaller: Equatable, Sendable {
+    public var pid: Int32
+    public var uid: UInt32
+    public var name: String
+
+    public init(pid: Int32, uid: UInt32, name: String) {
+        self.pid = pid
+        self.uid = uid
+        self.name = name
     }
 }
 
@@ -113,12 +134,15 @@ public struct ControlFailure: Codable, Equatable, Sendable {
     public var reasons: [String]?
     /// The plan generation in force, on a `--if-generation` conflict.
     public var generation: Int?
+    /// The operation a pending command is still carrying out.
+    public var id: String?
 
-    public init(code: String, message: String, reasons: [String]? = nil, generation: Int? = nil) {
+    public init(code: String, message: String, reasons: [String]? = nil, generation: Int? = nil, id: String? = nil) {
         self.code = code
         self.message = message
         self.reasons = reasons
         self.generation = generation
+        self.id = id
     }
 }
 
@@ -189,19 +213,21 @@ public enum ControlJSON {
 
     public static func failure(
         _ exit: ControlExit, code: String, message: String, reasons: [String]? = nil, generation: Int? = nil,
-        app: ControlAppInfo? = nil
+        id: String? = nil, app: ControlAppInfo? = nil
     ) -> Data {
         line(ControlReply(
-            app: app, exit: exit, error: ControlFailure(code: code, message: message, reasons: reasons, generation: generation)
+            app: app, exit: exit,
+            error: ControlFailure(code: code, message: message, reasons: reasons, generation: generation, id: id)
         ))
     }
 
     /// A failure with an exit code that is not one of the app's own, such as ssh's, when a command speaks for it.
     public static func failure(
-        exitCode: Int32, code: String, message: String, reasons: [String]? = nil, generation: Int? = nil
+        exitCode: Int32, code: String, message: String, reasons: [String]? = nil, generation: Int? = nil, id: String? = nil
     ) -> Data {
         line(ControlReply(
-            app: nil, exitCode: exitCode, error: ControlFailure(code: code, message: message, reasons: reasons, generation: generation)
+            app: nil, exitCode: exitCode,
+            error: ControlFailure(code: code, message: message, reasons: reasons, generation: generation, id: id)
         ))
     }
 }

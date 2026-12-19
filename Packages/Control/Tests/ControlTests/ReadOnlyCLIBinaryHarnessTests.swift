@@ -94,6 +94,24 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
         let grantedEvents = try await harness.run(["events", "--last", "20", "--duration", "0"])
         XCTAssertEqual(grantedEvents.exit, 0, grantedEvents.stdoutText)
         XCTAssertEqual(grantedEvents.stdoutText, ownerEvents.stdoutText, "read-only events matches the owner")
+
+        serve(rig)
+        let written = try await run(harness, ["ssh-config"])
+        XCTAssertEqual(written.exit, 0, written.stdoutText)
+        let before = try String(contentsOf: rig.world.sshConfigGenerated, encoding: .utf8)
+        rig.world.host.ipAddresses["ci-mac"] = "192.168.64.88"
+        serve(rig, as: nobodyUID)
+        let readOnlyStatus = try await run(harness, ["status"])
+        XCTAssertEqual(readOnlyStatus.exit, 0, readOnlyStatus.stdoutText)
+        XCTAssertEqual(
+            try String(contentsOf: rig.world.sshConfigGenerated, encoding: .utf8), before,
+            "a read-only caller does not rewrite Tartelet's SSH configuration"
+        )
+        serve(rig)
+        let ownerStatus = try await run(harness, ["status"])
+        XCTAssertEqual(ownerStatus.exit, 0, ownerStatus.stdoutText)
+        let afterOwner = try String(contentsOf: rig.world.sshConfigGenerated, encoding: .utf8)
+        XCTAssertTrue(afterOwner.contains("HostName 192.168.64.88"), afterOwner)
     }
 
     func testGrantedReadOnlyCallerWritesAreRefusedAndNothingChanges() async throws {
@@ -322,7 +340,11 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["allocation", "check"],
         ["analytics", "host"],
         ["analytics", "steps"],
-        ["analytics", "tests"]
+        ["analytics", "tests"],
+        ["tasks"],
+        ["tasks", "--all"],
+        ["audit"],
+        ["hooks", "list"]
     ]
 
     static let writes: [[String]] = [
@@ -332,6 +354,7 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["vm", "start", "ci-mac"],
         ["vm", "stop", "ci-mac"],
         ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
+        ["vm", "copy-file", "ci-mac", "--to-guest", "/tmp/a", "/tmp/b"],
         ["vm", "add", "linux-1"],
         ["vm", "copy", "ci-mac", "--as", "desk-copy"],
         ["vm", "remove", "ci-mac"],
@@ -339,8 +362,11 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["vm", "protect", "ci-mac", "on"],
         ["vm", "launcher", "qa-1"],
         ["vm", "launcher", "qa-1", "--cpus", "2"],
+        ["vm", "prune"],
+        ["vm", "prune", "--dry-run"],
         ["slots", "role", "add", "linux-1"],
         ["slots", "role", "remove", "qa-1"],
+        ["slots", "role", "restart", "qa-1", "--on"],
         ["slots", "set", "--pool", "1"],
         ["slots", "switch", "pool", "qa-1"],
         ["slots", "drain"],
@@ -356,7 +382,14 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["history", "import"],
         ["allocation", "apply"],
         ["allocation", "apply", "--dry-run"],
-        ["daemon", "stop"]
+        ["ssh-config"],
+        ["ssh-config", "--print"],
+        ["ssh-config", "--install"],
+        ["ssh-config", "--uninstall"],
+        ["daemon", "stop"],
+        ["hooks", "set", "poolStarted", "true"],
+        ["hooks", "remove", "poolStarted"],
+        ["hooks", "test", "poolStarted"]
     ]
 
     func prepareWorld(_ rig: SlotRig) async throws {
@@ -413,7 +446,9 @@ private extension ReadOnlyCLIBinaryHarnessTests {
             linuxStarted: rig.world.pools.fleet(.linux).isStarted,
             machines: rig.world.manualMachines.machines.map(\.id.name).sorted(),
             linuxCount: rig.world.settings[pool: .linux, \.numberOfVirtualMachines],
-            linuxPasswordSet: !(rig.world.ssh[.linux]?.password ?? "").isEmpty
+            linuxPasswordSet: !(rig.world.ssh[.linux]?.password ?? "").isEmpty,
+            sshConfigExists: FileManager.default.fileExists(atPath: rig.world.sshConfigGenerated.path),
+            userSSHConfigExists: FileManager.default.fileExists(atPath: rig.world.userSSHConfig.path)
         )
     }
 }
@@ -426,4 +461,6 @@ private struct WorldSnapshot: Equatable {
     var machines: [String]
     var linuxCount: Int
     var linuxPasswordSet: Bool
+    var sshConfigExists: Bool
+    var userSSHConfigExists: Bool
 }
