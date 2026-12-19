@@ -156,6 +156,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["images", "list"],
             ["auth", "status"],
             ["auth", "clear", "linux.sshPassword"],
+            ["ssh-config", "--print"],
             ["daemon", "start"],
             ["daemon", "stop"],
             ["logs", "export"],
@@ -180,7 +181,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
             ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"],
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
-            ["auth", "status"], ["auth", "clear", "gitHub.appID"], ["daemon", "stop"],
+            ["auth", "status"], ["auth", "clear", "gitHub.appID"],
+            ["ssh-config", "--print"], ["daemon", "stop"],
             ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
             ["analytics", "job", "1"], ["analytics", "host"],
             ["analytics", "steps"], ["analytics", "tests"],
@@ -566,7 +568,9 @@ private enum CLIBinaryHarnessCatalog {
         (["daemon", "start", "--nope"], "daemon start"),
         (["daemon", "stop"], "daemon stop"),
         (["daemon", "stop", "--nope"], "daemon stop"),
-        (["mcp", "serve", "--nope"], "mcp serve")
+        (["mcp", "serve", "--nope"], "mcp serve"),
+        (["ssh-config"], "ssh-config"),
+        (["ssh-config", "--print", "--install"], "ssh-config")
     ]
 
     static let listedCommands: Set<String> = [
@@ -579,6 +583,7 @@ private enum CLIBinaryHarnessCatalog {
         "auth status", "auth set", "auth clear",
         "daemon start", "daemon stop",
         "mcp serve",
+        "ssh-config",
         "events", "logs export", "history import", "allocation check", "allocation apply",
         "analytics job", "analytics host", "analytics steps", "analytics tests"
     ]

@@ -223,9 +223,10 @@ private extension ControlServer {
             guard line.count <= ControlRequest.maximumBytes else {
                 return reply(ControlJSON.failure(.usage, code: "usage", message: "The request is larger than \(ControlRequest.maximumBytes) bytes"))
             }
-            guard let request = try? JSONDecoder().decode(ControlRequest.self, from: line) else {
+            guard var request = try? JSONDecoder().decode(ControlRequest.self, from: line) else {
                 return reply(ControlJSON.failure(.usage, code: "usage", message: "The request is not a control request line"))
             }
+            request.callerMayWrite = access != .readOnly
             guard request.protocol == ControlRequest.currentProtocol else {
                 return reply(ControlJSON.failure(
                     .usage,

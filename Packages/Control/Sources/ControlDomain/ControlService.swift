@@ -14,6 +14,9 @@ import VirtualMachineDomain
 /// which change only the Slots folder, `history import`, which reads GitHub into the local ledger, and
 /// `allocation apply`, which saves the reviewed pool counts.
 /// `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
+/// `ssh-config` maps each manual and role VM name to its current address and guest username, and never writes a password.
+/// `--print` reads the machines already on the list and writes nothing. After Tartelet's SSH file exists, later owner
+/// commands rewrite that file from the listed machines without discovering guests. A read-only caller never rewrites it.
 /// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export` and
 /// `allocation check`, `analytics job`, `analytics host`, `analytics steps` and `analytics tests` read and save nothing.
@@ -29,6 +32,7 @@ public final class ControlService<Store: SettingsStore> {
     private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let gitHubCredentialsStore: GitHubCredentialsStore
     private let sshProbe: GuestSSHProbe
+    private let sshConfig: SSHConfigFiles?
     private let slots: SlotController?
     private let keepAwake: KeepAwakeController?
     private let answeringProcess: AnsweringProcess
@@ -49,6 +53,7 @@ public final class ControlService<Store: SettingsStore> {
         sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
         gitHubCredentialsStore: GitHubCredentialsStore,
         sshProbe: GuestSSHProbe,
+        sshConfig: SSHConfigFiles? = nil,
         slots: SlotController? = nil,
         keepAwake: KeepAwakeController? = nil,
         answeringProcess: AnsweringProcess = .menuBar,
@@ -68,6 +73,7 @@ public final class ControlService<Store: SettingsStore> {
         self.sshCredentialsStores = sshCredentialsStores
         self.gitHubCredentialsStore = gitHubCredentialsStore
         self.sshProbe = sshProbe
+        self.sshConfig = sshConfig
         self.slots = slots
         self.keepAwake = keepAwake
         self.answeringProcess = answeringProcess
@@ -90,6 +96,14 @@ public final class ControlService<Store: SettingsStore> {
         await keepAwake?.refresh()
         let reply = await answer(invocation, request: request)
         await keepAwake?.refresh()
+        if invocation.command.words == ["ssh-config"] || !request.callerMayWrite {
+            return reply
+        }
+        if let sshConfig {
+            await SSHConfigCommands(
+                manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, files: sshConfig, app: app
+            ).refreshIfWritten()
+        }
         return reply
     }
 
@@ -131,6 +145,13 @@ public final class ControlService<Store: SettingsStore> {
             return await GuestCommands(
                 manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, sshProbe: sshProbe, app: app
             ).wait(invocation)
+        case ["ssh-config"]:
+            guard let sshConfig else {
+                return ControlJSON.failure(.usage, code: "usage", message: "This app does not keep ssh-config", app: app)
+            }
+            return await SSHConfigCommands(
+                manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, files: sshConfig, app: app
+            ).handle(invocation)
         case ["vm", "add"], ["vm", "copy"], ["vm", "remove"], ["vm", "protect"], ["vm", "launcher"]:
             return await VMCommands(manualMachines: manualMachines, settingsStore: settingsStore, slots: slots, app: app)
                 .handle(invocation)
