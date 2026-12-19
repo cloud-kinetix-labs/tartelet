@@ -121,6 +121,10 @@ extension ControlJSONSchema {
         Self(type: .name("boolean"), description: description)
     }
 
+    static func null(description: String? = nil) -> Self {
+        Self(type: .name("null"), description: description)
+    }
+
     static func dictionary(_ values: ControlJSONSchema, description: String? = nil) -> Self {
         Self(type: .name("object"), additionalProperties: .schema(values), description: description)
     }

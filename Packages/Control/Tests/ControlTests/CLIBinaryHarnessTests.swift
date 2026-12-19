@@ -158,6 +158,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["slots", "cancel"],
             ["slots", "preset", "remove", "two-runners"],
             ["slots", "role", "remove", "qa-1"],
+            ["settings", "get"],
+            ["settings", "set", "cpuOvercommit", "2"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -166,7 +168,10 @@ final class CLIBinaryHarnessTests: XCTestCase {
         }
 
         rig.stopServer()
-        for arguments in [["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"]] {
+        for arguments in [
+            ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
+            ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"]
+        ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
             XCTAssertEqual(reply.exit, 69, arguments.joined(separator: " "))
@@ -332,7 +337,11 @@ final class CLIBinaryHarnessTests: XCTestCase {
         (["slots", "preset", "save", "bad name"], "slots preset save"),
         (["slots", "preset", "remove", "again"], "slots preset remove"),
         (["slots", "preset", "remove", "missing"], "slots preset remove"),
-        (["slots", "role", "remove", "qa-1"], "slots role remove")
+        (["slots", "role", "remove", "qa-1"], "slots role remove"),
+        (["settings", "get"], "settings get"),
+        (["settings", "get", "no-such-key"], "settings get"),
+        (["settings", "set", "linux.count", "1"], "settings set"),
+        (["settings", "set", "linux.count", "99"], "settings set")
     ]
 
     /// Templates so capacity can admit, a stopped persistent copy, a launcher role VM, and a pool report.
@@ -351,6 +360,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         "status", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
         "vm exec",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
-        "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove"
+        "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
+        "settings get", "settings set"
     ]
 }
