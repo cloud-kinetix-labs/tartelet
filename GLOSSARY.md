@@ -313,6 +313,10 @@ _Avoid_: window mode, headless
 Whether a **Runner Pool** is ready to start: template, SSH login, GitHub App, and scope names are set, or the Mac is **Served elsewhere**.
 _Avoid_: health, status (when this readiness check is meant)
 
+**Keep awake**:
+The setting that makes Tartelet prevent idle system sleep while a **Runner Pool** or a **slots** **Role** VM it manages is running. `tartelet status` reports whether that hold is active.
+_Avoid_: caffeinate, insomnia, sleep lock
+
 ## Verification and CI
 
 **CI step list**:
