@@ -10,11 +10,12 @@ extension ControlSchemas {
             "startPoolsAtLaunch": .bool(),
             "highestStartPressure": .string(),
             "cpuOvercommit": .integer(),
+            "keepAwakeHold": .bool(description: "True while Tartelet is keeping the Mac from idle sleep."),
             "pools": .dictionary(pool),
             "gitHub": gitHub
         ],
         required: [
-            "selectedLibrary", "startPoolsAtLaunch", "highestStartPressure", "cpuOvercommit", "pools", "gitHub"
+            "selectedLibrary", "startPoolsAtLaunch", "highestStartPressure", "cpuOvercommit", "keepAwakeHold", "pools", "gitHub"
         ]
     )
 

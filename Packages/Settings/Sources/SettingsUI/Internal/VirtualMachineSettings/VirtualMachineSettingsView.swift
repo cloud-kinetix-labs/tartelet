@@ -63,6 +63,15 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
                     .foregroundStyle(.secondary)
             }
             Section {
+                Toggle(isOn: $settingsStore.keepAwake) {
+                    Text(L10n.Settings.VirtualMachine.keepAwake)
+                }
+            } footer: {
+                Text(L10n.Settings.VirtualMachine.keepAwakeFooter)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 Picker(L10n.Settings.VirtualMachine.pressureTitle, selection: $settingsStore.highestStartPressure) {
                     Text(L10n.Settings.VirtualMachine.pressureNormal).tag(MemoryPressure.normal)
                     Text(L10n.Settings.VirtualMachine.pressureWarning).tag(MemoryPressure.warning)

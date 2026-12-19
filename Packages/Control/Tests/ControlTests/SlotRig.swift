@@ -93,9 +93,11 @@ final class SlotRig {
         }
         XCTAssertEqual(server.start(), .listening)
         self.server = server
+        world.keepAwake.start()
     }
 
     func stopServer() {
+        world.keepAwake.release()
         server?.stop()
         server = nil
         unlink(socket)

@@ -21,6 +21,8 @@ Please refer to the following articles in [the wiki](https://github.com/shapehq/
 
 To run jobs on Ubuntu ARM64 guests, see [Running Jobs on a Linux Virtual Machine](docs/linux-virtual-machines.md).
 
+To keep the Mac from idle sleep while pools or role VMs run, see [Keeping the Mac awake while runner pools run](docs/keep-awake.md).
+
 ## 👨‍🔧 How does it work?
 
 ![Screenshot of Tartelet running two virtual machines](screenshot.jpg)
