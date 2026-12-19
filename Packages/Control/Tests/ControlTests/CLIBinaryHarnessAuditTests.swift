@@ -61,6 +61,10 @@ final class CLIBinaryHarnessAuditTests: XCTestCase {
         XCTAssertEqual(authStatus.exit, 0)
         let analytics = try await run(harness, ["analytics", "host"])
         XCTAssertEqual(analytics.exit, 0, analytics.stdoutText)
+        let analyticsSteps = try await run(harness, ["analytics", "steps"])
+        XCTAssertEqual(analyticsSteps.exit, 0, analyticsSteps.stdoutText)
+        let analyticsTests = try await run(harness, ["analytics", "tests"])
+        XCTAssertEqual(analyticsTests.exit, 0, analyticsTests.stdoutText)
 
         let afterReads = try await run(harness, ["audit"])
         XCTAssertEqual(try entries(afterReads).count, baseline, "read-only commands are not recorded as writes")
@@ -104,7 +108,10 @@ final class CLIBinaryHarnessAuditTests: XCTestCase {
         XCTAssertNil(writes[0]["generationAfter"])
 
         let commands = recorded.compactMap { $0["command"] as? String }
-        for read in ["status", "settings get", "slots", "auth status", "analytics host", "audit"] {
+        for read in [
+            "status", "settings get", "slots", "auth status",
+            "analytics host", "analytics steps", "analytics tests", "audit"
+        ] {
             XCTAssertFalse(commands.contains(read), "\(read) must not appear as a write")
         }
         _ = rig

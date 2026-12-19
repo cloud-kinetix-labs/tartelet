@@ -164,6 +164,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["allocation", "apply", "--dry-run"],
             ["analytics", "job", "1"],
             ["analytics", "host"],
+            ["analytics", "steps"],
+            ["analytics", "tests"],
             ["audit"],
             ["not-a-command"],
             ["status", "--verbose"]
@@ -182,6 +184,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["auth", "status"], ["auth", "clear", "gitHub.appID"], ["daemon", "stop"],
             ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
             ["analytics", "job", "1"], ["analytics", "host"],
+            ["analytics", "steps"], ["analytics", "tests"],
             ["events", "--duration", "0"], ["audit"]
         ] {
             let reply = try await harness.run(arguments)
@@ -416,6 +419,10 @@ private enum CLIAnalyticsSchema {
             cpuPercent: 18, memoryUsedBytes: 1 << 30, vcpus: 3, memoryBytes: 4 << 30
         ))
         try await check(["analytics", "job", "76"], "analytics job", #filePath, #line)
+        try await check(["analytics", "steps"], "analytics steps", #filePath, #line)
+        try await check(["analytics", "steps", "--since", "nope"], "analytics steps", #filePath, #line)
+        try await check(["analytics", "tests"], "analytics tests", #filePath, #line)
+        try await check(["analytics", "tests", "--since", "nope"], "analytics tests", #filePath, #line)
         rig.world.historyClient.tokenError = GitHubJobHistoryError.permissionNotGranted
     }
 }
@@ -471,7 +478,7 @@ private enum CLISchemaContracts {
         }
         if [
             "logs export", "history import", "allocation check", "allocation apply",
-            "analytics job", "analytics host", "audit"
+            "analytics job", "analytics host", "analytics steps", "analytics tests", "audit"
         ].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
@@ -579,7 +586,7 @@ private enum CLIBinaryHarnessCatalog {
         "daemon start", "daemon stop",
         "mcp serve",
         "events", "logs export", "history import", "allocation check", "allocation apply",
-        "analytics job", "analytics host",
+        "analytics job", "analytics host", "analytics steps", "analytics tests",
         "audit"
     ]
 }
