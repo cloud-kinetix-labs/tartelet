@@ -208,7 +208,7 @@ final class ControlServiceTests: XCTestCase {
             "slots role add", "slots role remove", "slots set", "slots switch", "slots drain", "slots use",
             "slots cancel", "slots preset save", "slots preset remove", "settings set",
             "auth set", "auth clear", "daemon start", "daemon stop",
-            "history import", "allocation apply"
+            "history import", "allocation apply", "analytics fleet"
         ])
     }
 

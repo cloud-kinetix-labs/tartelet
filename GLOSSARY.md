@@ -253,6 +253,14 @@ _Avoid_: metrics dump, APM, profiler
 The split of one job's delay into upstream workflow dependency wait, runner-pool queue wait, and VM clone, boot and readiness overhead. `tartelet analytics steps` and `tartelet analytics tests` report totals and p50/p90 per pool. A part that cannot be determined is unknown, with a reason.
 _Avoid_: latency budget, queue time (when the three-part split is meant)
 
+**Analytics Snapshot**:
+One **Host**'s export of jobs that ran there, their queue wait and duration, resource summaries, and hourly utilization and idle time. `tartelet analytics snapshot` writes no secrets. Schema version 1.
+_Avoid_: dump, backup, Tart snapshot
+
+**Fleet Store**:
+The local store that imports **Analytics Snapshots** from this **Host** and from each Mac named in the hosts file. Jobs are matched across hosts by repository and job ID. `tartelet analytics fleet` reads it. A host that is unreachable, stale or outside the local network is reported, and partial data is labelled partial.
+_Avoid_: cloud metrics, hosted aggregator
+
 ## Control plane
 
 **Control Socket**:

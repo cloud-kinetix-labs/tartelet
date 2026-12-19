@@ -158,6 +158,7 @@ struct IntermediateGitHubJobs: Decodable {
                 runID: job.runId,
                 runAttempt: job.runAttempt ?? 1,
                 workflowName: job.workflowName,
+                name: job.name,
                 status: job.status,
                 conclusion: job.conclusion,
                 createdAt: createdAt,

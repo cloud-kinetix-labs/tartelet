@@ -12,6 +12,12 @@ public extension ControlCommands {
         public static let invalidSince = ControlErrorCode(
             "invalidSince", .usage, "`--since` is not a duration such as 30s, 5m, 1h or 7d."
         )
+        public static let invalidGroupBy = ControlErrorCode(
+            "invalidGroupBy", .usage, "`--group-by` is not a comma-separated list of repo, workflow, job-name, runner-label, host and hour."
+        )
+        public static let hostsFile = ControlErrorCode(
+            "hostsFile", .usage, "The hosts file that names fleet Macs could not be read."
+        )
     }
 
     static let analyticsFilters: [ControlFlag] = [
@@ -88,6 +94,45 @@ public extension ControlCommands {
             result: "{jobs, jobsWithTestData, jobsWithoutTestData, filters, total, passed, failed, skipped, "
                 + "failures:[{name, failures, jobs}], repeatedlyFailing, slowest:[{name, duration:{p50?,p90?}, runs}], waits}",
             errors: [AnalyticsErrors.invalidSince]
+        ),
+        ControlCommand(
+            ["analytics", "snapshot"],
+            summary: "This host's analytics snapshot for the local fleet store.",
+            details: "Exports jobs that ran on this host, their queue wait and duration, resource summaries, and hourly host "
+                + "utilization and idle time. The snapshot schema is 1. Each job keeps this host, repository and job ID. "
+                + "The snapshot stays on the local network, uses no external hosted service, and includes no secrets, "
+                + "job output or credentials. Samples are kept for \(telemetryRetentionDays) days. Changes nothing.",
+            result: "{schema, host, exportedAt, coverage:{from?,to?,jobCount,hostSampleCount}, "
+                + "jobs:[{host, repository, jobID, workflow?, jobName?, runnerLabels, runnerName?, pool?, ranHere, "
+                + "createdAt, startedAt?, completedAt?, queueWaitSeconds?, durationSeconds?, cpu, cpuPercents, peakMemoryBytes?, "
+                + "diskReadBytes?, diskWriteBytes?, networkRxBytes?, networkTxBytes?}], "
+                + "hostHours:[{host, hourStart, hour, utilization?, idleSeconds?, sampleCount}]}",
+            errors: []
+        ),
+        ControlCommand(
+            ["analytics", "fleet"],
+            flags: [
+                ControlFlag(
+                    "--group-by", value: "KEYS",
+                    summary: "Comma-separated keys: repo, workflow, job-name, runner-label, host, hour.",
+                    kind: .string
+                )
+            ],
+            summary: "Cross-host fleet percentiles, totals, and host coverage.",
+            details: "Imports an analytics snapshot from this host and from each Mac named in the local hosts file, "
+                + "over ssh on the local network. Jobs are matched across hosts by repository and job ID, so a re-import "
+                + "does not duplicate them. Each record keeps its originating host. Returns p50/p90/p95/p99 for queue wait "
+                + "and duration, utilization, idle time and job counts. `--group-by` may name repo, workflow, job-name, "
+                + "runner-label, host and hour; hour grouping shows demand and queue wait by time of day. "
+                + "Each host's last snapshot time and coverage are listed. Host status is ok, unreachable, stale, "
+                + "unreachableAndStale or nonLocal. Partial fleet data is labelled partial. A snapshot older than 1 hour is stale. "
+                + "Uses no external hosted service and includes no secrets.",
+            writes: true,
+            result: "{partial, staleAfterSeconds, groupBy, hosts:[{name, host?, status, lastSnapshotAt?, coverage?}], "
+                + "totals:{jobCount, queueWait, duration, utilization, idleSeconds?, cpu, peakMemoryBytes?}, "
+                + "groups:[{repo?, workflow?, jobName?, runnerLabel?, host?, hour?, jobCount, demand, queueWait, duration, "
+                + "utilization, idleSeconds?}]}",
+            errors: [AnalyticsErrors.invalidGroupBy, AnalyticsErrors.hostsFile]
         )
     ]
 }

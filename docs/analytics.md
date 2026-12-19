@@ -1,12 +1,13 @@
-# Analytics (`analytics job`, `analytics host`, `analytics steps`, `analytics tests`)
+# Analytics (`analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics snapshot`, `analytics fleet`)
 
-Tartelet samples host and runner-VM resources continuously and keeps the samples beside job history. History import also stores each job's name, step timings, and a JUnit summary when a job uploaded a test-report artifact.
+Tartelet samples host and runner-VM resources continuously and keeps the samples beside job history. History import also stores each job's name, requested labels, step timings, and a JUnit summary when a job uploaded a test-report artifact. Each Mac can export an analytics snapshot; one local fleet store combines snapshots from every configured host.
 
 ## Resource samples
 
 - Samples are taken every **5 seconds**.
 - Samples are kept for **28 days**, the same window as job history, and at most 500,000 host samples and 500,000 job samples.
 - Sampling runs on its own task. It never waits on admission or a runner start, and it stores no job output, logs or secrets.
+- A stored fleet snapshot older than **1 hour** is stale.
 
 Host samples are taken whether or not a job is running. While a runner VM is executing, Tartelet also records per-job and per-VM samples of CPU, memory, swap, disk I/O and network I/O, any out-of-memory event, and the VM's vCPU and RAM. Each sample is linked to the job, runner, pool and host it belongs to. A metric that could not be read is stored and reported as unavailable (`null`), never as zero.
 
@@ -34,4 +35,23 @@ A part that cannot be determined is unknown, with a reason. Import stays read-on
 
 `tartelet analytics tests` takes the same filters and returns failure counts, repeatedly failing tests, the slowest tests across runs, and the same wait decomposition.
 
-All four commands are read-only. An unknown job ID exits `2` with `notFound`. A stored job with no samples exits `1` with `noSamples`. A bad `--since` exits `2` with `invalidSince`. When the app is not running the command exits `69`.
+`tartelet analytics snapshot` exports this host's analytics snapshot: jobs that ran here, queue wait, duration, resource summaries, hourly utilization and idle time, and coverage. Schema version is 1. The snapshot includes no secrets.
+
+`tartelet analytics fleet [--group-by repo,workflow,job-name,runner-label,host,hour]` imports a snapshot from this host and from each Mac named in `~/.config/tartelet/hosts.json`, over ssh on the local network. Jobs are matched across hosts by repository and job ID, so a second import does not duplicate them. Each record keeps its originating host. The reply has cross-host p50/p90/p95/p99 for queue wait and duration, utilization, idle time and job counts. `--group-by hour` shows demand and queue wait by time of day. Each host's last snapshot time and coverage are listed. Host status is `ok`, `unreachable`, `stale`, `unreachableAndStale`, or `nonLocal`. Partial fleet data is labelled `partial`. A destination outside the local network is not contacted.
+
+Job, host, steps, tests and snapshot commands are read-only. `analytics fleet` writes the local fleet store and changes no pool, VM or setting. An unknown job ID exits `2` with `notFound`. A stored job with no samples exits `1` with `noSamples`. A bad `--since` exits `2` with `invalidSince`. A bad `--group-by` exits `2` with `invalidGroupBy`. When the app is not running the command exits `69`.
+
+## Hosts file
+
+Fleet import reads the same local file as `--host`:
+
+```json
+{
+  "hosts": {
+    "studio": {"ssh": "admin@studio.local"},
+    "lab": {"ssh": "lab-mac", "tartelet": "/opt/homebrew/bin/tartelet"}
+  }
+}
+```
+
+`TARTELET_HOSTS_FILE` overrides the path. Snapshot exchange stays on the local network and uses no external hosted service.
