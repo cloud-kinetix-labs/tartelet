@@ -261,10 +261,12 @@ private extension VMCommands {
         }
         if !failed.isEmpty {
             let names = failed.map(\.name).joined(separator: ", ")
+            var reasons = failed.map { "\($0.name): \($0.message)" }
+            reasons += deleted.map { "deleted \($0.name)" }
             return ControlJSON.failure(
                 .refused, code: "deleteFailed",
                 message: "Could not delete orphaned runner clone \(names).",
-                reasons: failed.map { "\($0.name): \($0.message)" },
+                reasons: reasons,
                 app: app
             )
         }

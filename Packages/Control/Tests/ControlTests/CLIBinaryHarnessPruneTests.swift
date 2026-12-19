@@ -66,7 +66,7 @@ final class CLIBinaryHarnessPruneTests: XCTestCase {
         assertKeepersRemain(rig)
     }
 
-    func testPruneNeverListsOrDeletesTemplatesManualVMsRolesLaunchersCopiesOrForeignMachines() async throws {
+    func testPruneNeverListsOrDeletesTemplatesManualVMsRolesLaunchersCopiesOrMachinesTarteletDidNotCreate() async throws {
         let (rig, harness) = try await started()
         seedOrphansAndKeepers(rig)
         try await rig.standardSetup()
@@ -160,6 +160,11 @@ final class CLIBinaryHarnessPruneTests: XCTestCase {
         XCTAssertTrue(
             (pruned.error?["message"] as? String ?? "").contains("mac-template-1"),
             pruned.stdoutText
+        )
+        let reasons = pruned.error?["reasons"] as? [String] ?? []
+        XCTAssertTrue(
+            reasons.contains { $0.contains("linux-template-2") },
+            "the error reports the clone that was deleted: \(pruned.stdoutText)"
         )
         XCTAssertEqual(rig.world.host.libraries[rig.world.selectedLibrary]?["mac-template-1"], .stopped)
         XCTAssertNil(
