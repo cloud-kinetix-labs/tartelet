@@ -94,6 +94,24 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
         let grantedEvents = try await harness.run(["events", "--last", "20", "--duration", "0"])
         XCTAssertEqual(grantedEvents.exit, 0, grantedEvents.stdoutText)
         XCTAssertEqual(grantedEvents.stdoutText, ownerEvents.stdoutText, "read-only events matches the owner")
+
+        serve(rig)
+        let written = try await run(harness, ["ssh-config"])
+        XCTAssertEqual(written.exit, 0, written.stdoutText)
+        let before = try String(contentsOf: rig.world.sshConfigGenerated, encoding: .utf8)
+        rig.world.host.ipAddresses["ci-mac"] = "192.168.64.88"
+        serve(rig, as: nobodyUID)
+        let readOnlyStatus = try await run(harness, ["status"])
+        XCTAssertEqual(readOnlyStatus.exit, 0, readOnlyStatus.stdoutText)
+        XCTAssertEqual(
+            try String(contentsOf: rig.world.sshConfigGenerated, encoding: .utf8), before,
+            "a read-only caller does not rewrite Tartelet's SSH configuration"
+        )
+        serve(rig)
+        let ownerStatus = try await run(harness, ["status"])
+        XCTAssertEqual(ownerStatus.exit, 0, ownerStatus.stdoutText)
+        let afterOwner = try String(contentsOf: rig.world.sshConfigGenerated, encoding: .utf8)
+        XCTAssertTrue(afterOwner.contains("HostName 192.168.64.88"), afterOwner)
     }
 
     func testGrantedReadOnlyCallerWritesAreRefusedAndNothingChanges() async throws {
@@ -354,6 +372,10 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["history", "import"],
         ["allocation", "apply"],
         ["allocation", "apply", "--dry-run"],
+        ["ssh-config"],
+        ["ssh-config", "--print"],
+        ["ssh-config", "--install"],
+        ["ssh-config", "--uninstall"],
         ["daemon", "stop"]
     ]
 
@@ -411,7 +433,9 @@ private extension ReadOnlyCLIBinaryHarnessTests {
             linuxStarted: rig.world.pools.fleet(.linux).isStarted,
             machines: rig.world.manualMachines.machines.map(\.id.name).sorted(),
             linuxCount: rig.world.settings[pool: .linux, \.numberOfVirtualMachines],
-            linuxPasswordSet: !(rig.world.ssh[.linux]?.password ?? "").isEmpty
+            linuxPasswordSet: !(rig.world.ssh[.linux]?.password ?? "").isEmpty,
+            sshConfigExists: FileManager.default.fileExists(atPath: rig.world.sshConfigGenerated.path),
+            userSSHConfigExists: FileManager.default.fileExists(atPath: rig.world.userSSHConfig.path)
         )
     }
 }
@@ -424,4 +448,6 @@ private struct WorldSnapshot: Equatable {
     var machines: [String]
     var linuxCount: Int
     var linuxPasswordSet: Bool
+    var sshConfigExists: Bool
+    var userSSHConfigExists: Bool
 }

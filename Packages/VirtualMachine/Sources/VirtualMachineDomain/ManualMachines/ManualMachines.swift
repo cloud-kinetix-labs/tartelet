@@ -174,6 +174,12 @@ public final class ManualMachines {
         machines.first { $0.id == id }
     }
 
+    /// Re-reads the state of machines already on the list. It does not discover guests.
+    /// When `savingGone` is false, a machine Tart no longer has stays on the saved list.
+    public func refreshListed(savingGone: Bool = true) async {
+        await readStates(savingGone: savingGone)
+    }
+
     /// Reads every referenced library and adds running guests found in other libraries. Read-only towards Tart.
     public func refresh() async {
         let running = await host.runningGuests()
@@ -383,7 +389,7 @@ public final class ManualMachines {
 }
 
 extension ManualMachines {
-    func readStates() async {
+    func readStates(savingGone: Bool = true) async {
         await readLibraryIdentities(librariesInUse(), onlyMissing: true)
         // A reference added while the libraries are read has no state in this snapshot, so it is never judged gone by it.
         let knownBefore = Set(list.references.map(\.id))
@@ -438,7 +444,7 @@ extension ManualMachines {
                 isProtected: protectedNames.contains(id.name)
             ))
         }
-        if !gone.isEmpty {
+        if savingGone, !gone.isEmpty {
             list.references.removeAll { gone.contains($0.id) }
             persist()
         }

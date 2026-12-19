@@ -207,6 +207,7 @@ enum Composers {
         sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
         gitHubCredentialsStore: gitHubCredentialsStore,
         sshProbe: AppGuestSSHProbe(client: CitadelSSHClient(logger: logger(subsystem: "GuestSSH"))),
+        sshConfig: SSHConfigFiles.production(applicationSupport: DiskFileSystem().applicationSupportDirectoryURL),
         slots: slotController,
         keepAwake: keepAwake,
         answeringProcess: answeringProcess,
