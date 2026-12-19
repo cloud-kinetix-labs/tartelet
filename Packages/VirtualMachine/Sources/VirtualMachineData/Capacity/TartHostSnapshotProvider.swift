@@ -345,11 +345,13 @@ enum HostProbeParsing {
             let name: String?
         }
         var qemuProcesses: [QEMUProcess] = []
+        var parents: [Int32: Int32] = [:]
         for line in processList.split(separator: "\n") {
             let fields = line.split(separator: " ", maxSplits: 2)
             guard fields.count == 3, let pid = Int32(fields[0]), let parent = Int32(fields[1]) else {
                 continue
             }
+            parents[pid] = parent
             let arguments = fields[2].split(separator: " ")
             if arguments.first?.hasSuffix("/com.apple.Virtualization.VirtualMachine") == true {
                 result.virtualizationProcessIDs.append(pid)
@@ -363,12 +365,26 @@ enum HostProbeParsing {
         let qemuParents = Set(qemuProcesses.map(\.parent))
         for process in qemuProcesses where !qemuParents.contains(process.pid) {
             if let spec = process.spec {
-                result.otherGuests.append(RunningGuest(vmDirectory: "process \(process.pid)", spec: spec, displayName: process.name))
+                result.otherGuests.append(RunningGuest(
+                    vmDirectory: "process \(process.pid)", spec: spec, displayName: process.name,
+                    processLineage: [process.pid] + ancestors(of: process.pid, parents: parents)
+                ))
             } else {
                 result.unreadableProcessIDs.append(process.pid)
             }
         }
         return result
+    }
+
+    /// The processes that started `pid`, nearest first, stopping before the system's own process 1 and at any loop.
+    static func ancestors(of pid: Int32, parents: [Int32: Int32]) -> [Int32] {
+        var chain: [Int32] = []
+        var next = parents[pid]
+        while let current = next, current > 1, current != pid, !chain.contains(current), chain.count < 64 {
+            chain.append(current)
+            next = parents[current]
+        }
+        return chain
     }
 
     /// Bytes held only by this guest's files, not shared with the template it was cloned from (APFS private size).

@@ -114,10 +114,7 @@ enum Composers {
         store: FileSlotStore(directory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Slots")),
         manualMachines: manualMachines,
         macOSGuests: {
-            guard let snapshot = try? await hostSnapshots.hostSnapshot(), case let .known(guests) = snapshot.guests else {
-                return nil
-            }
-            return guests.filter { $0.spec.os == .macOS }.count
+            (try? await hostSnapshots.hostSnapshot())?.guests.macOSGuestCount
         },
         ownPoolSeats: {
             pools.fleet(.macOS).isStarted ? settingsStore[pool: .macOS, \.numberOfVirtualMachines] : 0

@@ -35,6 +35,27 @@ final class LauncherMachinesTests: XCTestCase {
         XCTAssertTrue(reason.contains("status 3"))
     }
 
+    func testTheProcessAStatusLineNamesIsReadOnlyFromTheFirstLineAndOnlyWhenItIsOneRealProcess() {
+        let cases: [(String, Int32?)] = [
+            ("running (pid 4242)\n", 4242),
+            ("running (pid 4242)\n{\"event\":\"ready\"}\n", 4242),
+            ("starting (pid 77) waiting\n", 77),
+            ("Running (PID 42)\n", 42),
+            ("running\n(pid 4242)\n", nil),
+            ("running\n", nil),
+            ("running (pid )\n", nil),
+            ("running (pid 42x)\n", nil),
+            ("running (pid 42\n", nil),
+            ("running (pid 1)\n", nil),
+            ("running (pid 0)\n", nil),
+            ("running (pid 99999999999)\n", nil),
+            ("", nil)
+        ]
+        for (output, expected) in cases {
+            XCTAssertEqual(LauncherStatus.processID(output: output), expected, output.debugDescription)
+        }
+    }
+
     // MARK: Listing
 
     func testLauncherVMIsListedWithItsLiveStateAndConfiguredSizeAndNeverOffersAWindow() async throws {
