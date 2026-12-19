@@ -179,28 +179,7 @@ public final class ControlService<Store: SettingsStore> {
         case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"]:
             return await AnalyticsCommands(app: app, history: jobHistory, telemetry: telemetry).handle(invocation)
         case ["settings", "get"], ["settings", "set"]:
-            let reply = SettingsCommands(
-                store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
-                isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
-            ).handle(invocation)
-            if invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
-               let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
-               (object["result"] as? [String: Any])?["changed"] as? Bool == true {
-                emit("settingsChanged", data: ["keys": invocation.arguments.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }.joined(separator: ",")])
-                if invocation.arguments.contains("launchAtLogin") {
-                    do {
-                        try applyLaunchAtLogin?(settingsStore.launchAtLogin)
-                    } catch {
-                        settingsStore.launchAtLogin.toggle()
-                        return ControlJSON.failure(
-                            .internalError, code: "writeFailed",
-                            message: "The settings write did not finish; the previous settings were restored.",
-                            app: app
-                        )
-                    }
-                }
-            }
-            return reply
+            return settingsReply(invocation)
         case ["auth", "status"], ["auth", "set"], ["auth", "clear"]:
             return AuthCommands(
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
@@ -234,6 +213,34 @@ public final class ControlService<Store: SettingsStore> {
     /// The fleets' own limits, which the Settings window also offers as each count's maximum.
     var maximumCounts: [RunnerPool: Int] {
         Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, pools.fleet($0).maximumNumberOfMachines) })
+    }
+
+    private func settingsReply(_ invocation: ControlInvocation) -> Data {
+        let reply = SettingsCommands(
+            store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
+            isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
+        ).handle(invocation)
+        guard invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
+              let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
+              (object["result"] as? [String: Any])?["changed"] as? Bool == true else {
+            return reply
+        }
+        let keys = invocation.arguments.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }
+        emit("settingsChanged", data: ["keys": keys.joined(separator: ",")])
+        guard invocation.arguments.contains("launchAtLogin") else {
+            return reply
+        }
+        do {
+            try applyLaunchAtLogin?(settingsStore.launchAtLogin)
+        } catch {
+            settingsStore.launchAtLogin.toggle()
+            return ControlJSON.failure(
+                .internalError, code: "writeFailed",
+                message: "The settings write did not finish; the previous settings were restored.",
+                app: app
+            )
+        }
+        return reply
     }
 
     public func stream(_ request: ControlRequest, write: (Data) -> Bool) async -> Data? {
