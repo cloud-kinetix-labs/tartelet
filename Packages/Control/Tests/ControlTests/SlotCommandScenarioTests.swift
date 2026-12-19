@@ -131,6 +131,8 @@ final class SlotCommandScenarioTests: XCTestCase {
         rig.qa.status = "running (pid 1)"
         let runningDry = try await rig.run("slots", "role", "add", "qa-1", "--macos", "--dry-run")
         XCTAssertEqual(state(runningDry), "running", "a dry run shows the VM as it runs, not unavailable")
+        let afterDryRuns = try await rig.run("slots", "roles")
+        XCTAssertEqual((afterDryRuns.result["roles"] as? [[String: Any]])?.count, 0, "neither dry run saved the role")
         let added = try await rig.run("slots", "role", "add", "qa-1", "--macos")
         XCTAssertEqual(state(added), "running")
         let listed = try await rig.run("slots", "roles")

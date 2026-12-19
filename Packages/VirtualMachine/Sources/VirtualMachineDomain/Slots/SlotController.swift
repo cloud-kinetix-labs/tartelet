@@ -185,10 +185,12 @@ public final class SlotController {
                 config.roles.append(machine.id)
             }
         }
-        observation.machines[name] = machine
-        // The reply shows the VM as it runs now, which the roles saved before this add did not include.
-        if !observation.inventory.roles.contains(where: { $0.name == name }) {
-            observation.inventory.roles.append(SlotRoleObservation(name: name, state: Self.state(machine)))
+        // The reply shows every role as it runs now: the roles read before this add, or saved by a write that overlapped
+        // it, did not all make it into the inventory.
+        for id in observation.config.roles where !observation.inventory.roles.contains(where: { $0.name == id.name }) {
+            let role = manualMachines.machine(id)
+            observation.machines[id.name] = role
+            observation.inventory.roles.append(SlotRoleObservation(name: id.name, state: Self.state(role)))
         }
         observation.dryRun = dryRun
         return observation

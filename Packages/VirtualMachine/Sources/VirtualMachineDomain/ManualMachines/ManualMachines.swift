@@ -170,7 +170,9 @@ public final class ManualMachines {
         let known = Set(list.references.map(\.id))
         let dismissed = Set(list.dismissed)
         let launcherTartGuests = Set(launchers.map(\.tartGuestName))
-        claimedGuests = running.tart.filter { launcherTartGuests.contains($0.name) && !mayBeSelectedLibrary($0.library) }
+        claimedGuests = running.tart.filter {
+            launcherTartGuests.contains($0.name) && !mayBeSelectedLibrary($0.library) && !Self.isTemporary($0.library)
+        }
         let discovered = running.tart.filter { id in
             !mayBeSelectedLibrary(id.library) && !known.contains(id) && !dismissed.contains(id) && !reserved.contains(id.name)
                 && !Self.isTemporary(id.library) && !launcherTartGuests.contains(id.name)

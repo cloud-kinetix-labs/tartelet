@@ -177,6 +177,10 @@ final class LauncherGuestMatchingTests: XCTestCase {
         await world.machines.refresh()
         XCTAssertEqual(world.store.saved.references.count, 1)
         XCTAssertEqual(world.machines.hiddenByLauncher.map(\.id.name), ["example-vm"], "running and saved is one machine")
+        world.host.running = []
+        world.host.libraries[qaLibrary] = ["example-vm": .stopped]
+        await world.machines.refresh()
+        XCTAssertEqual(world.machines.hiddenByLauncher.map(\.id.name), ["example-vm"], "stopped, the saved reference is still named")
     }
 
     func testASetGuestNameLetsAnUnrelatedMachineOfTheLaunchersNameBeListed() async throws {
@@ -196,5 +200,26 @@ final class LauncherGuestMatchingTests: XCTestCase {
         XCTAssertEqual(world.machines.hiddenByLauncher.count, 1)
         world.machines.remove(ManualMachineID(launcher: "example-vm"))
         XCTAssertEqual(world.machines.hiddenByLauncher, [])
+    }
+
+    func testAGuestInTheSelectedLibraryIsNotReportedAsHidden() async throws {
+        let world = LauncherWorld(status: "running (pid 1)")
+        world.host.libraries["/Example/tart-home"] = ["example-vm": .running]
+        world.host.running = [ManualMachineID(library: "/Example/tart-home", name: "example-vm")]
+        try await world.machines.addLauncher(.example())
+        await world.machines.refresh()
+        XCTAssertEqual(world.machines.hiddenByLauncher, [], "this logic hides nothing from the selected library")
+        XCTAssertEqual(world.store.saved.references, [])
+    }
+
+    func testAGuestInAScratchLibraryIsNotReportedAsHidden() async throws {
+        let world = LauncherWorld(status: "running (pid 1)")
+        let scratch = FileManager.default.temporaryDirectory.appending(path: "scratch-tart").path(percentEncoded: false)
+        world.host.libraries[scratch] = ["example-vm": .running]
+        world.host.libraries["/Example/tart-home"] = [:]
+        world.host.running = [ManualMachineID(library: scratch, name: "example-vm")]
+        try await world.machines.addLauncher(.example())
+        await world.machines.refresh()
+        XCTAssertEqual(world.machines.hiddenByLauncher, [], "discovery skips a scratch library with or without the launcher")
     }
 }
