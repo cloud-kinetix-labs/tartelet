@@ -223,14 +223,31 @@ final class VMGuestHarnessTests: XCTestCase {
             ["vm", "ip", "ci-mac", "--wait", "soon"],
             ["vm", "ip", "ci-mac", "--wait", "-1"],
             ["vm", "ip", "ci-mac", "--wait"],
+            ["vm", "ip", "ci-mac", "--wait", "541"],
             ["vm", "wait", "ci-mac", "--timeout", "soon"],
             ["vm", "wait", "ci-mac", "--timeout", "-1"],
-            ["vm", "wait", "ci-mac", "--timeout"]
+            ["vm", "wait", "ci-mac", "--timeout"],
+            ["vm", "wait", "ci-mac", "--timeout", "541"]
         ] {
             let reply = try await run(harness, arguments)
             XCTAssertEqual(reply.exit, 2, arguments.joined(separator: " ") + " " + reply.stdoutText)
             XCTAssertEqual(reply.code, "usage")
         }
+    }
+
+    func testVMWaitSSHRefusesWhenTheGuestLoginIsNotSet() async throws {
+        let (rig, harness) = try await started()
+        markRunning(rig, "ci-mac", ip: "192.168.64.21")
+        XCTAssertNil(rig.world.ssh[.macOS]?.username)
+        XCTAssertNil(rig.world.ssh[.macOS]?.password)
+
+        let reply = try await run(harness, ["vm", "wait", "ci-mac", "--ssh", "--timeout", "1"])
+        XCTAssertEqual(reply.exit, 1, reply.stdoutText)
+        XCTAssertEqual(reply.code, "missingSSHCredentials")
+        XCTAssertEqual(rig.world.sshProbe.probes, 0, "SSH is not probed without a saved login")
+        XCTAssertTrue(rig.world.host.launched.isEmpty)
+        XCTAssertFalse(reply.stdoutText.contains("password"))
+        XCTAssertFalse(reply.stderr.contains("password"))
     }
 
     func testNoRunningAppExitsSixtyNineAndProcessExitMatchesTheEnvelope() async throws {
