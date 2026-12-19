@@ -7,14 +7,15 @@ import VirtualMachineDomain
 
 /// Runs each command through the objects the Settings window and the menu bar use, and answers in JSON.
 /// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do, `vm exec`, which
-/// runs a command inside a manual VM or slots role VM, `pool start` (the menu bar's Start), `pool drain` (the menu bar's Stop), `pool stop`
+/// runs a command inside a manual VM or slots role VM, `vm copy-file`, which copies a file or folder into or out of one,
+/// `pool start` (the menu bar's Start), `pool drain` (the menu bar's Stop), `pool stop`
 /// (an immediate stop that deletes clones), `vm add`, `vm copy`, `vm remove`, `vm protect` and `vm launcher`, which
 /// change the same manual VM list the Settings window edits, `settings set`, which saves the Settings window's store,
 /// `auth set` and `auth clear`, which write the same Keychain stores the Settings window uses, the slots writes,
 /// which change only the Slots folder, `history import`, which reads GitHub into the local ledger, and
 /// `allocation apply`, which saves the reviewed pool counts.
 /// `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
-/// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
+/// `vm list`, `vm exec`, `vm copy-file`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export` and
 /// `allocation check`, `analytics job`, `analytics host`, `analytics steps` and `analytics tests` read and save nothing.
 @MainActor
@@ -123,6 +124,8 @@ public final class ControlService<Store: SettingsStore> {
             return await change(invocation.arguments[0], starting: false)
         case ["vm", "exec"]:
             return await exec(invocation, input: request.standardInput)
+        case ["vm", "copy-file"]:
+            return await copyFile(invocation)
         case ["vm", "ip"]:
             return await GuestCommands(
                 manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, sshProbe: sshProbe, app: app
@@ -408,6 +411,53 @@ private extension ControlService {
         } catch let error as GuestCommandError {
             return ControlJSON.failure(
                 ControlCommands.ExecErrors.exit(for: error.code.rawValue), code: error.code.rawValue, message: error.message, app: app
+            )
+        } catch is CancellationError {
+            return commandWentAway()
+        } catch {
+            return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
+        }
+    }
+
+    /// `vm copy-file`: the VM by the name `vm exec` takes, then the copy. A stopped VM is never started, and an
+    /// ephemeral runner guest is refused. An existing destination is refused unless `--overwrite` is given.
+    func copyFile(_ invocation: ControlInvocation) async -> Data {
+        let name = invocation.arguments[0]
+        let path = invocation.arguments[1]
+        let overwrite = invocation.switches.contains("--overwrite")
+        let request: GuestCopyRequest
+        if let host = invocation.strings["--to-guest"]?.first {
+            request = GuestCopyRequest(direction: .toGuest, hostPath: host, guestPath: path, overwrite: overwrite)
+        } else if let guest = invocation.strings["--from-guest"]?.first {
+            request = GuestCopyRequest(direction: .fromGuest, hostPath: path, guestPath: guest, overwrite: overwrite)
+        } else {
+            return ControlJSON.failure(
+                .usage, code: "usage",
+                message: "vm copy-file needs exactly one of --to-guest or --from-guest.",
+                app: app
+            )
+        }
+        guard !Task.isCancelled else {
+            return commandWentAway()
+        }
+        await manualMachines.refresh()
+        guard !Task.isCancelled else {
+            return commandWentAway()
+        }
+        if !manualMachines.machines.contains(where: { $0.id.name == name }), let pool = ephemeralRunnerPool(named: name) {
+            return ControlJSON.failure(
+                .refused, code: "poolGuest",
+                message: "\(name) is an ephemeral runner guest of the \(pool.rawValue) pool. "
+                    + "vm copy-file works only on manual VMs and slots role VMs. Nothing was copied.",
+                app: app
+            )
+        }
+        do {
+            let result = try await manualMachines.copyFile(name, request)
+            return ControlJSON.line(ControlReply(app: app, result: GuestCopyProjection(vm: name, result)))
+        } catch let error as GuestCopyError {
+            return ControlJSON.failure(
+                ControlCommands.CopyErrors.exit(for: error.code.rawValue), code: error.code.rawValue, message: error.message, app: app
             )
         } catch is CancellationError {
             return commandWentAway()
