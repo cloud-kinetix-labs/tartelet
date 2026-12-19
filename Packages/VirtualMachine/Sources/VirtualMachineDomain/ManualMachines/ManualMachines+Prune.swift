@@ -18,7 +18,8 @@ extension ManualMachines {
     public static let orphanedCloneReason = "No running or starting runner owns this clone"
 
     /// Runner clones in the selected library that no running or starting fleet slot owns, and that are not a
-    /// template, manual VM, launcher VM, slots role, persistent copy, protected VM, or a machine Tartelet did not create.
+    /// template, manual VM, launcher VM, slots role, persistent copy, protected VM, a machine Tartelet did not create,
+    /// or a clone Tart reports running: after an app restart no slot names the clone a job is still using.
     public func orphanedRunnerClones(
         templates: [RunnerPool: String],
         ownedCloneNames: Set<String>,
@@ -50,6 +51,7 @@ extension ManualMachines {
             if roleNames.contains(name) { continue }
             if isProtected(name) { continue }
             if ownedCloneNames.contains(name) { continue }
+            if listed[name] == .running { continue }
             orphans.append(OrphanedRunnerClone(name: name, pool: pool, reason: Self.orphanedCloneReason))
         }
         return orphans

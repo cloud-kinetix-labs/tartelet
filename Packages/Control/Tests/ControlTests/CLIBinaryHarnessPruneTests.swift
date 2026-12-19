@@ -118,6 +118,51 @@ final class CLIBinaryHarnessPruneTests: XCTestCase {
         XCTAssertNil(rig.world.host.libraries[library]?["mac-template-2"])
     }
 
+    /// After the app restarts no fleet slot names the clone a runner job is still using, so Tart's own state decides.
+    func testPruneNeverListsOrDeletesACloneTartReportsRunningEvenWhenNoSlotNamesIt() async throws {
+        let (rig, harness) = try await started()
+        seedOrphansAndKeepers(rig)
+        let library = rig.world.selectedLibrary
+        rig.world.host.libraries[library, default: [:]]["mac-template-3"] = .running
+        rig.world.host.running.append(ManualMachineID(library: library, name: "mac-template-3"))
+        XCTAssertTrue(rig.world.pools.fleet(.macOS).slotNamesInUse.isEmpty, "no slot of this app owns it")
+
+        let dry = try await run(harness, ["vm", "prune", "--dry-run"])
+        XCTAssertEqual(dry.exit, 0, dry.stdoutText)
+        XCTAssertEqual(Set(try orphansByName(dry).keys), ["mac-template-1", "linux-template-2"])
+
+        let pruned = try await run(harness, ["vm", "prune"])
+        XCTAssertEqual(pruned.exit, 0, pruned.stdoutText)
+        let deleted = Set((pruned.result["deleted"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String })
+        XCTAssertEqual(deleted, ["mac-template-1", "linux-template-2"])
+        XCTAssertEqual(rig.world.host.libraries[library]?["mac-template-3"], .running)
+        XCTAssertFalse(rig.world.host.deleted.contains { $0.name == "mac-template-3" })
+    }
+
+    /// A `pool start` that claims a clone while prune waits for Tart's list must keep that clone.
+    func testPruneKeepsACloneAPoolStartClaimsWhilePruneWaitsForTartsList() async throws {
+        let (rig, harness) = try await started()
+        seedOrphansAndKeepers(rig)
+        rig.world.configurePoolsReady()
+        let fleet = rig.world.pools.fleet(.macOS)
+        var claimed = false
+        let host = rig.world.host
+        host.afterListing = { _ in
+            // Prune deletes linux-template-2 first, so the next read is its re-check of mac-template-1.
+            if !claimed, host.deleted.contains(where: { $0.name == "linux-template-2" }) {
+                claimed = fleet.start(numberOfMachines: 1)
+            }
+        }
+
+        let pruned = try await run(harness, ["vm", "prune"])
+        XCTAssertTrue(claimed, "the pool started during prune's wait")
+        XCTAssertTrue(fleet.slotNamesInUse.contains("mac-template-1"))
+        XCTAssertEqual(pruned.exit, 0, pruned.stdoutText)
+        let deleted = (pruned.result["deleted"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        XCTAssertEqual(deleted, ["linux-template-2"], "mac-template-1 was claimed before prune could delete it: \(pruned.stdoutText)")
+        XCTAssertFalse(rig.world.host.deleted.contains { $0.name == "mac-template-1" })
+    }
+
     func testPruneAgainWhenNothingIsOrphanedSucceedsAndReportsNoChanges() async throws {
         let (rig, harness) = try await started()
         seedOrphansAndKeepers(rig)

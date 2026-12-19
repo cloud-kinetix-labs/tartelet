@@ -32,6 +32,9 @@ public final class FakeManualHost: ManualMachineHost {
     public private(set) var libraryReads = 0
     /// Awaited by every spec read, so a test can hold a refresh half way through.
     public var beforeSpec: (@MainActor () async -> Void)?
+    /// Awaited by every library read, with how many reads there have been, after the machines were read and before they
+    /// are returned: what a test changes there happens while a caller waits for the list.
+    public var afterListing: (@MainActor (Int) async -> Void)?
     /// What the host says each library really is, as the file system would: two spellings of one folder share a value.
     /// A library not listed is its own folder, named by its path.
     public var libraryIdentities: [String: String] = [:]
@@ -64,7 +67,9 @@ public final class FakeManualHost: ManualMachineHost {
         guard let machines = libraries[library] else {
             throw ManualMachineError.libraryUnavailable(library)
         }
-        return machines.filter { !omittedFromList.contains(ManualMachineID(library: library, name: $0.key)) }
+        let listed = machines.filter { !omittedFromList.contains(ManualMachineID(library: library, name: $0.key)) }
+        await afterListing?(libraryReads)
+        return listed
     }
 
     public func spec(of id: ManualMachineID) async throws -> GuestSpec {

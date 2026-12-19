@@ -249,7 +249,8 @@ private extension VMCommands {
                 failed.append(FailedClone(orphan, message: error.localizedDescription))
                 continue
             }
-            guard stillOrphaned.contains(where: { $0.name == orphan.name }) else {
+            // A pool start can claim the name while Tart's list is awaited, so ownership is read again after it.
+            guard stillOrphaned.contains(where: { $0.name == orphan.name }), !ownedCloneNames().contains(orphan.name) else {
                 continue
             }
             do {
