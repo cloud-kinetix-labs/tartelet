@@ -74,6 +74,7 @@ final class SSHConfigCLIBinaryHarnessTests: XCTestCase {
         rig.world.ssh[.macOS]?.password = Self.plantedPassword
         let tagged = try await run(harness, ["slots", "role", "add", "ci-mac"])
         XCTAssertEqual(tagged.exit, 0, tagged.stdoutText)
+        let savesBefore = rig.world.manualStore.saves
 
         let reply = try await run(harness, ["ssh-config", "--print"])
         XCTAssertEqual(reply.exit, 0, reply.stdoutText)
@@ -84,6 +85,7 @@ final class SSHConfigCLIBinaryHarnessTests: XCTestCase {
         XCTAssertTrue(config.contains("linux-1"), "known stopped VMs are listed: \(config)")
         XCTAssertFalse(FileManager.default.fileExists(atPath: rig.world.sshConfigGenerated.path), "--print writes nothing")
         XCTAssertFalse(FileManager.default.fileExists(atPath: rig.world.userSSHConfig.path), "--print writes nothing")
+        XCTAssertEqual(rig.world.manualStore.saves, savesBefore, "--print does not save the manual VM list")
         assertNoSecret(config)
         assertNoPasswordWord(config)
         assertNoSecret(reply.stdoutText)
@@ -120,6 +122,12 @@ final class SSHConfigCLIBinaryHarnessTests: XCTestCase {
         XCTAssertTrue(try contents(of: rig.world.sshConfigGenerated).contains("HostName 192.168.64.21"))
 
         rig.world.host.ipAddresses["ci-mac"] = "192.168.64.88"
+        let kept = try await run(harness, ["status"])
+        XCTAssertEqual(kept.exit, 0, kept.stdoutText)
+        let afterKeep = try contents(of: rig.world.sshConfigGenerated)
+        XCTAssertTrue(afterKeep.contains("HostName 192.168.64.88"), "Tartelet keeps the file current: \(afterKeep)")
+        XCTAssertFalse(afterKeep.contains("HostName 192.168.64.21"), afterKeep)
+
         let updated = try await run(harness, ["ssh-config"])
         XCTAssertEqual(updated.exit, 0, updated.stdoutText)
         let afterAddress = try contents(of: rig.world.sshConfigGenerated)
@@ -181,6 +189,22 @@ final class SSHConfigCLIBinaryHarnessTests: XCTestCase {
         let again = try await run(harness, ["ssh-config", "--uninstall"])
         XCTAssertEqual(again.exit, 0, again.stdoutText)
         XCTAssertEqual(try contents(of: rig.world.userSSHConfig), original)
+    }
+
+    func testUninstallRemovesAUserConfigThatInstallCreated() async throws {
+        let (rig, harness) = try await started()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rig.world.userSSHConfig.path))
+
+        let installed = try await run(harness, ["ssh-config", "--install"])
+        XCTAssertEqual(installed.exit, 0, installed.stdoutText)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: rig.world.userSSHConfig.path))
+
+        let removed = try await run(harness, ["ssh-config", "--uninstall"])
+        XCTAssertEqual(removed.exit, 0, removed.stdoutText)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: rig.world.userSSHConfig.path),
+            "uninstall leaves no leftover file when install created the user's SSH configuration"
+        )
     }
 
     func testPasswordsAreNeverWrittenToSSHConfiguration() async throws {

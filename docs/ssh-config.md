@@ -17,7 +17,7 @@ ssh ci-mac
 | `ssh-config --print` | Reports the SSH configuration entries for known manual and role VMs and writes nothing |
 | `ssh-config` | Writes Tartelet's own SSH configuration file and reports its path |
 | `ssh-config --install` | Writes that file, adds one `Include` line to the user's SSH configuration, and keeps a backup of the previous file. Running it again changes nothing |
-| `ssh-config --uninstall` | Removes that `Include` line and leaves the rest of the user's SSH configuration unchanged |
+| `ssh-config --uninstall` | Removes that `Include` line and leaves the rest of the user's SSH configuration unchanged. If `--install` created the file, uninstall removes that leftover file |
 
 `--print`, `--install` and `--uninstall` cannot be combined.
 
@@ -31,11 +31,11 @@ Host ci-mac
   User admin
 ```
 
-`User` is the saved guest login for that VM's system: the macOS pool login for a macOS guest, the Linux pool login for a Linux guest. The password is never written. When no guest user is saved, the `User` line is omitted.
+`User` is the saved guest username for that VM's system: the macOS pool login for a macOS guest, the Linux pool login for a Linux guest. The password is never written. When no guest username is saved, the `User` line is omitted.
 
 A stopped, suspended, starting, stopping or missing VM is marked with a comment such as `# ci-mac is stopped` and has no `Host` block, so SSH cannot connect to a stale address. A running VM that has no address yet is marked the same way.
 
-Re-running `ssh-config` updates addresses when a VM's address changes, and marks a VM that has stopped.
+Re-running `ssh-config` updates addresses when a VM's address changes, and marks a VM that has stopped. Once the file exists, Tartelet also rewrites it after later commands so a changed address is kept current. `--print` reads the machines already on the list and writes nothing.
 
 `--install` edits `~/.ssh/config`. The backup is `~/.ssh/config.tartelet-backup`. The `Include` line names Tartelet's file.
 

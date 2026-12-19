@@ -3,7 +3,7 @@ import Foundation
 import SettingsDomain
 import VirtualMachineDomain
 
-/// `tartelet ssh-config`: maps each manual and role VM name to its current address and guest user.
+/// `tartelet ssh-config`: maps each manual and role VM name to its current address and guest username.
 /// Passwords are never read into the configuration and never written.
 @MainActor
 struct SSHConfigCommands {
@@ -26,18 +26,20 @@ struct SSHConfigCommands {
         }
         do {
             try Task.checkCancellation()
-            let snapshot = try await snapshot()
             if printOnly {
+                let snapshot = try await snapshot(savingGone: false)
                 return reply(projection(snapshot, written: false, printed: true))
             }
+            if uninstall {
+                let snapshot = try await snapshot(savingGone: false)
+                let removed = try uninstallInclude()
+                return reply(projection(snapshot, written: false, printed: false, uninstall: removed))
+            }
+            let snapshot = try await snapshot(savingGone: true)
             try writeGenerated(snapshot.config)
             if install {
                 let installed = try installInclude()
                 return reply(projection(snapshot, written: true, printed: false, install: installed))
-            }
-            if uninstall {
-                let removed = try uninstallInclude()
-                return reply(projection(snapshot, written: true, printed: false, uninstall: removed))
             }
             return reply(projection(snapshot, written: true, printed: false))
         } catch is CancellationError {
@@ -52,6 +54,20 @@ struct SSHConfigCommands {
             return ControlJSON.failure(.refused, code: "tart", message: error.message, app: app)
         } catch {
             return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
+        }
+    }
+
+    /// Rewrites Tartelet's file when it already exists, so a changed address or a stopped VM is kept current.
+    /// Discovery is left alone: this only re-reads machines already on the list.
+    func refreshIfWritten() async {
+        guard FileManager.default.fileExists(atPath: files.generated.path(percentEncoded: false)) else {
+            return
+        }
+        do {
+            let snapshot = try await snapshot(savingGone: false)
+            try writeGenerated(snapshot.config)
+        } catch {
+            return
         }
     }
 }
@@ -74,9 +90,9 @@ private extension SSHConfigCommands {
         var uninstalled: Bool
     }
 
-    func snapshot() async throws -> Snapshot {
+    func snapshot(savingGone: Bool) async throws -> Snapshot {
         try Task.checkCancellation()
-        await manualMachines.refresh()
+        await manualMachines.refreshListed(savingGone: savingGone)
         try Task.checkCancellation()
         if let problem = manualMachines.storeProblem {
             throw GuestAccessError(.tart, problem)
@@ -174,7 +190,12 @@ private extension SSHConfigCommands {
         if existing.hasSuffix("\n"), !updated.hasSuffix("\n"), !updated.isEmpty {
             updated += "\n"
         }
-        if kept.count == 1, kept[0].isEmpty {
+        if kept.allSatisfy(\.isEmpty) {
+            let backup = (try? read(files.backup)) ?? ""
+            if backup.isEmpty {
+                try FileManager.default.removeItem(at: files.userConfig)
+                return UninstallResult(userConfig: userPath, uninstalled: true)
+            }
             updated = ""
         }
         let mode = existingMode(of: files.userConfig) ?? 0o600

@@ -12,9 +12,12 @@ import VirtualMachineDomain
 /// change the same manual VM list the Settings window edits, `settings set`, which saves the Settings window's store,
 /// `auth set` and `auth clear`, which write the same Keychain stores the Settings window uses, and the slots writes,
 /// which change only the Slots folder. `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
-/// `ssh-config` maps each manual and role VM name to its current address and guest user, and never writes a password.
-/// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
-/// add running guests from other libraries to the saved list. `images list` reads the same libraries and saves nothing.
+/// `ssh-config` maps each manual and role VM name to its current address and guest username, and never writes a password.
+/// `--print` reads the machines already on the list and writes nothing. After Tartelet's SSH file exists, later commands
+/// rewrite that file from the listed machines without discovering guests.
+/// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings
+/// window runs, which can add running guests from other libraries to the saved list. `images list` reads the same
+/// libraries and saves nothing.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -76,6 +79,14 @@ public final class ControlService<Store: SettingsStore> {
         await keepAwake?.refresh()
         let reply = await answer(invocation, request: request)
         await keepAwake?.refresh()
+        if invocation.command.words == ["ssh-config"], invocation.switches.contains("--print") {
+            return reply
+        }
+        if let sshConfig {
+            await SSHConfigCommands(
+                manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, files: sshConfig, app: app
+            ).refreshIfWritten()
+        }
         return reply
     }
 

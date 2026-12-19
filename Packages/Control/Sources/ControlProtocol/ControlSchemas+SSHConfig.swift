@@ -6,7 +6,7 @@ extension ControlSchemas {
             "name": .string(),
             "state": .string(),
             "address": .string(description: "Present when the VM is running and Tart reports an address."),
-            "user": .string(description: "The saved guest user for that VM's system. Never a password.")
+            "user": .string(description: "The saved guest username for that VM's system. Never a password.")
         ],
         required: ["name", "state"]
     )
