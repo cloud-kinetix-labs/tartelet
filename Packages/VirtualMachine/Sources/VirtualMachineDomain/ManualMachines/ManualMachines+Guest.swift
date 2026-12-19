@@ -63,6 +63,11 @@ extension ManualMachines {
 
     /// One reading of the guest's address. The VM must already be running; this never starts it.
     public func readGuestAddress(of name: String) async throws -> String {
+        try await readGuestSSHTarget(of: name).address
+    }
+
+    /// Address and system of the Tart machine behind this VM, so SSH uses that guest's pool login.
+    public func readGuestSSHTarget(of name: String) async throws -> GuestSSHTarget {
         let machine = try listedMachine(named: name)
         let guest = try await tartGuest(for: machine)
         do {
@@ -70,7 +75,8 @@ extension ManualMachines {
             guard !address.isEmpty else {
                 throw GuestAccessError(.noAddress, "\(name) is running, but Tart has no IP address for it yet.")
             }
-            return address
+            let os = (try? await host.spec(of: guest))?.os ?? machine.spec?.os ?? .macOS
+            return GuestSSHTarget(address: address, os: os)
         } catch let error as GuestAccessError {
             throw error
         } catch {

@@ -81,13 +81,14 @@ private extension GuestCommands {
     }
 
     func sshAnswers(_ machine: ManualMachine) async throws -> Bool {
-        let address: String
+        let target: GuestSSHTarget
         do {
-            address = try await manualMachines.readGuestAddress(of: machine.id.name)
-        } catch let error as GuestAccessError where error.code == .noAddress {
+            target = try await manualMachines.readGuestSSHTarget(of: machine.id.name)
+        } catch let error as GuestAccessError
+            where error.code == .noAddress || error.code == .notRunning || error.code == .noRoute {
             return false
         }
-        let pool: RunnerPool = machine.spec?.os == .linux ? .linux : .macOS
+        let pool: RunnerPool = target.os == .linux ? .linux : .macOS
         let store = sshCredentialsStores[pool]
         let username = store?.username ?? ""
         let password = store?.password ?? ""
@@ -97,7 +98,7 @@ private extension GuestCommands {
                 "SSH was asked for, but the \(pool.rawValue) guest login is not set. Nothing about the login is printed."
             )
         }
-        return await sshProbe.answers(host: address, username: username, password: password)
+        return await sshProbe.answers(host: target.address, username: username, password: password)
     }
 
     func refresh() async throws {

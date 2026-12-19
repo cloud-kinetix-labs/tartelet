@@ -162,6 +162,44 @@ final class VMGuestHarnessTests: XCTestCase {
         XCTAssertTrue(rig.world.host.launched.isEmpty)
     }
 
+    func testVMWaitSSHUsesTheLinuxLoginAndALauncherTartGuest() async throws {
+        let (rig, harness) = try await started()
+        markRunning(rig, "linux-1", ip: "192.168.64.22")
+        rig.world.ssh[.linux]?.username = "linux-guest"
+        rig.world.ssh[.linux]?.password = Self.plantedPassword
+        rig.world.ssh[.macOS]?.username = Self.plantedUsername
+        rig.world.ssh[.macOS]?.password = "macos-password-NEVER-PRINT"
+        rig.world.sshProbe.answers = true
+
+        let linux = try await run(harness, ["vm", "wait", "linux-1", "--ssh", "--timeout", "2"])
+        XCTAssertEqual(linux.exit, 0, linux.stdoutText)
+        XCTAssertEqual(linux.result["ssh"] as? Bool, true)
+        XCTAssertEqual(rig.world.sshProbe.lastHost, "192.168.64.22")
+        XCTAssertEqual(rig.world.sshProbe.lastUsername, "linux-guest")
+        assertNoSecret(linux, [Self.plantedPassword, "linux-guest", "macos-password-NEVER-PRINT"], logs: rig.logs.text)
+
+        rig.qa.status = "running (pid 7)"
+        markRunning(rig, "qa-1", ip: "192.168.64.44")
+        rig.world.host.specs["qa-1"] = GuestSpec(os: .linux, cpuCount: 2, memoryBytes: 4 << 30)
+        let launcher = try await run(harness, ["vm", "wait", "qa-1", "--ssh", "--timeout", "2"])
+        XCTAssertEqual(launcher.exit, 0, launcher.stdoutText)
+        XCTAssertEqual(rig.world.sshProbe.lastHost, "192.168.64.44")
+        XCTAssertEqual(rig.world.sshProbe.lastUsername, "linux-guest")
+        XCTAssertTrue(rig.world.host.launched.isEmpty)
+        XCTAssertTrue(rig.world.launcher.ran.allSatisfy { !$0.contains(" up") })
+    }
+
+    func testVMWaitSSHKeepsWaitingWhenTheLauncherTartGuestIsNotRunningYet() async throws {
+        let (rig, harness) = try await started()
+        rig.qa.status = "running (pid 3)"
+
+        let timedOut = try await run(harness, ["vm", "wait", "qa-1", "--ssh", "--timeout", "1"])
+        XCTAssertEqual(timedOut.exit, 3, timedOut.stdoutText)
+        XCTAssertEqual(timedOut.code, "timedOut")
+        XCTAssertTrue(rig.world.host.launched.isEmpty)
+        XCTAssertTrue(rig.world.launcher.ran.allSatisfy { !$0.contains(" up") })
+    }
+
     func testUnknownAmbiguousAndBadWaitValuesAreRefused() async throws {
         let (rig, harness) = try await started()
         markRunning(rig, "ci-mac", ip: "192.168.64.21")

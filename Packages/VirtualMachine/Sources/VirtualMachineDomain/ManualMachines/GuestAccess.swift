@@ -29,3 +29,14 @@ public struct GuestAccessError: LocalizedError, Equatable {
         message
     }
 }
+
+/// The address and system of the Tart machine Tartelet can SSH into for a listed VM.
+public struct GuestSSHTarget: Equatable, Sendable {
+    public var address: String
+    public var os: GuestOS
+
+    public init(address: String, os: GuestOS) {
+        self.address = address
+        self.os = os
+    }
+}
