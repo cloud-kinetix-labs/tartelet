@@ -23,3 +23,5 @@ Start is refused, and nothing is started, when a pool with a count is missing a 
 `--wait S` stays until start has started, or until stop or drain has stopped. If S seconds pass first, the command exits `3` (`stillPending`) and the app goes on with the change.
 
 `tartelet schema` lists each command's flags, result schema, error schema and error codes.
+
+When `keepAwake` is on, Tartelet keeps the Mac from idle sleep while a pool is started. See [Keeping the Mac awake while runner pools run](keep-awake.md).

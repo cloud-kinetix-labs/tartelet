@@ -143,10 +143,13 @@ final class World {
         macOSGuests: { [weak self] in self?.macOSGuests() }, ownPoolSeats: { [weak self] in self?.ownPoolSeats ?? 0 },
         now: { [weak self] in self?.clock ?? .distantPast }, retryAfter: slotRetryAfter
     )
+    private(set) lazy var keepAwake = KeepAwakeController(
+        settings: settings, pools: pools, manualMachines: manualMachines, slots: slots
+    )
     private(set) lazy var service = ControlService(
         app: app, settingsStore: settings, pools: pools, manualMachines: manualMachines, jobHistory: history,
         readCapacity: { [admission] in try await admission.read(templates: $0) },
-        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, slots: slots,
+        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, slots: slots, keepAwake: keepAwake,
         isEditorStarted: { [unowned self] in self.editorStarted },
         beforeSettingsWrite: { [unowned self] index in try self.settingsWriteHook?(index) }
     )

@@ -24,6 +24,7 @@ public final class ControlService<Store: SettingsStore> {
     private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let gitHubCredentialsStore: GitHubCredentialsStore
     private let slots: SlotController?
+    private let keepAwake: KeepAwakeController?
     private let isEditorStarted: @MainActor () -> Bool
     private let beforeSettingsWrite: (@MainActor (Int) throws -> Void)?
 
@@ -37,6 +38,7 @@ public final class ControlService<Store: SettingsStore> {
         sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
         gitHubCredentialsStore: GitHubCredentialsStore,
         slots: SlotController? = nil,
+        keepAwake: KeepAwakeController? = nil,
         isEditorStarted: @escaping @MainActor () -> Bool = { false },
         beforeSettingsWrite: (@MainActor (Int) throws -> Void)? = nil
     ) {
@@ -49,6 +51,7 @@ public final class ControlService<Store: SettingsStore> {
         self.sshCredentialsStores = sshCredentialsStores
         self.gitHubCredentialsStore = gitHubCredentialsStore
         self.slots = slots
+        self.keepAwake = keepAwake
         self.isEditorStarted = isEditorStarted
         self.beforeSettingsWrite = beforeSettingsWrite
     }
@@ -62,6 +65,13 @@ public final class ControlService<Store: SettingsStore> {
         } catch {
             return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
         }
+        await keepAwake?.refresh()
+        let reply = await answer(invocation, request: request)
+        await keepAwake?.refresh()
+        return reply
+    }
+
+    private func answer(_ invocation: ControlInvocation, request: ControlRequest) async -> Data {
         let command = invocation.command
         switch command.words {
         case ["status"]:
@@ -126,6 +136,7 @@ private extension ControlService {
             startPoolsAtLaunch: settingsStore.startVirtualMachinesOnLaunch,
             highestStartPressure: settingsStore.highestStartPressure.rawValue,
             cpuOvercommit: settingsStore.cpuOvercommit,
+            keepAwakeHold: keepAwake?.isHolding ?? false,
             pools: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { pool in
                 let fleet = pools.fleet(pool)
                 let sshCredentials = sshCredentialsStores[pool]

@@ -25,6 +25,8 @@
 "settings.virtual_machine.ssh.footer" = "The credentials are used to SSH into the virtual machine to configure it to start the GitHub Actions runner. Make sure \"Remote Login\" is enabled in the virtual machine.";
 "settings.virtual_machine.start_virtual_machines_on_app_launch" = "Start Runner Pools on App Launch";
 "settings.virtual_machine.start_on_launch_footer" = "Manual VMs are never started automatically.";
+"settings.virtual_machine.keep_awake" = "Keep this Mac Awake While Runners or Role VMs Run";
+"settings.virtual_machine.keep_awake_footer" = "Prevents idle sleep while a runner pool or a slots role VM is running. The hold is released when they stop, and when Tartelet quits.";
 "settings.virtual_machine.pressure.title" = "Start VMs at Memory Pressure";
 "settings.virtual_machine.pressure.normal" = "Normal only";
 "settings.virtual_machine.pressure.warning" = "Normal or warning";
