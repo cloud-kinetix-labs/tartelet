@@ -279,6 +279,7 @@ public enum ControlCommands {
         ] + lines + [
             "",
             "Output: one JSON object on stdout with ok, exit, app, and result or error {code, message}.",
+            "completion prints a shell script instead of that object.",
             "",
             "Exit codes:"
         ] + exits + [

@@ -57,28 +57,8 @@ final class CLICompletionHarnessTests: XCTestCase {
             try assertScript(reply.stdoutText, shell: shell, lists: commands)
         }
 
-        let offered = try await CLICompletionDriver.bashOffers(harness: harness, words: ["tartelet", ""])
-        let topLevel = Set(commands.compactMap { ($0["words"] as? [String])?.first })
-        for command in topLevel {
-            XCTAssertTrue(offered.contains(command), "bash completion offers schema command \(command); got \(offered.sorted())")
-        }
-
-        let capacityFlags = try await CLICompletionDriver.bashOffers(harness: harness, words: ["tartelet", "capacity", "-"])
-        XCTAssertTrue(capacityFlags.contains("--macos"), "bash completion offers --macos; got \(capacityFlags)")
-        XCTAssertTrue(capacityFlags.contains("--linux"), "bash completion offers --linux; got \(capacityFlags)")
-
-        let vmWords = try await CLICompletionDriver.bashOffers(harness: harness, words: ["tartelet", "vm", ""])
-        for word in ["list", "start", "stop", "exec"] {
-            XCTAssertTrue(vmWords.contains(word), "bash completion offers vm \(word); got \(vmWords)")
-        }
-
-        let zshOffered = try await CLICompletionDriver.zshOffers(harness: harness, words: ["tartelet", ""])
-        for command in topLevel {
-            XCTAssertTrue(
-                zshOffered.contains(command),
-                "zsh completion offers schema command \(command); got \(zshOffered.sorted())"
-            )
-        }
+        try await assertShellOffersSchema(harness, commands: commands, shell: "bash")
+        try await assertShellOffersSchema(harness, commands: commands, shell: "zsh")
     }
 
     func testCompletionWorksWhenNoAppIsRunning() async throws {
@@ -103,7 +83,7 @@ final class CLICompletionHarnessTests: XCTestCase {
         let names = try await CLICompletionDriver.bashOffers(
             harness: harness, words: ["tartelet", "vm", "start", ""], socketPath: missing
         )
-        XCTAssertFalse(names.contains("ci-mac"), "VM names need the app; got \(names)")
+        XCTAssertFalse(names.contains("ci-mac"), "manual VM names need the app; got \(names)")
     }
 
     func testSchemaAndHelpListCompletion() async throws {
@@ -187,6 +167,38 @@ final class CLICompletionHarnessTests: XCTestCase {
             return script.contains("complete") && script.contains("-c tartelet")
         default:
             return false
+        }
+    }
+
+    /// Completes every schema command word and flag through the real shell, so a comment in the script cannot hide a miss.
+    private func assertShellOffersSchema(
+        _ harness: CLIBinaryHarness, commands: [[String: Any]], shell: String
+    ) async throws {
+        func offered(_ words: [String]) async throws -> [String] {
+            if shell == "zsh" {
+                return try await CLICompletionDriver.zshOffers(harness: harness, words: words)
+            }
+            return try await CLICompletionDriver.bashOffers(harness: harness, words: words)
+        }
+
+        for command in commands {
+            let words = try XCTUnwrap(command["words"] as? [String])
+            let name = words.joined(separator: " ")
+            for index in words.indices {
+                let prefix = Array(words.prefix(index))
+                let next = words[index]
+                let choices = try await offered(["tartelet"] + prefix + [""])
+                XCTAssertTrue(choices.contains(next), "\(shell) completion offers \(next) for \(name); got \(choices)")
+            }
+            let flags = (command["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+            guard !flags.isEmpty else {
+                continue
+            }
+            let placeholders = (command["arguments"] as? [String] ?? []).map { _ in "placeholder" }
+            let choices = try await offered(["tartelet"] + words + placeholders + ["-"])
+            for flag in flags {
+                XCTAssertTrue(choices.contains(flag), "\(shell) completion offers \(flag) of \(name); got \(choices)")
+            }
         }
     }
 

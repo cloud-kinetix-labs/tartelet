@@ -249,9 +249,11 @@ private extension ControlCompletion {
                 let next = command.words.last ?? ""
                 lines.append("complete -c tartelet -n '\(seen)' -a '\(next)'  # \(parent) \(next)")
             }
+            let seen = command.words.map { "__fish_seen_subcommand_from \($0)" }.joined(separator: "; and ")
             for flag in command.flags {
                 let long = String(flag.name.dropFirst(2))
-                lines.append("complete -c tartelet -l \(long) -d '\(flag.summary.replacingOccurrences(of: "'", with: ""))'  # \(flag.name)")
+                let summary = flag.summary.replacingOccurrences(of: "'", with: "")
+                lines.append("complete -c tartelet -n '\(seen)' -l \(long) -d '\(summary)'  # \(flag.name)")
             }
         }
         lines.append("complete -c tartelet -n '__fish_seen_subcommand_from completion' -a '\(shells.joined(separator: " "))'")
