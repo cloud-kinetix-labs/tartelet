@@ -33,7 +33,8 @@ enum GuestCommandProcess {
         } onCancel: {
             session.ending.end()
         }
-        if session.ending.wasEnded {
+        // A process that was asked to stop but exited on its own first still answers for itself.
+        if session.ending.wasEnded, session.process.terminationReason == .uncaughtSignal {
             throw GuestCommandProcessError.timedOut
         }
         return GuestCommandResult(

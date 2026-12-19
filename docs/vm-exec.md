@@ -67,13 +67,14 @@ Only a command that did not run is an error. Check `ok` in the reply to tell a f
 | 1 | `stdinTooLarge` | The standard input is over 1 MiB and was not passed on |
 | 2 | `usage`, `notFound`, `ambiguous`, `unknownHost`, `hostsFile` | Usage error, unknown VM or host, or a hosts file that cannot be read |
 | 75 | `timedOut` | The command outlasted `--timeout`. Tartelet stopped waiting; the command may still be running in the VM, so look there before running it again |
-| 75 | `stdinTimeout` | The standard input did not end within a minute |
+| 75 | `stdinTimeout` | Input on the way to the app did not end within a minute. The command reads its whole input first, so this is a slow connection's doing |
 | 75 | `timed-out` | The app itself did not answer in time |
 | 69 | `not-running` | The app is not running |
 | 255 | `unreachableHost` | `--host`: ssh could not run the command on that Mac. The message is ssh's own |
 
 ## What to know
 
+- The command reads its whole standard input before it asks the app, and waits for its end as any reader does: `tail -f log | tartelet vm exec …` waits until Ctrl-C.
 - The command runs as the user the guest's Tart agent runs as, with that agent's environment, not in a login shell.
 - A command that leaves a background process holding its output open is waited for until that process exits, because the output is not at its end before. Redirect the output of anything started in the background: `-- sh -c 'server >/tmp/log 2>&1 &'`.
 - After a timeout the command may still run in the guest. Tartelet ends only its own wait.

@@ -212,6 +212,7 @@ private extension ControlServer {
     /// The request with the standard input that follows its line, `arrived` bytes of which came with the line. Nil once
     /// the connection is answered or closed and nothing more may run on it. The input ends when the command closes its
     /// sending side, which is also how a command that went away looks: only one of the two may have its request run.
+    /// The command sends its whole input at once, so the limit here is for a slow connection, not a slow input.
     func input(behind read: ControlRequest, arrived: Data, on connection: Int32, reply: (Data) -> Void) -> ControlRequest? {
         var request = read
         let limit = ControlRequest.maximumStandardInputBytes

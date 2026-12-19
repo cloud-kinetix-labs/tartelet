@@ -47,9 +47,9 @@ final class StandardInputSocketTests: XCTestCase {
         return fd
     }
 
-    /// The reply to a request sent raw, read after its writer gave up the sending side.
+    /// The reply to a request sent raw, read after its writer gave up the sending side, or after the app had enough.
     private func answer(to fd: Int32) throws -> [String: Any] {
-        XCTAssertEqual(shutdown(fd, SHUT_WR), 0)
+        _ = shutdown(fd, SHUT_WR)
         guard case let .complete(data) = UnixSocket.read(fd, until: .now.advanced(by: .seconds(5)), limit: 1 << 20), !data.isEmpty else {
             close(fd)
             XCTFail("the server answers and closes")

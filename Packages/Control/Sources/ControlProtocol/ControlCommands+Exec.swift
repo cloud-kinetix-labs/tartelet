@@ -44,7 +44,9 @@ public extension ControlCommands {
             "stdinTooLarge", .refused, "The command's standard input is larger than 1 MiB, so it was not passed on."
         )
         public static let stdinTimeout = ControlErrorCode(
-            "stdinTimeout", .timedOut, "The command's standard input did not end within a minute, so it was not passed on."
+            "stdinTimeout", .timedOut,
+            "Standard input sent to the app did not end within a minute, so the request was not run. The command reads its "
+                + "whole standard input before it asks the app, so this is a slow connection's doing, never a slow input's."
         )
         /// `--host` only, decided by the command itself, so without the app in the reply.
         public static let unknownHost = ControlErrorCode(

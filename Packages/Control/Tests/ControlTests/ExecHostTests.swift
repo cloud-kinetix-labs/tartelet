@@ -141,6 +141,14 @@ final class ExecHostTests: XCTestCase {
         XCTAssertEqual((try json(noCommand.stdout)["error"] as? [String: Any])?["code"] as? String, "unreachableHost")
         XCTAssertTrue(noCommand.stderr.hasSuffix("zsh: command not found: tartelet\n"), noCommand.stderr)
 
+        // A command on the other Mac may itself end with 255: its reply is still the answer.
+        setenv("HOST_TEST_EXIT", "255", 1)
+        setenv("HOST_TEST_SAYS", "", 1)
+        setenv("HOST_TEST_REPLY", Self.reply, 1)
+        let endedSo = client.run(["vm", "exec", "ci-mac", "--host", "studio", "--", "sh", "-c", "exit 255"])
+        XCTAssertEqual(endedSo.exit, 7, "the reply's own exit, not ssh's")
+        XCTAssertEqual((try json(endedSo.stdout)["ok"] as? Bool), true)
+
         client.sshExecutable = "/usr/bin/false"
         let silent = client.run(["vm", "exec", "ci-mac", "--host", "studio", "--", "uptime"])
         XCTAssertEqual((try json(silent.stdout)["error"] as? [String: Any])?["code"] as? String, "unreachableHost")

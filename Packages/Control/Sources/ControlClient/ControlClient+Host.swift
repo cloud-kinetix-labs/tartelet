@@ -47,7 +47,8 @@ extension ControlClient {
         )
         let said = String(decoding: outcome.stderr, as: UTF8.self).split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
         let lastLine = String(decoding: outcome.stdout, as: UTF8.self).split(separator: "\n").last
-        guard let line = lastLine, outcome.exit != 255,
+        // A reply line is the other Mac's answer whatever ssh then exited with: a command there may itself end with 255.
+        guard let line = lastLine,
               let reply = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], reply["exit"] is NSNumber else {
             return failure(
                 .unreachableHost, code: "unreachableHost",
