@@ -90,6 +90,8 @@ public final class ManualMachines {
     }
 
     public let selectedLibrary: () -> String
+    /// Called when Tartelet asks a manual VM to shut down, so slots can tell that stop from a guest that stopped on its own.
+    public var onShutdownRequested: (@MainActor (ManualMachineID) -> Void)?
     /// Runner template and clone names the selected library must not reuse.
     public var reservedTemplateNames: Set<String> {
         reservedNames()
@@ -329,6 +331,7 @@ public final class ManualMachines {
     @discardableResult
     public func requestShutdown(_ id: ManualMachineID) async throws -> ManualShutdownOutcome {
         try requireAvailable(.shutDown, id)
+        onShutdownRequested?(id)
         if let launcher = launcher(id) {
             return try await stopLauncher(launcher)
         }

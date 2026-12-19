@@ -28,7 +28,7 @@ final class SlotCommandScenarioTests: XCTestCase {
         let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
         let slots = commands.filter { ($0["words"] as? [String])?.first == "slots" }
         XCTAssertEqual(Set(slots.compactMap { ($0["words"] as? [String])?.joined(separator: " ") }), [
-            "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain", "slots use",
+            "slots", "slots roles", "slots role add", "slots role remove", "slots role restart", "slots set", "slots switch", "slots drain", "slots use",
             "slots cancel", "slots preset list", "slots preset save", "slots preset remove"
         ])
         for command in slots {
