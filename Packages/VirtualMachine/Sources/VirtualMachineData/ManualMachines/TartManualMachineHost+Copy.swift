@@ -34,20 +34,45 @@ private extension TartManualMachineHost {
         }
         let bytes = try GuestCopyItems.bytes(at: host)
         try await refuseExistingGuest(id, path: guest, overwrite: request.overwrite)
-        if request.overwrite, try await guestExists(id, guest) {
-            try await guestRun(id, ["/bin/rm", "-rf", "--", guest])
-        }
         if !parent.isEmpty, parent != "/" {
             try await guestRun(id, ["/bin/mkdir", "-p", "--", parent])
         }
         let archive = try pack(host: host, as: name)
         defer { try? FileManager.default.removeItem(at: archive.directory) }
         let tar = try await guestTar(id)
-        let extracted = try await guestExec(
-            id, [tar, "-C", parent.isEmpty ? "." : parent, "-xf", "-"], stdinFile: archive.tar
-        )
-        try throwIfGuestFailed(extracted, id: id, doing: "write \(guest)")
+        let directory = parent.isEmpty ? "." : parent
+        let scratch = (directory as NSString).appendingPathComponent(".tartelet-copy-\(UUID().uuidString)")
+        do {
+            try await guestRun(id, ["/bin/mkdir", "--", scratch])
+            let extracted = try await guestExec(id, [tar, "-C", scratch, "-xf", "-"], stdinFile: archive.tar)
+            try throwIfGuestFailed(extracted, id: id, doing: "write \(guest)")
+            try await placeOnGuest(id, from: (scratch as NSString).appendingPathComponent(name), to: guest, scratch: scratch, overwrite: request.overwrite)
+            try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch])
+        } catch {
+            if !(error is GuestCopyProcessError) {
+                try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch])
+            }
+            throw error
+        }
         return GuestCopyResult(destination: guest, bytesCopied: bytes)
+    }
+
+    /// Whatever was there before stays until the new copy has been unpacked, and goes back if the move into place fails.
+    func placeOnGuest(_ id: ManualMachineID, from unpacked: String, to guest: String, scratch: String, overwrite: Bool) async throws {
+        let previous = (scratch as NSString).appendingPathComponent("previous")
+        var movedAside = false
+        if overwrite, try await guestExists(id, guest) {
+            try await guestRun(id, ["/bin/mv", "--", guest, previous])
+            movedAside = true
+        }
+        do {
+            try await guestRun(id, ["/bin/mv", "--", unpacked, guest])
+        } catch {
+            if movedAside {
+                try? await guestRun(id, ["/bin/mv", "--", previous, guest])
+            }
+            throw error
+        }
     }
 
     func copyFromGuest(_ id: ManualMachineID, _ request: GuestCopyRequest) async throws -> GuestCopyResult {
@@ -66,11 +91,6 @@ private extension TartManualMachineHost {
                     .destinationExists, "\(host) already exists. Pass --overwrite to replace it. Nothing was changed."
                 )
             }
-            try GuestCopyItems.removeIfPresent(host)
-        }
-        let hostParent = (host as NSString).deletingLastPathComponent
-        if !hostParent.isEmpty, hostParent != "/" {
-            try FileManager.default.createDirectory(atPath: hostParent, withIntermediateDirectories: true)
         }
         let scratch = FileManager.default.temporaryDirectory.appending(path: "tartelet-copy-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -88,7 +108,15 @@ private extension TartManualMachineHost {
             throw GuestCopyError(.copyFailed, "The archive from \(id.name) could not be unpacked: \(extract.stderr)")
         }
         let unpacked = scratch.appending(path: name)
-        try FileManager.default.moveItem(at: unpacked, to: URL(fileURLWithPath: host))
+        let hostParent = (host as NSString).deletingLastPathComponent
+        if !hostParent.isEmpty, hostParent != "/" {
+            try FileManager.default.createDirectory(atPath: hostParent, withIntermediateDirectories: true)
+        }
+        if GuestCopyItems.exists(host) {
+            _ = try FileManager.default.replaceItemAt(URL(fileURLWithPath: host), withItemAt: unpacked)
+        } else {
+            try FileManager.default.moveItem(at: unpacked, to: URL(fileURLWithPath: host))
+        }
         let bytes = try GuestCopyItems.bytes(at: host)
         return GuestCopyResult(destination: host, bytesCopied: bytes)
     }
