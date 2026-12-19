@@ -110,6 +110,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             XCTAssertFalse((exit["meaning"] as? String ?? "").isEmpty)
         }
         XCTAssertNotNil(reply.result["envelope"] as? [String: Any], "schema documents the reply envelope")
+        XCTAssertNotNil(reply.result["hookReport"] as? [String: Any], "schema documents the hook report format")
     }
 
     func testEveryExistingCommandAnswersWithOneEnvelopeWhoseExitMatchesTheProcess() async throws {
@@ -166,6 +167,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["analytics", "host"],
             ["analytics", "steps"],
             ["analytics", "tests"],
+            ["analytics", "cache"],
+            ["analytics", "selective"],
+            ["analytics", "report"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -184,6 +188,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
             ["analytics", "job", "1"], ["analytics", "host"],
             ["analytics", "steps"], ["analytics", "tests"],
+            ["analytics", "cache"], ["analytics", "selective"], ["analytics", "report"],
             ["events", "--duration", "0"]
         ] {
             let reply = try await harness.run(arguments)
@@ -305,6 +310,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["allocation", "apply", "--dry-run"], command: "allocation apply")
         try await check(["allocation", "apply", "--nope"], command: "allocation apply")
         try await CLIAnalyticsSchema.check(rig, check: check)
+        try await CLIAnalyticsSchema.checkReport(harness, envelope: envelope, byName: byName, sawSuccess: &sawSuccess)
+        try await check(["analytics", "report"], command: "analytics report")
 
         let authSet = try await harness.run(["auth", "set", "linux.sshUsername", "--stdin"], stdin: Data("runner\n".utf8))
         CLIEnvelope.assertValid(authSet)
@@ -422,7 +429,37 @@ private enum CLIAnalyticsSchema {
         try await check(["analytics", "steps", "--since", "nope"], "analytics steps", #filePath, #line)
         try await check(["analytics", "tests"], "analytics tests", #filePath, #line)
         try await check(["analytics", "tests", "--since", "nope"], "analytics tests", #filePath, #line)
+        try await check(["analytics", "cache"], "analytics cache", #filePath, #line)
+        try await check(["analytics", "cache", "--since", "nope"], "analytics cache", #filePath, #line)
+        try await check(["analytics", "selective"], "analytics selective", #filePath, #line)
+        try await check(["analytics", "selective", "--nope"], "analytics selective", #filePath, #line)
         rig.world.historyClient.tokenError = GitHubJobHistoryError.permissionNotGranted
+    }
+
+    static func checkReport(
+        _ harness: CLIBinaryHarness,
+        envelope: [String: Any],
+        byName: [String: [String: Any]],
+        sawSuccess: inout Set<String>
+    ) async throws {
+        _ = try await harness.run(["settings", "set", "analytics.hooks.repositories", "example-org/app"])
+        let reported = try await harness.run(
+            ["analytics", "report"],
+            stdin: Data(
+                (
+                    #"{"kind":"cache","repository":"example-org/app","jobID":76,"key":"k","result":"hit","#
+                        + #""sizeBytes":1,"restoreSeconds":1,"saveSeconds":0,"persistent":false}"#
+                ).utf8
+            )
+        )
+        CLIEnvelope.assertValid(reported)
+        ControlJSONSchemaCheck.assertValid(reported.json, schema: envelope)
+        XCTAssertEqual(reported.exit, 0, reported.stdoutText)
+        if reported.ok {
+            sawSuccess.insert("analytics report")
+            let schema = try XCTUnwrap(byName["analytics report"]?["resultSchema"] as? [String: Any])
+            ControlJSONSchemaCheck.assertValid(try XCTUnwrap(reported.json["result"]), schema: schema)
+        }
     }
 }
 
@@ -475,7 +512,11 @@ private enum CLISchemaContracts {
             XCTAssertEqual(command["streaming"] as? Bool, true, file: file, line: line)
             XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
         }
-        if ["logs export", "history import", "allocation check", "allocation apply", "analytics job", "analytics host", "analytics steps", "analytics tests"].contains(name) {
+        if [
+            "logs export", "history import", "allocation check", "allocation apply",
+            "analytics job", "analytics host", "analytics steps", "analytics tests",
+            "analytics report", "analytics cache", "analytics selective"
+        ].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(
@@ -580,6 +621,7 @@ private enum CLIBinaryHarnessCatalog {
         "daemon start", "daemon stop",
         "mcp serve",
         "events", "logs export", "history import", "allocation check", "allocation apply",
-        "analytics job", "analytics host", "analytics steps", "analytics tests"
+        "analytics job", "analytics host", "analytics steps", "analytics tests",
+        "analytics report", "analytics cache", "analytics selective"
     ]
 }

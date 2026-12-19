@@ -10,6 +10,7 @@ public final class TelemetryRecorder {
     private let telemetry: ResourceTelemetry
     private let history: JobHistory
     private let sampler: ResourceSampler
+    private let ingestHooks: (@MainActor () async -> Void)?
     private let interval: TimeInterval
     private let runningRunners: @MainActor () -> [(pool: RunnerPool, runner: String)]
     private var task: Task<Void, Never>?
@@ -19,12 +20,14 @@ public final class TelemetryRecorder {
         history: JobHistory,
         sampler: ResourceSampler,
         interval: TimeInterval = TelemetryRetention.interval,
+        ingestHooks: (@MainActor () async -> Void)? = nil,
         runningRunners: @escaping @MainActor () -> [(pool: RunnerPool, runner: String)]
     ) {
         self.telemetry = telemetry
         self.history = history
         self.sampler = sampler
         self.interval = interval
+        self.ingestHooks = ingestHooks
         self.runningRunners = runningRunners
     }
 
@@ -87,6 +90,7 @@ public final class TelemetryRecorder {
             ))
         }
         telemetry.relink(jobs: history.recordedJobs)
+        await ingestHooks?()
     }
 }
 

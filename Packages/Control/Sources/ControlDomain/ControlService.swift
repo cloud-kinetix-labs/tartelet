@@ -16,7 +16,8 @@ import VirtualMachineDomain
 /// `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
 /// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export` and
-/// `allocation check`, `analytics job`, `analytics host`, `analytics steps` and `analytics tests` read and save nothing.
+/// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache` and
+/// `analytics selective` read and save nothing. `analytics report` stores one hook report in the analytics store.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -25,6 +26,8 @@ public final class ControlService<Store: SettingsStore> {
     private let manualMachines: ManualMachines
     private let jobHistory: JobHistory
     private let telemetry: ResourceTelemetry
+    private let hooks: HookTelemetry
+    private let hookInbox: URL
     private let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
     private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let gitHubCredentialsStore: GitHubCredentialsStore
@@ -45,6 +48,8 @@ public final class ControlService<Store: SettingsStore> {
         manualMachines: ManualMachines,
         jobHistory: JobHistory,
         telemetry: ResourceTelemetry,
+        hooks: HookTelemetry,
+        hookInbox: URL,
         readCapacity: @escaping @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading,
         sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
         gitHubCredentialsStore: GitHubCredentialsStore,
@@ -64,6 +69,8 @@ public final class ControlService<Store: SettingsStore> {
         self.manualMachines = manualMachines
         self.jobHistory = jobHistory
         self.telemetry = telemetry
+        self.hooks = hooks
+        self.hookInbox = hookInbox
         self.readCapacity = readCapacity
         self.sshCredentialsStores = sshCredentialsStores
         self.gitHubCredentialsStore = gitHubCredentialsStore
@@ -139,8 +146,15 @@ public final class ControlService<Store: SettingsStore> {
             return reply(HistoryProjection(jobHistory))
         case ["history", "import"], ["logs", "export"], ["allocation", "check"], ["allocation", "apply"]:
             return await ops().handle(invocation)
-        case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"]:
-            return await AnalyticsCommands(app: app, history: jobHistory, telemetry: telemetry).handle(invocation)
+        case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"],
+             ["analytics", "cache"], ["analytics", "selective"]:
+            return await AnalyticsCommands(
+                app: app, history: jobHistory, telemetry: telemetry, hooks: hooks, settings: settingsStore, inbox: hookInbox
+            ).handle(invocation)
+        case ["analytics", "report"]:
+            return await AnalyticsCommands(
+                app: app, history: jobHistory, telemetry: telemetry, hooks: hooks, settings: settingsStore, inbox: hookInbox
+            ).handle(invocation, input: request.standardInput)
         case ["settings", "get"], ["settings", "set"]:
             let reply = SettingsCommands(
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
@@ -199,6 +213,12 @@ public final class ControlService<Store: SettingsStore> {
             return await handle(request)
         }
         return await ops().streamEvents(invocation, write: write)
+    }
+
+    public func ingestHookInbox() async {
+        await AnalyticsCommands(
+            app: app, history: jobHistory, telemetry: telemetry, hooks: hooks, settings: settingsStore, inbox: hookInbox
+        ).ingestPending()
     }
 
     public func recordLifecycle(_ event: VirtualMachineLifecycleEvent, pool: RunnerPool) {

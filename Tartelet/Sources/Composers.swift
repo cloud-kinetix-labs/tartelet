@@ -93,12 +93,28 @@ enum Composers {
         )
     )
 
+    /// Cache and selective-execution hook reports, kept beside job history for 28 days.
+    @MainActor static let hookTelemetry = HookTelemetry(
+        store: FileHookStore(
+            fileURL: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "History/hooks.json")
+        )
+    )
+
+    static var hookInbox: URL {
+        let home = settingsStore.tartHomeFolderURL
+            ?? FileManager.default.homeDirectoryForCurrentUser.appending(component: ".tart")
+        return HookInbox.directory(tartHome: home)
+    }
+
     @MainActor static let resourceSampler = HostResourceSampler(snapshots: hostSnapshots)
 
     @MainActor static let telemetryRecorder = TelemetryRecorder(
         telemetry: resourceTelemetry,
         history: jobHistory,
-        sampler: resourceSampler
+        sampler: resourceSampler,
+        ingestHooks: {
+            await controlService.ingestHookInbox()
+        }
     ) {
         RunnerPool.allCases.flatMap { pool in
             Self.pools.fleet(pool).slotNamesInUse.sorted().map { (pool: pool, runner: $0) }
@@ -203,6 +219,8 @@ enum Composers {
         manualMachines: manualMachines,
         jobHistory: jobHistory,
         telemetry: resourceTelemetry,
+        hooks: hookTelemetry,
+        hookInbox: hookInbox,
         readCapacity: { try await admission.read(templates: $0) },
         sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
         gitHubCredentialsStore: gitHubCredentialsStore,

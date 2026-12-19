@@ -74,6 +74,11 @@ public enum MCPServer {
         }
         let arguments = params["arguments"] as? [String: Any] ?? [:]
         let argv = ControlMCP.argv(for: command, arguments: arguments)
+        var client = client
+        if command.words == ["analytics", "report"], let report = arguments["report"] as? String {
+            let payload = Data(report.utf8)
+            client.standardInput = { payload }
+        }
         let reply = client.run(argv)
         if !reply.stderr.isEmpty {
             FileHandle.standardError.write(Data(reply.stderr.utf8))

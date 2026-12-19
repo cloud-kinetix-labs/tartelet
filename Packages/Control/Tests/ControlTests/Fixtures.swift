@@ -123,6 +123,15 @@ final class MemoryTelemetryStore: TelemetryStore, @unchecked Sendable {
     }
 }
 
+final class MemoryHookStore: HookTelemetryStore, @unchecked Sendable {
+    var ledger: HookTelemetryLedger?
+
+    func load() async throws -> HookTelemetryLedger? { ledger }
+    func save(_ ledger: HookTelemetryLedger) async throws {
+        self.ledger = ledger
+    }
+}
+
 /// Deterministic host and VM readings for the harness. Missing metrics stay nil.
 final class FakeResourceSampler: ResourceSampler, @unchecked Sendable {
     var host = HostResourceReading(
@@ -226,9 +235,12 @@ final class World {
     let manualMachines: ManualMachines
     let historyStore = MemoryHistoryStore()
     let telemetryStore = MemoryTelemetryStore()
+    let hookStore = MemoryHookStore()
     let historyClient = CountingHistoryClient()
     let history: JobHistory
     let telemetry: ResourceTelemetry
+    let hooks: HookTelemetry
+    let hookInbox: URL
     let sampler = FakeResourceSampler()
     let historyDirectory: URL?
     var telemetryInterval: TimeInterval = 0.05
@@ -266,6 +278,8 @@ final class World {
     private(set) lazy var service = ControlService(
         app: app, settingsStore: settings, pools: pools, manualMachines: manualMachines, jobHistory: history,
         telemetry: telemetry,
+        hooks: hooks,
+        hookInbox: hookInbox,
         readCapacity: { [admission] in try await admission.read(templates: $0) },
         sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, sshProbe: sshProbe, slots: slots, keepAwake: keepAwake,
         isEditorStarted: { [unowned self] in self.editorStarted },
@@ -325,6 +339,11 @@ final class World {
         let telemetryBacking: TelemetryStore = historyDirectory.map { directory in
             FileTelemetryStore(fileURL: directory.appending(path: "telemetry.json"))
         } ?? telemetryStore
+        let hookBacking: HookTelemetryStore = historyDirectory.map { directory in
+            FileHookStore(fileURL: directory.appending(path: "hooks.json"))
+        } ?? hookStore
+        hookInbox = (historyDirectory ?? self.opsFolder).appending(path: "tartelet-hooks")
+        try? FileManager.default.createDirectory(at: hookInbox, withIntermediateDirectories: true)
         history = JobHistory(
             host: "Example Mac", store: historyBacking, client: historyClient,
             runnerScope: { .organization },
@@ -341,6 +360,7 @@ final class World {
             }
         )
         telemetry = ResourceTelemetry(host: "Example Mac", store: telemetryBacking)
+        hooks = HookTelemetry(store: hookBacking)
         lifecycleSink.handler = { [weak self] event, pool in
             self?.history.record(event, pool: pool)
             self?.service.recordLifecycle(event, pool: pool)
@@ -352,6 +372,9 @@ final class World {
         history: history,
         sampler: sampler,
         interval: telemetryInterval,
+        ingestHooks: { [weak self] in
+            await self?.service.ingestHookInbox()
+        },
         runningRunners: { [weak self] in
             guard let self else {
                 return []

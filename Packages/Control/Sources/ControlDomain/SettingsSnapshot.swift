@@ -1,6 +1,7 @@
 import ControlProtocol
 import Foundation
 import GitHubDomain
+import HistoryDomain
 import SettingsDomain
 import VirtualMachineDomain
 
@@ -14,6 +15,8 @@ struct SettingsSnapshot: Equatable {
     var highestStartPressure: MemoryPressure
     var cpuOvercommit: Int
     var controlReadOnlyUsers: String
+    var analyticsHookRepositories: String
+    var analyticsHookTemplates: String
     var githubRunnerScope: GitHubRunnerScope
     var gitHubPrivateKeyName: String?
     var organization: String?
@@ -48,6 +51,8 @@ struct SettingsSnapshot: Equatable {
             "highestStartPressure": .string(highestStartPressure.rawValue),
             "cpuOvercommit": .integer(cpuOvercommit),
             "control.readOnlyUsers": .string(controlReadOnlyUsers),
+            "analytics.hooks.repositories": .string(analyticsHookRepositories),
+            "analytics.hooks.templates": .string(analyticsHookTemplates),
             "githubRunnerScope": .string(githubRunnerScope.rawValue),
             "gitHub.privateKeyName": gitHubPrivateKeyName.map(SettingsJSON.string) ?? .null,
             "gitHub.organization": organization.map(SettingsJSON.string) ?? .null,
@@ -83,6 +88,8 @@ struct SettingsSnapshot: Equatable {
         highestStartPressure = store.highestStartPressure
         cpuOvercommit = store.cpuOvercommit
         controlReadOnlyUsers = store.controlReadOnlyUsers
+        analyticsHookRepositories = store.analyticsHookRepositories
+        analyticsHookTemplates = store.analyticsHookTemplates
         githubRunnerScope = store.githubRunnerScope
         gitHubPrivateKeyName = store.gitHubPrivateKeyName
         organization = gitHub.organizationName
@@ -198,6 +205,13 @@ extension SettingsSnapshot {
                 throw SettingsCommandError.invalidValue(key, "\(key) names local users; \(unknown) is not a local user")
             }
             controlReadOnlyUsers = ControlAccess.stored(raw)
+        case "analytics.hooks.repositories":
+            for token in HookOptIn.tokens(in: raw) where HookReportParser.repository(token) == nil {
+                throw SettingsCommandError.invalidValue(key, "\(key) takes comma-separated owner/name values")
+            }
+            analyticsHookRepositories = HookOptIn.storedRepositories(raw)
+        case "analytics.hooks.templates":
+            analyticsHookTemplates = HookOptIn.storedTemplates(raw)
         default:
             return false
         }
@@ -351,6 +365,10 @@ private extension SettingsSnapshot {
             store.cpuOvercommit = cpuOvercommit
         case "control.readOnlyUsers":
             store.controlReadOnlyUsers = controlReadOnlyUsers
+        case "analytics.hooks.repositories":
+            store.analyticsHookRepositories = analyticsHookRepositories
+        case "analytics.hooks.templates":
+            store.analyticsHookTemplates = analyticsHookTemplates
         default:
             return false
         }
