@@ -69,15 +69,29 @@ public extension ControlCommands {
     internal static let historyImport: [ControlCommand] = [
         ControlCommand(
             ["history", "import"],
+            flags: [
+                ControlFlag(
+                    "--wait", value: "S",
+                    summary: "Stay until the import finishes, for up to S seconds. Ends 3 with the operation id when it is still running."
+                )
+            ],
             summary: "Import job history from GitHub.",
             details: "Reads eligible jobs from GitHub and stores them in the local 28-day history, including each job's name and "
                 + "step timings. When a job uploaded a JUnit XML artifact, import also stores test counts, failing names and the "
                 + "slowest tests. Jobs without one are marked as having no test data. Running it again updates the same attempts "
                 + "in place and does not duplicate jobs or steps. Import stays read-only on GitHub and never stores secrets or raw "
-                + "log bodies. `tartelet history` still reads only what is already stored.",
+                + "log bodies. `tartelet history` still reads only what is already stored. "
+                + "Without `--wait`, the command stays until the import finishes. `--wait S` ends 3 with the operation id when S seconds "
+                + "pass first; the app goes on with the import.",
             writes: true,
-            result: "{added, updated, jobs, state}",
-            errors: [OpsErrors.unauthorized, OpsErrors.unreachable]
+            result: "{added, updated, jobs, state, id?}",
+            errors: [
+                OpsErrors.unauthorized, OpsErrors.unreachable,
+                ControlErrorCode(
+                    "stillPending", .pending,
+                    "--wait ended while the history import was still running. The error carries the operation id."
+                )
+            ]
         )
     ]
 

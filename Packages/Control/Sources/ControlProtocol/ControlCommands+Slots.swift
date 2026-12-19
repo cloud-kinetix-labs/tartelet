@@ -49,7 +49,7 @@ public extension ControlCommands {
         /// `--wait` only, decided by the command from what `slots` reports.
         public static let stillPending = ControlErrorCode(
             "stillPending", .pending,
-            "--wait ended while the plan was still being carried out. `reasons` lists the steps left. Not the app failing to answer, which is 75."
+            "--wait ended while the plan was still being carried out. `reasons` lists the steps left. `id` is the operation. Not the app failing to answer, which is 75."
         )
         public static let replaced = ControlErrorCode("replaced", .refused, "--wait only: a newer write replaced this plan before it settled.")
         /// `--wait` only: the plan is blocked when the wait ends, and the code is the first blocker's.

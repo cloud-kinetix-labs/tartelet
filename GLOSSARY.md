@@ -281,6 +281,11 @@ _Not to be confused with_: the `tartelet` command.
 The app object that runs each forwarded command through the same pools, manual VMs, history, and slots objects the Settings window and menu bar use.
 _Avoid_: API server, handler
 
+**Operation**:
+A long-running change the app is still carrying out after a command returns, such as a **Slots** plan being applied, a **Runner Pool** draining, or a history import. `tartelet tasks` lists operations. A command that ends pending reports the operation id.
+_Avoid_: job, task (when the `tasks` command's operations are meant)
+_Not to be confused with_: a GitHub Actions job, or a **Job Record**.
+
 **Schema**:
 The `tartelet schema` listing of commands, flags, machine-readable result and error schemas, and error codes. `mcp serve`, `completion`, and `events` are listed there as CLI-only. In slots files, `schema` is also the JSON format version; a reader refuses a version it does not know.
 _Avoid_: API spec, OpenAPI

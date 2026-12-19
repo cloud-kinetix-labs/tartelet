@@ -48,6 +48,15 @@ public final class SlotController {
         }
     }
 
+    /// The plan generation and the generation already carried out, without refreshing VMs.
+    public func planRevisions() throws -> (generation: Int?, settledGeneration: Int) {
+        do {
+            return (try store.loadPlan()?.generation, try store.loadConfig().settledGeneration)
+        } catch {
+            throw SlotError(.storeUnreadable, "The slot files in \(store.directory) cannot be read (\(error.localizedDescription)). Nothing was changed.")
+        }
+    }
+
     /// Role VMs tagged in the slots file. Reads the file only; it does not refresh the manual list.
     public func taggedRoles() throws -> [ManualMachineID] {
         do {

@@ -234,6 +234,8 @@ extension ControlClient {
             } else if invocation.command.words == ["vm", "wait"] {
                 let wait = invocation.counts["--timeout"] ?? ControlCommands.defaultWaitTimeout
                 limit = max(timeout, .seconds(Int64(wait + 60)))
+            } else if invocation.command.words == ["history", "import"], let wait = invocation.counts["--wait"] {
+                limit = max(timeout, .seconds(Int64(wait + 60)))
             } else if invocation.command.words == ["auth", "set"] {
                 if let resolved = authSecret(invocation) {
                     switch resolved {
@@ -279,7 +281,7 @@ extension ControlClient {
             guard let result = SlotsReply.decode(data), !result.dryRun, let generation = result.plan?.generation else {
                 return output(data)
             }
-            return settle(generation, reply: data, result: result, deadline: deadline, seconds: seconds)
+            return settle(generation, reply: data, result: result, deadline: deadline, seconds: seconds, id: result.id)
         }
     }
 
@@ -295,6 +297,9 @@ extension ControlClient {
         case let .reply(data):
             reply = data
         }
+        if !PoolReply.succeeded(reply) {
+            return output(reply)
+        }
         while PoolReply.state(reply) != wanted {
             let remaining = ContinuousClock.now.duration(to: deadline)
             guard remaining > .zero else {
@@ -307,6 +312,9 @@ extension ControlClient {
             case let .reply(data):
                 reply = data
             }
+            if !PoolReply.succeeded(reply) {
+                return output(reply)
+            }
         }
         if PoolReply.state(reply) == wanted {
             return output(reply)
@@ -316,11 +324,14 @@ extension ControlClient {
             .pending, code: "stillPending",
             message: "The pool is still \(state) after \(seconds) s. The app goes on with the change; "
                 + "`tartelet status` shows each pool.",
-            reasons: ["pool \(action) is still being carried out"]
+            reasons: ["pool \(action) is still being carried out"],
+            id: PoolReply.id(reply)
         )
     }
 
-    func settle(_ generation: Int, reply: Data, result: SlotsResult, deadline: ContinuousClock.Instant, seconds: Int) -> ControlClientResult {
+    func settle(
+        _ generation: Int, reply: Data, result: SlotsResult, deadline: ContinuousClock.Instant, seconds: Int, id: String?
+    ) -> ControlClientResult {
         var (reply, result) = (reply, result)
         while result.state != "settled" {
             let remaining = ContinuousClock.now.duration(to: deadline)
@@ -358,7 +369,8 @@ extension ControlClient {
             .pending, code: "stillPending",
             message: "Generation \(generation) is still being carried out after \(seconds) s. The app goes on with it; "
                 + "`tartelet slots` shows what is left.",
-            reasons: steps
+            reasons: steps,
+            id: id ?? result.id
         )
     }
 
@@ -479,8 +491,10 @@ extension ControlClient {
 }
 
 extension ControlClient {
-    func failure(_ exit: ControlExit, code: String, message: String, reasons: [String]? = nil) -> ControlClientResult {
-        let line = ControlJSON.failure(exit, code: code, message: message, reasons: reasons)
+    func failure(
+        _ exit: ControlExit, code: String, message: String, reasons: [String]? = nil, id: String? = nil
+    ) -> ControlClientResult {
+        let line = ControlJSON.failure(exit, code: code, message: message, reasons: reasons, id: id)
         return ControlClientResult(exit: exit.rawValue, stdout: String(bytes: line, encoding: .utf8) ?? "", stderr: message + "\n")
     }
 

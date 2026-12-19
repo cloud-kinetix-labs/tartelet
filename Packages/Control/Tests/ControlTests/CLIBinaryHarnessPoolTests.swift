@@ -117,6 +117,11 @@ final class CLIBinaryHarnessPoolTests: XCTestCase {
         XCTAssertFalse((refused.error?["reasons"] as? [String] ?? []).isEmpty)
         XCTAssertFalse(rig.world.pools.isAnyStarted)
 
+        let waitedRefusal = try await run(harness, ["pool", "start", "--wait", "0"])
+        XCTAssertEqual(waitedRefusal.exit, 1, waitedRefusal.stdoutText)
+        XCTAssertEqual(waitedRefusal.code, "notReady")
+        XCTAssertFalse(rig.world.pools.isAnyStarted)
+
         rig.world.configurePoolsReady()
         rig.world.capacityHost.memoryPressure = .critical
         let capacity = try await run(harness, ["pool", "start"])

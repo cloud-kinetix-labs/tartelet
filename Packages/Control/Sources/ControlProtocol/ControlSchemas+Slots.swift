@@ -29,7 +29,8 @@ extension ControlSchemas {
             "blocked": .array(block),
             "notes": .array(.string()),
             "directory": .string(),
-            "dryRun": .bool()
+            "dryRun": .bool(),
+            "id": .string(description: "The operation carrying this plan out, when a write started one.")
         ],
         required: ["seats", "settledGeneration", "actual", "state", "steps", "blocked", "notes", "directory", "dryRun"]
     )

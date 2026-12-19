@@ -19,7 +19,7 @@ import VirtualMachineDomain
 /// commands rewrite that file from the listed machines without discovering guests. A read-only caller never rewrites it.
 /// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export` and
-/// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests` and `audit` read and save nothing.
+/// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `audit` and `tasks` read and save nothing.
 /// Every write, including a refused one, is recorded in the audit log.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
@@ -43,6 +43,7 @@ public final class ControlService<Store: SettingsStore> {
     public let eventLog: EventLog
     public let auditLog: AuditLog
     private let logsDirectory: URL
+    let operations: OperationLog
 
     public init(
         app: ControlAppInfo,
@@ -86,6 +87,7 @@ public final class ControlService<Store: SettingsStore> {
         self.eventLog = eventLog ?? EventLog(directory: nil)
         self.auditLog = auditLog ?? AuditLog(directory: nil)
         self.logsDirectory = logsDirectory ?? FileManager.default.temporaryDirectory.appending(path: "tartelet-logs")
+        operations = OperationLog(finishedRetention: ControlCommands.finishedTaskRetention)
     }
 
     public func handle(_ request: ControlRequest) async -> Data {
@@ -145,7 +147,7 @@ public final class ControlService<Store: SettingsStore> {
                 maximumCounts: maximumCounts
             ).handle(invocation)
             emitPool(invocation, reply: reply)
-            return reply
+            return trackPool(reply)
         case ["capacity"]:
             return await capacity(invocation.counts)
         case ["images", "list"]:
@@ -187,6 +189,8 @@ public final class ControlService<Store: SettingsStore> {
             return await ops().handle(invocation)
         case ["audit"]:
             return AuditCommands(auditLog: auditLog, app: app).handle(invocation)
+        case ["tasks"], ["tasks", "status"]:
+            return tasks(invocation)
         case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"]:
             return await AnalyticsCommands(app: app, history: jobHistory, telemetry: telemetry).handle(invocation)
         case ["settings", "get"], ["settings", "set"]:
@@ -223,7 +227,7 @@ public final class ControlService<Store: SettingsStore> {
             }
             let reply = await SlotsCommands(controller: slots, app: app).handle(invocation)
             await emitSlots(invocation, reply: reply, controller: slots)
-            return reply
+            return trackSlots(invocation, reply: reply)
         default:
             return ControlJSON.failure(.usage, code: "usage", message: "\(command.name) is not answered by this app", app: app)
         }
@@ -303,12 +307,119 @@ private extension ControlService {
         eventLog.emit(type: "audit", data: stored.eventData, redactor: redactor)
     }
 
+    func tasks(_ invocation: ControlInvocation) -> Data {
+        do {
+            try refreshOperations()
+        } catch let error as SlotError {
+            return ControlJSON.failure(.internalError, code: error.code.rawValue, message: error.message, app: app)
+        } catch {
+            return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
+        }
+        return TasksCommands(app: app, operations: operations).handle(invocation)
+    }
+
+    /// Marks slots and pool operations finished from the files and fleet flags, without refreshing VMs.
+    func refreshOperations() throws {
+        if let slots {
+            let revisions = try slots.planRevisions()
+            for operation in operations.listed(all: false) where operation.kind == "slots" {
+                guard let generation = operation.slotsGeneration else {
+                    continue
+                }
+                if let current = revisions.generation, current > generation {
+                    operations.finish(operation.id, outcome: OperationLog.replaced)
+                } else if revisions.settledGeneration >= generation {
+                    operations.finish(operation.id, outcome: OperationLog.succeeded)
+                }
+            }
+        }
+        for operation in operations.listed(all: false) {
+            guard let action = operation.poolAction else {
+                continue
+            }
+            if poolReached(action) {
+                operations.finish(operation.id, outcome: OperationLog.succeeded)
+            }
+        }
+        if let id = operations.historyImportID, operations.historyImportSummary != nil {
+            let failed = operations.historyImportSummary.map { summary in
+                switch summary.outcome {
+                case .complete, .partial:
+                    false
+                case .permissionNotGranted, .failed:
+                    true
+                }
+            } ?? false
+            operations.finish(id, outcome: failed ? OperationLog.failed : OperationLog.succeeded)
+        }
+    }
+
+    func poolReached(_ action: String) -> Bool {
+        let draining = RunnerPool.allCases.contains { pools.fleet($0).isStopping }
+        if action == "start" {
+            return pools.isAnyStarted && !draining
+        }
+        return !pools.isAnyStarted && !draining
+    }
+
+    func trackSlots(_ invocation: ControlInvocation, reply: Data) -> Data {
+        let planWrites: Set<[String]> = [
+            ["slots", "set"], ["slots", "switch"], ["slots", "drain"], ["slots", "use"], ["slots", "cancel"]
+        ]
+        guard planWrites.contains(invocation.command.words), !invocation.switches.contains("--dry-run"),
+              let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
+              let result = object["result"] as? [String: Any],
+              let generation = (result["plan"] as? [String: Any])?["generation"] as? Int else {
+            return reply
+        }
+        try? refreshOperations()
+        for operation in operations.listed(all: false) where operation.kind == "slots" && operation.slotsGeneration != generation {
+            operations.finish(operation.id, outcome: OperationLog.replaced)
+        }
+        let operation = operations.running(kind: "slots") ?? operations.start(kind: "slots", slotsGeneration: generation)
+        if result["state"] as? String == "settled" {
+            operations.finish(operation.id, outcome: OperationLog.succeeded)
+        }
+        return attachingID(reply, id: operation.id)
+    }
+
+    func trackPool(_ reply: Data) -> Data {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
+              let result = object["result"] as? [String: Any], let action = result["action"] as? String else {
+            return reply
+        }
+        try? refreshOperations()
+        if poolReached(action) {
+            if let running = operations.running(kind: "pool \(action)") {
+                operations.finish(running.id, outcome: OperationLog.succeeded)
+                return attachingID(reply, id: running.id)
+            }
+            return reply
+        }
+        let kind = "pool \(action)"
+        let operation = operations.running(kind: kind) ?? operations.start(kind: kind, poolAction: action)
+        return attachingID(reply, id: operation.id)
+    }
+
+    func attachingID(_ reply: Data, id: String) -> Data {
+        guard var object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+              var result = object["result"] as? [String: Any] else {
+            return reply
+        }
+        result["id"] = id
+        object["result"] = result
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else {
+            return reply
+        }
+        return data + Data("\n".utf8)
+    }
+
     func ops() -> OpsCommands<Store> {
         OpsCommands(
             app: app, settingsStore: settingsStore, pools: pools, manualMachines: manualMachines, jobHistory: jobHistory,
             slots: slots, eventLog: eventLog, logsDirectory: logsDirectory, readCapacity: readCapacity,
             sshCredentialsStores: sshCredentialsStores, gitHubCredentialsStore: gitHubCredentialsStore,
-            maximumCounts: maximumCounts, status: { self.status() }, history: { HistoryProjection(self.jobHistory) },
+            maximumCounts: maximumCounts, operations: operations, status: { self.status() }, history: { HistoryProjection(self.jobHistory) },
             vmList: {
                 await self.manualMachines.refresh()
                 return ManualMachinesProjection(self.manualMachines)

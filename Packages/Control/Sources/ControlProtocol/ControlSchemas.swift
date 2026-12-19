@@ -85,6 +85,8 @@ enum ControlSchemas {
         "history import": historyImport,
         "allocation check": allocationCheck,
         "allocation apply": allocationApply,
+        "tasks": tasks,
+        "tasks status": tasksStatus,
         "analytics job": analyticsJob,
         "analytics host": analyticsHost,
         "analytics steps": analyticsSteps,

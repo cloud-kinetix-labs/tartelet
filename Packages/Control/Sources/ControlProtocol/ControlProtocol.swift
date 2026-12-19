@@ -134,12 +134,15 @@ public struct ControlFailure: Codable, Equatable, Sendable {
     public var reasons: [String]?
     /// The plan generation in force, on a `--if-generation` conflict.
     public var generation: Int?
+    /// The operation a pending command is still carrying out.
+    public var id: String?
 
-    public init(code: String, message: String, reasons: [String]? = nil, generation: Int? = nil) {
+    public init(code: String, message: String, reasons: [String]? = nil, generation: Int? = nil, id: String? = nil) {
         self.code = code
         self.message = message
         self.reasons = reasons
         self.generation = generation
+        self.id = id
     }
 }
 
@@ -210,19 +213,21 @@ public enum ControlJSON {
 
     public static func failure(
         _ exit: ControlExit, code: String, message: String, reasons: [String]? = nil, generation: Int? = nil,
-        app: ControlAppInfo? = nil
+        id: String? = nil, app: ControlAppInfo? = nil
     ) -> Data {
         line(ControlReply(
-            app: app, exit: exit, error: ControlFailure(code: code, message: message, reasons: reasons, generation: generation)
+            app: app, exit: exit,
+            error: ControlFailure(code: code, message: message, reasons: reasons, generation: generation, id: id)
         ))
     }
 
     /// A failure with an exit code that is not one of the app's own, such as ssh's, when a command speaks for it.
     public static func failure(
-        exitCode: Int32, code: String, message: String, reasons: [String]? = nil, generation: Int? = nil
+        exitCode: Int32, code: String, message: String, reasons: [String]? = nil, generation: Int? = nil, id: String? = nil
     ) -> Data {
         line(ControlReply(
-            app: nil, exitCode: exitCode, error: ControlFailure(code: code, message: message, reasons: reasons, generation: generation)
+            app: nil, exitCode: exitCode,
+            error: ControlFailure(code: code, message: message, reasons: reasons, generation: generation, id: id)
         ))
     }
 }
