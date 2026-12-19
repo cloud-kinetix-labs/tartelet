@@ -215,12 +215,17 @@ public enum ManualMachineName {
             return "A machine named \(name) already exists in this library"
         }
         let isRunnerName = reserved.contains { template in
-            name == template || (name.hasPrefix(template + "-") && Int(name.dropFirst(template.count + 1)) != nil)
+            name == template || isClone(name, of: template)
         }
         guard !isRunnerName else {
             return "\(name) is a runner template or runner clone name"
         }
         return nil
+    }
+
+    /// A fleet clone is named `<template>-<n>`.
+    public static func isClone(_ name: String, of template: String) -> Bool {
+        name.hasPrefix(template + "-") && Int(name.dropFirst(template.count + 1)) != nil
     }
 }
 

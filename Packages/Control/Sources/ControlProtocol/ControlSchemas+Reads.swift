@@ -176,7 +176,7 @@ extension ControlSchemas {
             "cpus": .integer(minimum: 0),
             "memoryBytes": .integer(minimum: 0),
             "state": .string(),
-            "use": .string(enum: ["poolTemplate", "slotsRole", "manualVM", "runnerClone", "none"])
+            "use": .string(enum: ["poolTemplate", "slotsRole", "manualVM", "runnerClone", "unused"])
         ],
         required: ["name", "system", "cpus", "memoryBytes", "state", "use"]
     )

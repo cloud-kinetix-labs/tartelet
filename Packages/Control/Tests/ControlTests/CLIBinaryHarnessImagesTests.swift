@@ -29,6 +29,12 @@ final class CLIBinaryHarnessImagesTests: XCTestCase {
         XCTAssertEqual(reply.json["ok"] as? Bool, true)
         XCTAssertEqual(rig.world.manualStore.saves, saves, "images list does not add machines to the manual VM list")
 
+        let schema = try await run(harness, ["schema"])
+        let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
+        let command = try XCTUnwrap(commands.first { ($0["words"] as? [String]) == ["images", "list"] })
+        let resultSchema = try XCTUnwrap(command["resultSchema"] as? [String: Any])
+        ControlJSONSchemaCheck.assertValid(reply.result, schema: resultSchema)
+
         XCTAssertEqual(reply.result["selectedLibrary"] as? String, rig.world.selectedLibrary)
         let machines = try XCTUnwrap(reply.result["machines"] as? [[String: Any]])
         var byName: [String: [String: Any]] = [:]
@@ -65,7 +71,7 @@ final class CLIBinaryHarnessImagesTests: XCTestCase {
         XCTAssertEqual(manual["system"] as? String, "linux")
 
         let unused = try XCTUnwrap(byName["base"])
-        XCTAssertEqual(unused["use"] as? String, "none")
+        XCTAssertEqual(unused["use"] as? String, "unused")
 
         let launcherRole = try XCTUnwrap(byName["qa-1"])
         XCTAssertNil(launcherRole["library"], "a launcher VM has no Tart library")

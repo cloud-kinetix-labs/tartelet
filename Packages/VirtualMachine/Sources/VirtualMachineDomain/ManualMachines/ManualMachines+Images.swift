@@ -87,9 +87,7 @@ extension ManualMachines {
         if inSelectedLibrary, context.templates.contains(id.name) {
             return .poolTemplate
         }
-        if inSelectedLibrary, context.templates.contains(where: { template in
-            id.name.hasPrefix(template + "-") && Int(id.name.dropFirst(template.count + 1)) != nil
-        }) {
+        if inSelectedLibrary, context.templates.contains(where: { ManualMachineName.isClone(id.name, of: $0) }) {
             return .runnerClone
         }
         if context.roles.contains(where: { $0.name == id.name }) {
@@ -98,7 +96,7 @@ extension ManualMachines {
         if context.saved[id] != nil {
             return .manualVM
         }
-        return .none
+        return .unused
     }
 }
 

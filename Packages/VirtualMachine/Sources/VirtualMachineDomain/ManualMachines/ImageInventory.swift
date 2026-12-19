@@ -6,7 +6,7 @@ public enum ImageUse: String, Sendable {
     case slotsRole
     case manualVM
     case runnerClone
-    case none
+    case unused
 }
 
 /// One local machine `images list` reports. A launcher VM has no Tart library.
