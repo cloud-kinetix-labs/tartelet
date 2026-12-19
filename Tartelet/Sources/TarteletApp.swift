@@ -8,7 +8,6 @@ import SwiftUI
 import VirtualMachineData
 import VirtualMachineDomain
 
-@main
 struct TarteletApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 

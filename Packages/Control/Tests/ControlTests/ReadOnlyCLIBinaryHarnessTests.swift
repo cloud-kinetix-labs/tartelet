@@ -375,7 +375,8 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["ssh-config"],
         ["ssh-config", "--print"],
         ["ssh-config", "--install"],
-        ["ssh-config", "--uninstall"]
+        ["ssh-config", "--uninstall"],
+        ["daemon", "stop"]
     ]
 
     func prepareWorld(_ rig: SlotRig) async throws {

@@ -157,7 +157,8 @@ public enum ControlCommands {
             ["status"],
             summary: "Settings, both pools and their readiness.",
             details: "Readiness is the menu bar's check, which reads the Keychain. Secrets are reported only as set or unset. "
-                + "`keepAwakeHold` is true while Tartelet is keeping the Mac from idle sleep."
+                + "`keepAwakeHold` is true while Tartelet is keeping the Mac from idle sleep. "
+                + "`answeringProcess` is `daemon` or `menuBar`, naming the process that owns the control socket."
         ),
         ControlCommand(
             ["capacity"],
@@ -240,7 +241,7 @@ public enum ControlCommands {
                 + "CLI-only: success prints the script, not the JSON envelope, so it is not an MCP tool.",
             answeredLocally: true, cliOnly: true
         )
-    ] + pool + exec + guest + sshConfig + vmManagement + slots + settings + auth + mcp + events + logs + historyImport + allocation
+    ] + pool + exec + guest + sshConfig + vmManagement + slots + settings + auth + daemon + mcp + events + logs + historyImport + allocation
         + analytics
 
     /// The longest command whose words start `argv`, and the arguments after them.
@@ -346,7 +347,8 @@ public enum ControlCommands {
         let lines = all.map { "  " + $0.name.padding(toLength: width, withPad: " ", startingAt: 0) + "  " + $0.summary }
         let exits = ControlExit.allCases.map { "  \($0.rawValue)  \($0.meaning)" }
         return ([
-            "tartelet asks the running Tartelet app, over a private socket, and never launches it.",
+            "tartelet asks the running Tartelet process, over a private socket. `daemon start` launches the headless daemon; "
+                + "every other command never launches the menu-bar app.",
             "Only commands marked as writes in `schema` change anything.",
             "control.readOnlyUsers grants named local users read-only access; their writes exit 77.",
             "",
@@ -370,6 +372,7 @@ public enum ControlCommands {
             "A slots write with --if-generation N goes ahead only while the plan is still generation N; a mismatch exits 1.",
             "pool start, pool stop and pool drain return once the change is asked for; --wait S stays until the requested state is reached.",
             "auth set reads a secret from --stdin or --env NAME, never from a command-line argument.",
+            "daemon start runs Tartelet without the menu-bar UI; daemon stop drains pools and releases the control socket.",
             "events writes NDJSON, one JSON object per line, not the usual envelope; it exits 0 when the stream ends.",
             "mcp serve speaks the Model Context Protocol on stdin and stdout; each tool is one control command.",
             "Streaming commands stay CLI-only in `schema` and are not MCP tools.",
