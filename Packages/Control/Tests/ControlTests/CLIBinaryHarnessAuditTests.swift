@@ -119,55 +119,6 @@ final class CLIBinaryHarnessAuditTests: XCTestCase {
         _ = rig
     }
 
-    func testNewWriteCommandsAreRecordedAndTheirReadsAreNot() async throws {
-        let (rig, harness) = try await started()
-        try await prepareSlots(rig, harness)
-        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
-        let id = ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac")
-        if !rig.world.host.running.contains(id) {
-            rig.world.host.running.append(id)
-        }
-
-        let before = try await run(harness, ["audit"])
-        XCTAssertEqual(before.exit, 0, before.stdoutText)
-        let baseline = try entries(before).count
-
-        for arguments in [["tasks"], ["hooks", "list"], ["analytics", "steps"], ["analytics", "tests"]] {
-            let reply = try await run(harness, arguments)
-            XCTAssertEqual(reply.exit, 0, arguments.joined(separator: " ") + " " + reply.stdoutText)
-        }
-        let afterReads = try await run(harness, ["audit"])
-        XCTAssertEqual(try entries(afterReads).count, baseline, "tasks, hooks list and analytics reads are not recorded")
-
-        let prune = try await run(harness, ["vm", "prune", "--dry-run"])
-        XCTAssertEqual(prune.exit, 0, prune.stdoutText)
-        let restart = try await run(harness, ["slots", "role", "restart", "qa-1", "--on"])
-        XCTAssertEqual(restart.exit, 0, restart.stdoutText)
-        let hooksSet = try await run(harness, ["hooks", "set", "poolStarted", "true"])
-        XCTAssertEqual(hooksSet.exit, 0, hooksSet.stdoutText)
-        let hooksTest = try await run(harness, ["hooks", "test", "poolStarted"])
-        XCTAssertEqual(hooksTest.exit, 0, hooksTest.stdoutText)
-        let hooksRemove = try await run(harness, ["hooks", "remove", "poolStarted"])
-        XCTAssertEqual(hooksRemove.exit, 0, hooksRemove.stdoutText)
-
-        let scratch = FileManager.default.temporaryDirectory.appending(path: "tt-aud-copy-\(UUID().uuidString.prefix(8)).txt")
-        try Data("audit-copy\n".utf8).write(to: scratch)
-        defer { try? FileManager.default.removeItem(at: scratch) }
-        let copied = try await run(
-            harness, ["vm", "copy-file", "ci-mac", "--to-guest", scratch.path, "/Users/admin/audit-copy.txt"]
-        )
-        XCTAssertEqual(copied.exit, 0, copied.stdoutText)
-
-        let audit = try await run(harness, ["audit"])
-        XCTAssertEqual(audit.exit, 0, audit.stdoutText)
-        let writes = Array(try entries(audit).suffix(from: baseline))
-        XCTAssertEqual(writes.map { $0["command"] as? String }, [
-            "vm prune", "slots role restart", "hooks set", "hooks test", "hooks remove", "vm copy-file"
-        ])
-        XCTAssertEqual(writes.map { $0["outcome"] as? String }, ["ok", "ok", "ok", "ok", "ok", "ok"])
-        _ = rig
-    }
-
     func testAuditLastSinceOrderAndBadValues() async throws {
         let (_, harness) = try await started()
         for value in ["1", "2", "3"] {
@@ -308,6 +259,117 @@ final class CLIBinaryHarnessAuditTests: XCTestCase {
         XCTAssertEqual(survived.compactMap { ($0["arguments"] as? [String])?.last }, ["4", "5", "6"])
     }
 
+    func testAuditExits69WhenTheAppIsClosedAndSchemaDescribesIt() async throws {
+        let binary = try CLIBinaryHarness.requireBinary()
+        let missing = CLIBinaryHarness(binary: binary, socketPath: "/tmp/tt-aud-missing-\(UUID().uuidString.prefix(8)).sock")
+        let absent = try await missing.run(["audit"])
+        CLIEnvelope.assertValid(absent)
+        XCTAssertEqual(absent.exit, 69)
+
+        let schema = try await CLIBinaryHarness(binary: binary).run(["schema"], socketPath: .some(nil))
+        CLIEnvelope.assertValid(schema)
+        let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
+        let byName = Dictionary(uniqueKeysWithValues: commands.compactMap { command -> (String, [String: Any])? in
+            guard let name = (command["words"] as? [String])?.joined(separator: " ") else {
+                return nil
+            }
+            return (name, command)
+        })
+        let audit = try XCTUnwrap(byName["audit"])
+        XCTAssertEqual(audit["writes"] as? Bool, false)
+        let flags = Set((audit["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String })
+        XCTAssertTrue(flags.isSuperset(of: ["--last", "--since"]))
+        let details = (audit["details"] as? String ?? "") + (audit["summary"] as? String ?? "")
+        XCTAssertTrue(details.contains("oldest"))
+        XCTAssertTrue(details.localizedCaseInsensitiveContains("secret"))
+        XCTAssertTrue(details.contains("\(ControlCommands.auditRetention)") || details.contains("maximum"))
+        let resultSchema = try XCTUnwrap(audit["resultSchema"] as? [String: Any])
+        let properties = try XCTUnwrap(resultSchema["properties"] as? [String: Any])
+        XCTAssertNotNil(properties["entries"])
+        XCTAssertNotNil(audit["errorSchema"] as? [String: Any])
+        let events = try XCTUnwrap(byName["events"])
+        let eventDetails = events["details"] as? String ?? ""
+        XCTAssertTrue(eventDetails.contains("audit"), "events documents the audit event type")
+
+        let (_, harness) = try await started()
+        let success = try await run(harness, ["audit"])
+        XCTAssertEqual(success.exit, 0, success.stdoutText)
+        ControlJSONSchemaCheck.assertValid(success.json["result"] as Any, schema: resultSchema)
+        let failure = try await run(harness, ["audit", "--since", "not-a-time"])
+        XCTAssertEqual(failure.exit, 2)
+        ControlJSONSchemaCheck.assertValid(
+            failure.json["error"] as Any, schema: try XCTUnwrap(audit["errorSchema"] as? [String: Any])
+        )
+        let envelope = try XCTUnwrap(schema.result["envelope"] as? [String: Any])
+        ControlJSONSchemaCheck.assertValid(success.json, schema: envelope)
+        ControlJSONSchemaCheck.assertValid(failure.json, schema: envelope)
+    }
+
+    private func prepareSlots(_ rig: SlotRig, _ harness: CLIBinaryHarness) async throws {
+        for argv in [
+            ["slots", "role", "add", "qa-1", "--macos"],
+            ["slots", "role", "add", "ci-mac"],
+            ["slots", "set", "--pool", "2"]
+        ] {
+            let reply = try await run(harness, argv)
+            XCTAssertEqual(reply.exit, 0, argv.joined(separator: " ") + " " + reply.stdoutText)
+        }
+        try rig.report(applied: 0, running: 0)
+        _ = rig
+    }
+}
+
+@MainActor
+extension CLIBinaryHarnessAuditTests {
+    func testNewWriteCommandsAreRecordedAndTheirReadsAreNot() async throws {
+        let (rig, harness) = try await started()
+        try await prepareSlots(rig, harness)
+        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
+        let id = ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac")
+        if !rig.world.host.running.contains(id) {
+            rig.world.host.running.append(id)
+        }
+
+        let before = try await run(harness, ["audit"])
+        XCTAssertEqual(before.exit, 0, before.stdoutText)
+        let baseline = try entries(before).count
+
+        for arguments in [["tasks"], ["hooks", "list"], ["analytics", "steps"], ["analytics", "tests"]] {
+            let reply = try await run(harness, arguments)
+            XCTAssertEqual(reply.exit, 0, arguments.joined(separator: " ") + " " + reply.stdoutText)
+        }
+        let afterReads = try await run(harness, ["audit"])
+        XCTAssertEqual(try entries(afterReads).count, baseline, "tasks, hooks list and analytics reads are not recorded")
+
+        let prune = try await run(harness, ["vm", "prune", "--dry-run"])
+        XCTAssertEqual(prune.exit, 0, prune.stdoutText)
+        let restart = try await run(harness, ["slots", "role", "restart", "qa-1", "--on"])
+        XCTAssertEqual(restart.exit, 0, restart.stdoutText)
+        let hooksSet = try await run(harness, ["hooks", "set", "poolStarted", "true"])
+        XCTAssertEqual(hooksSet.exit, 0, hooksSet.stdoutText)
+        let hooksTest = try await run(harness, ["hooks", "test", "poolStarted"])
+        XCTAssertEqual(hooksTest.exit, 0, hooksTest.stdoutText)
+        let hooksRemove = try await run(harness, ["hooks", "remove", "poolStarted"])
+        XCTAssertEqual(hooksRemove.exit, 0, hooksRemove.stdoutText)
+
+        let scratch = FileManager.default.temporaryDirectory.appending(path: "tt-aud-copy-\(UUID().uuidString.prefix(8)).txt")
+        try Data("audit-copy\n".utf8).write(to: scratch)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let copied = try await run(
+            harness, ["vm", "copy-file", "ci-mac", "--to-guest", scratch.path, "/Users/admin/audit-copy.txt"]
+        )
+        XCTAssertEqual(copied.exit, 0, copied.stdoutText)
+
+        let audit = try await run(harness, ["audit"])
+        XCTAssertEqual(audit.exit, 0, audit.stdoutText)
+        let writes = Array(try entries(audit).suffix(from: baseline))
+        XCTAssertEqual(writes.map { $0["command"] as? String }, [
+            "vm prune", "slots role restart", "hooks set", "hooks test", "hooks remove", "vm copy-file"
+        ])
+        XCTAssertEqual(writes.map { $0["outcome"] as? String }, ["ok", "ok", "ok", "ok", "ok", "ok"])
+        _ = rig
+    }
+
     func testReadOnlyRefusedWritesAreRecorded() async throws {
         let binary = try CLIBinaryHarness.requireBinary()
         let (rig, harness) = try await started()
@@ -382,64 +444,6 @@ final class CLIBinaryHarnessAuditTests: XCTestCase {
         }
     }
 
-    func testAuditExits69WhenTheAppIsClosedAndSchemaDescribesIt() async throws {
-        let binary = try CLIBinaryHarness.requireBinary()
-        let missing = CLIBinaryHarness(binary: binary, socketPath: "/tmp/tt-aud-missing-\(UUID().uuidString.prefix(8)).sock")
-        let absent = try await missing.run(["audit"])
-        CLIEnvelope.assertValid(absent)
-        XCTAssertEqual(absent.exit, 69)
-
-        let schema = try await CLIBinaryHarness(binary: binary).run(["schema"], socketPath: .some(nil))
-        CLIEnvelope.assertValid(schema)
-        let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
-        let byName = Dictionary(uniqueKeysWithValues: commands.compactMap { command -> (String, [String: Any])? in
-            guard let name = (command["words"] as? [String])?.joined(separator: " ") else {
-                return nil
-            }
-            return (name, command)
-        })
-        let audit = try XCTUnwrap(byName["audit"])
-        XCTAssertEqual(audit["writes"] as? Bool, false)
-        let flags = Set((audit["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String })
-        XCTAssertTrue(flags.isSuperset(of: ["--last", "--since"]))
-        let details = (audit["details"] as? String ?? "") + (audit["summary"] as? String ?? "")
-        XCTAssertTrue(details.contains("oldest"))
-        XCTAssertTrue(details.localizedCaseInsensitiveContains("secret"))
-        XCTAssertTrue(details.contains("\(ControlCommands.auditRetention)") || details.contains("maximum"))
-        let resultSchema = try XCTUnwrap(audit["resultSchema"] as? [String: Any])
-        let properties = try XCTUnwrap(resultSchema["properties"] as? [String: Any])
-        XCTAssertNotNil(properties["entries"])
-        XCTAssertNotNil(audit["errorSchema"] as? [String: Any])
-        let events = try XCTUnwrap(byName["events"])
-        let eventDetails = events["details"] as? String ?? ""
-        XCTAssertTrue(eventDetails.contains("audit"), "events documents the audit event type")
-
-        let (_, harness) = try await started()
-        let success = try await run(harness, ["audit"])
-        XCTAssertEqual(success.exit, 0, success.stdoutText)
-        ControlJSONSchemaCheck.assertValid(success.json["result"] as Any, schema: resultSchema)
-        let failure = try await run(harness, ["audit", "--since", "not-a-time"])
-        XCTAssertEqual(failure.exit, 2)
-        ControlJSONSchemaCheck.assertValid(
-            failure.json["error"] as Any, schema: try XCTUnwrap(audit["errorSchema"] as? [String: Any])
-        )
-        let envelope = try XCTUnwrap(schema.result["envelope"] as? [String: Any])
-        ControlJSONSchemaCheck.assertValid(success.json, schema: envelope)
-        ControlJSONSchemaCheck.assertValid(failure.json, schema: envelope)
-    }
-
-    private func prepareSlots(_ rig: SlotRig, _ harness: CLIBinaryHarness) async throws {
-        for argv in [
-            ["slots", "role", "add", "qa-1", "--macos"],
-            ["slots", "role", "add", "ci-mac"],
-            ["slots", "set", "--pool", "2"]
-        ] {
-            let reply = try await run(harness, argv)
-            XCTAssertEqual(reply.exit, 0, argv.joined(separator: " ") + " " + reply.stdoutText)
-        }
-        try rig.report(applied: 0, running: 0)
-        _ = rig
-    }
 }
 
 private struct ServedAudit {

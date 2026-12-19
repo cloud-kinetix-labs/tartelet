@@ -195,20 +195,11 @@ public final class ControlService<Store: SettingsStore> {
         case ["vm", "copy-file"]:
             return await copyFile(invocation)
         case ["vm", "ip"]:
-            return await GuestCommands(
-                manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, sshProbe: sshProbe, app: app
-            ).ip(invocation)
+            return await guestCommands().ip(invocation)
         case ["vm", "wait"]:
-            return await GuestCommands(
-                manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, sshProbe: sshProbe, app: app
-            ).wait(invocation)
+            return await guestCommands().wait(invocation)
         case ["ssh-config"]:
-            guard let sshConfig else {
-                return ControlJSON.failure(.usage, code: "usage", message: "This app does not keep ssh-config", app: app)
-            }
-            return await SSHConfigCommands(
-                manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, files: sshConfig, app: app
-            ).handle(invocation)
+            return await sshConfigReply(invocation)
         case ["vm", "add"], ["vm", "copy"], ["vm", "remove"], ["vm", "protect"], ["vm", "launcher"], ["vm", "prune"]:
             return await VMCommands(
                 manualMachines: manualMachines, settingsStore: settingsStore, pools: pools, slots: slots, app: app
@@ -227,16 +218,7 @@ public final class ControlService<Store: SettingsStore> {
         case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"]:
             return await AnalyticsCommands(app: app, history: jobHistory, telemetry: telemetry).handle(invocation)
         case ["settings", "get"], ["settings", "set"]:
-            let reply = SettingsCommands(
-                store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
-                isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
-            ).handle(invocation)
-            if invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
-               let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
-               (object["result"] as? [String: Any])?["changed"] as? Bool == true {
-                emit("settingsChanged", data: ["keys": invocation.arguments.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }.joined(separator: ",")])
-            }
-            return reply
+            return settingsReply(invocation)
         case ["auth", "status"], ["auth", "set"], ["auth", "clear"]:
             return AuthCommands(
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
@@ -264,6 +246,35 @@ public final class ControlService<Store: SettingsStore> {
         default:
             return ControlJSON.failure(.usage, code: "usage", message: "\(command.name) is not answered by this app", app: app)
         }
+    }
+
+    private func guestCommands() -> GuestCommands {
+        GuestCommands(
+            manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, sshProbe: sshProbe, app: app
+        )
+    }
+
+    private func sshConfigReply(_ invocation: ControlInvocation) async -> Data {
+        guard let sshConfig else {
+            return ControlJSON.failure(.usage, code: "usage", message: "This app does not keep ssh-config", app: app)
+        }
+        return await SSHConfigCommands(
+            manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, files: sshConfig, app: app
+        ).handle(invocation)
+    }
+
+    private func settingsReply(_ invocation: ControlInvocation) -> Data {
+        let reply = SettingsCommands(
+            store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
+            isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
+        ).handle(invocation)
+        if invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
+           let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
+           (object["result"] as? [String: Any])?["changed"] as? Bool == true {
+            let keys = invocation.arguments.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }
+            emit("settingsChanged", data: ["keys": keys.joined(separator: ",")])
+        }
+        return reply
     }
 
     /// The fleets' own limits, which the Settings window also offers as each count's maximum.
