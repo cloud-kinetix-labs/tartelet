@@ -20,6 +20,8 @@ public protocol ManualMachineHost: AnyObject, Sendable {
     /// Runs a command inside the guest through Tart's agent and waits for it to end, for at most the command's timeout.
     /// The command runs as given, never through a shell. Throws `GuestCommandError` when it did not run or had no answer.
     func exec(_ id: ManualMachineID, _ command: GuestCommand) async throws -> GuestCommandResult
+    /// Copies a file or folder between the host and the guest. Throws `GuestCopyError` when nothing was copied.
+    func copy(_ id: ManualMachineID, _ request: GuestCopyRequest) async throws -> GuestCopyResult
     /// The guest's current IP address, as Tart reports it. Throws when Tart has no address yet.
     func ipAddress(of id: ManualMachineID) async throws -> String
     /// What the file system says the library is, so two spellings of one folder (a symlink, a firmlink) share a value.

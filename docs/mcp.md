@@ -14,7 +14,7 @@ A tool call runs the matching command: `schema`, `version`, and `help` are answe
 
 - Read-only tools set `readOnlyHint`.
 - Write tools clear `readOnlyHint` and leave `destructiveHint` false.
-- Destructive writes (`vm stop`, `vm exec`, `vm remove`, `auth clear`, `pool stop`, `pool drain`, `slots drain`, `slots role remove`, `slots preset remove`) set `destructiveHint`.
+- Destructive writes (`vm stop`, `vm exec`, `vm copy-file`, `vm remove`, `auth clear`, `pool stop`, `pool drain`, `slots drain`, `slots role remove`, `slots preset remove`) set `destructiveHint`.
 
 ## Secrets
 

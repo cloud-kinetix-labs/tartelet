@@ -222,6 +222,7 @@ extension ControlClient {
     }
 
     func forward(_ argv: [String]) -> ControlClientResult {
+        let argv = resolvedCopyFileArgv(argv)
         var limit = timeout
         var input: (() throws -> Data?)?
         if let invocation = try? ControlCommands.parse(argv) {
@@ -229,6 +230,9 @@ extension ControlClient {
                 // The app ends the command at --timeout; a minute more covers its start and the reply.
                 limit = max(timeout, .seconds(Int64((invocation.counts["--timeout"] ?? ControlCommands.defaultExecTimeout) + 60)))
                 input = standardInput
+            } else if invocation.command.words == ["vm", "copy-file"] {
+                // A copy can outlast the default wait; the app itself gives up after ten minutes.
+                limit = max(timeout, .seconds(600))
             } else if invocation.command.words == ["vm", "ip"], let wait = invocation.counts["--wait"] {
                 limit = max(timeout, .seconds(Int64(wait + 60)))
             } else if invocation.command.words == ["vm", "wait"] {
@@ -253,6 +257,33 @@ extension ControlClient {
         case let .failure(exit, code, message):
             return failure(exit, code: code, message: message)
         }
+    }
+
+    /// Host paths are resolved against this process's working directory, so a relative path names the caller's file
+    /// rather than a file beside the app.
+    func resolvedCopyFileArgv(_ argv: [String]) -> [String] {
+        guard let invocation = try? ControlCommands.parse(argv), invocation.command.words == ["vm", "copy-file"] else {
+            return argv
+        }
+        var resolved = argv
+        if let index = resolved.firstIndex(of: "--to-guest"), index + 1 < resolved.count {
+            resolved[index + 1] = Self.absoluteHostPath(resolved[index + 1])
+        }
+        if invocation.strings["--from-guest"] != nil, let path = invocation.arguments.last {
+            if let index = resolved.lastIndex(of: path) {
+                resolved[index] = Self.absoluteHostPath(path)
+            }
+        }
+        return resolved
+    }
+
+    static func absoluteHostPath(_ path: String) -> String {
+        if path.hasPrefix("/") {
+            return URL(fileURLWithPath: path).standardizedFileURL.path
+        }
+        return URL(
+            fileURLWithPath: path, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        ).standardizedFileURL.path
     }
 
     /// `--wait S` on a slots write or a pool command: the write is sent without it, then the command waits until the
