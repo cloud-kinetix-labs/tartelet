@@ -179,28 +179,7 @@ public final class ControlService<Store: SettingsStore> {
         case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"]:
             return await AnalyticsCommands(app: app, history: jobHistory, telemetry: telemetry).handle(invocation)
         case ["settings", "get"], ["settings", "set"]:
-            let reply = SettingsCommands(
-                store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
-                isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
-            ).handle(invocation)
-            if invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
-               let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
-               (object["result"] as? [String: Any])?["changed"] as? Bool == true {
-                emit("settingsChanged", data: ["keys": invocation.arguments.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }.joined(separator: ",")])
-                if invocation.arguments.contains("launchAtLogin") {
-                    do {
-                        try applyLaunchAtLogin?(settingsStore.launchAtLogin)
-                    } catch {
-                        settingsStore.launchAtLogin.toggle()
-                        return ControlJSON.failure(
-                            .internalError, code: "writeFailed",
-                            message: "The settings write did not finish; the previous settings were restored.",
-                            app: app
-                        )
-                    }
-                }
-            }
-            return reply
+            return settings(invocation)
         case ["auth", "status"], ["auth", "set"], ["auth", "clear"]:
             return AuthCommands(
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
@@ -317,6 +296,31 @@ private extension ControlService {
             },
             capacity: { await self.capacity([:]) }
         )
+    }
+
+    func settings(_ invocation: ControlInvocation) -> Data {
+        let reply = SettingsCommands(
+            store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
+            isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
+        ).handle(invocation)
+        if invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
+           let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
+           (object["result"] as? [String: Any])?["changed"] as? Bool == true {
+            emit("settingsChanged", data: ["keys": invocation.arguments.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }.joined(separator: ",")])
+            if invocation.arguments.contains("launchAtLogin") {
+                do {
+                    try applyLaunchAtLogin?(settingsStore.launchAtLogin)
+                } catch {
+                    settingsStore.launchAtLogin.toggle()
+                    return ControlJSON.failure(
+                        .internalError, code: "writeFailed",
+                        message: "The settings write did not finish; the previous settings were restored.",
+                        app: app
+                    )
+                }
+            }
+        }
+        return reply
     }
 
     func recordPoolIntent(_ invocation: ControlInvocation, reply: Data) {
