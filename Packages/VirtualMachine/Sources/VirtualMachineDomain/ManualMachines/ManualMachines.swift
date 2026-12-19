@@ -380,9 +380,8 @@ extension ManualMachines {
         // A Tart machine a launcher VM runs is that VM's row. A reference saved for it earlier, such as one discovered while
         // it ran, stays in the file but is not listed beside the launcher, and is listed again if the launcher goes.
         let launcherTartGuests = Set(launchers.map(\.tartGuestName))
-        let hiddenReferences = list.references.filter { $0.ownership == .external && launcherTartGuests.contains($0.id.name) }.map(\.id)
-        hiddenByLauncher = Set(claimedGuests + hiddenReferences).sorted().compactMap { id in
-            launchers.first { $0.tartGuestName == id.name }.map { HiddenMachine(id: id, launcher: $0.name) }
+        let hiddenReferences = list.references.filter { $0.ownership == .external && launcherTartGuests.contains($0.id.name) }.map { reference in
+            (id: reference.id, isRunning: (try? states[reference.id.library]?.get())?[reference.id.name] == .running)
         }
         for reference in list.references where reference.ownership != .external || !launcherTartGuests.contains(reference.id.name) {
             let id = reference.id
@@ -420,6 +419,14 @@ extension ManualMachines {
         }
         let launcherStates = await readLauncherStates()
         await settleLauncherClaims(launcherStates)
+        hiddenByLauncher = HiddenMachine.find(
+            runningGuests: claimedGuests, references: hiddenReferences, launchers: launchers,
+            states: Dictionary(
+                launchers.map { ($0.id, transitions[$0.id] ?? launcherStates[$0.id] ?? .unknown("not read yet")) },
+                uniquingKeysWith: { first, _ in first }
+            ),
+            isSameLibrary: { [self] in isSameLibrary($0, $1) }
+        )
         for launcher in launchers {
             let state = transitions[launcher.id] ?? launcherStates[launcher.id] ?? .unknown("not read yet")
             let spec = launcher.guestName.flatMap { launcherGuests[$0]?.spec } ?? launcher.spec
