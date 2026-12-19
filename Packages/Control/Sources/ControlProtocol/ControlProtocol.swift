@@ -105,11 +105,14 @@ public struct ControlFailure: Codable, Equatable, Sendable {
     public var code: String
     public var message: String
     public var reasons: [String]?
+    /// The plan generation in force, on a `--if-generation` conflict.
+    public var generation: Int?
 
-    public init(code: String, message: String, reasons: [String]? = nil) {
+    public init(code: String, message: String, reasons: [String]? = nil, generation: Int? = nil) {
         self.code = code
         self.message = message
         self.reasons = reasons
+        self.generation = generation
     }
 }
 
@@ -187,14 +190,21 @@ public enum ControlJSON {
     }
 
     public static func failure(
-        _ exit: ControlExit, code: String, message: String, reasons: [String]? = nil, app: ControlAppInfo? = nil
+        _ exit: ControlExit, code: String, message: String, reasons: [String]? = nil, generation: Int? = nil,
+        app: ControlAppInfo? = nil
     ) -> Data {
-        line(ControlReply(app: app, exit: exit, error: ControlFailure(code: code, message: message, reasons: reasons)))
+        line(ControlReply(
+            app: app, exit: exit, error: ControlFailure(code: code, message: message, reasons: reasons, generation: generation)
+        ))
     }
 
     /// A failure with an exit code that is not one of the app's own, such as ssh's, when a command speaks for it.
-    public static func failure(exitCode: Int32, code: String, message: String, reasons: [String]? = nil) -> Data {
-        line(ControlReply(app: nil, exitCode: exitCode, error: ControlFailure(code: code, message: message, reasons: reasons)))
+    public static func failure(
+        exitCode: Int32, code: String, message: String, reasons: [String]? = nil, generation: Int? = nil
+    ) -> Data {
+        line(ControlReply(
+            app: nil, exitCode: exitCode, error: ControlFailure(code: code, message: message, reasons: reasons, generation: generation)
+        ))
     }
 }
 
