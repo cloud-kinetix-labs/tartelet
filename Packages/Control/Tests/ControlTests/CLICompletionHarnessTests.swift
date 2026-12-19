@@ -140,6 +140,41 @@ final class CLICompletionHarnessTests: XCTestCase {
         XCTAssertEqual(Set(shells), ["zsh", "bash", "fish"], "completion offers the three shells; got \(shells)")
     }
 
+    func testFishCompletionDoesNotOfferSubcommandsAtArgumentPositions() async throws {
+        let harness = try offlineHarness()
+        let leakedVmWords = ["exec", "list", "start", "stop"]
+        let leakedSlotsWords = ["add", "cancel", "drain", "remove", "roles", "set", "switch", "use"]
+
+        let start = try await CLICompletionDriver.fishOffers(harness: harness, line: "tartelet vm start ")
+        XCTAssertTrue(
+            Set(start).isDisjoint(with: leakedVmWords),
+            "fish vm start must not offer vm subcommands at the name position; got \(start)"
+        )
+
+        let remove = try await CLICompletionDriver.fishOffers(harness: harness, line: "tartelet slots role remove ")
+        XCTAssertTrue(
+            Set(remove).isDisjoint(with: leakedSlotsWords),
+            "fish slots role remove must not offer slots subcommands at the name position; got \(remove)"
+        )
+
+        let host = try await CLICompletionDriver.fishOffers(harness: harness, line: "tartelet vm exec qa-1 --host ")
+        XCTAssertTrue(
+            Set(host).isDisjoint(with: leakedVmWords),
+            "fish --host must not offer vm subcommands at the host-name position; got \(host)"
+        )
+
+        let (rig, running) = try await started()
+        try await rig.standardSetup()
+        let names = try await CLICompletionDriver.fishOffers(
+            harness: running, line: "tartelet vm start ", socketPath: rig.socket
+        )
+        XCTAssertTrue(names.contains("ci-mac"), "fish vm start completes a manual VM name; got \(names)")
+        XCTAssertTrue(
+            Set(names).isDisjoint(with: leakedVmWords),
+            "fish vm start must not mix vm subcommands into name offers; got \(names)"
+        )
+    }
+
     private func offlineHarness() throws -> CLIBinaryHarness {
         let binary = try CLIBinaryHarness.requireBinary()
         let harness = CLIBinaryHarness(binary: binary, socketPath: nil)

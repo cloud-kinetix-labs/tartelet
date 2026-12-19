@@ -235,34 +235,17 @@ private extension ControlCompletion {
     }
 
     static var fishScript: String {
-        let top = topLevelWords.joined(separator: " ")
-        var lines = [
-            "# fish completion for tartelet, generated from the command table.",
-            tableComment,
-            "complete -c tartelet -f",
-            "complete -c tartelet -n '__fish_use_subcommand' -a '\(top)'"
-        ]
-        for command in ControlCommands.all {
-            if command.words.count > 1 {
-                let parent = command.words.dropLast().joined(separator: " ")
-                let seen = command.words.dropLast().map { "__fish_seen_subcommand_from \($0)" }.joined(separator: "; and ")
-                let next = command.words.last ?? ""
-                lines.append("complete -c tartelet -n '\(seen)' -a '\(next)'  # \(parent) \(next)")
-            }
-            let seen = command.words.map { "__fish_seen_subcommand_from \($0)" }.joined(separator: "; and ")
-            for flag in command.flags {
-                let long = String(flag.name.dropFirst(2))
-                let summary = flag.summary.replacingOccurrences(of: "'", with: "")
-                lines.append("complete -c tartelet -n '\(seen)' -l \(long) -d '\(summary)'  # \(flag.name)")
-            }
-        }
-        lines.append("complete -c tartelet -n '__fish_seen_subcommand_from completion' -a '\(shells.joined(separator: " "))'")
-        lines.append("function __tartelet_candidates")
-        lines.append("  set -l words (commandline -opc)")
-        lines.append("  set -l current (commandline -ct)")
-        lines.append("  command $words[1] completion candidates (count $words) -- $words $current 2>/dev/null")
-        lines.append("end")
-        lines.append("complete -c tartelet -a '(__tartelet_candidates)'")
-        return lines.joined(separator: "\n") + "\n"
+        """
+        # fish completion for tartelet, generated from the command table.
+        \(tableComment)
+        complete -c tartelet -f
+        function __tartelet_candidates
+          set -l words (commandline -opc)
+          set -l current (commandline -ct)
+          command $words[1] completion candidates (count $words) -- $words $current 2>/dev/null
+        end
+        complete -c tartelet -a '(__tartelet_candidates)'
+
+        """
     }
 }

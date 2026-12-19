@@ -23,6 +23,11 @@ if [ ! -x "$TARTELET_CLI" ]; then
   exit 1
 fi
 export TARTELET_CLI
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+if ! command -v fish >/dev/null 2>&1; then
+  echo "error: fish is required to drive the generated fish completion script" >&2
+  exit 1
+fi
 
 log=$(mktemp -t cli-harness)
 trap 'rm -f "$log"' EXIT
@@ -42,8 +47,8 @@ if [ "$skipped" -ne 0 ]; then
   echo "FAILED: CLI binary harness skipped $skipped tests; TARTELET_CLI must be set"
   exit 1
 fi
-if [ "$passed" -lt 26 ]; then
-  echo "FAILED: CLI binary harness ran $passed tests, expected at least 26"
+if [ "$passed" -lt 27 ]; then
+  echo "FAILED: CLI binary harness ran $passed tests, expected at least 27"
   exit 1
 fi
 echo "ok: $passed tests passed"

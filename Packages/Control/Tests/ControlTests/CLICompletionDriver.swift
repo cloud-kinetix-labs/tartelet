@@ -2,7 +2,7 @@ import ControlProtocol
 import Foundation
 import XCTest
 
-/// Runs a generated completion script in bash or zsh and returns the words it would offer.
+/// Runs a generated completion script in bash, zsh or fish and returns the words it would offer.
 enum CLICompletionDriver {
     struct Output {
         var status: Int32
@@ -72,6 +72,38 @@ enum CLICompletionDriver {
         )
     }
 
+    static func fishOffers(
+        harness: CLIBinaryHarness, line: String, socketPath: String? = nil
+    ) async throws -> [String] {
+        let fish = try requireFish()
+        let scriptURL = try await writeScript(harness, shell: "fish", socketPath: socketPath)
+        defer { try? FileManager.default.removeItem(at: scriptURL) }
+        let driver = """
+        source \(quote(scriptURL.path))
+        complete -C \(quote(line))
+        """
+        let offered = try await offers(
+            executable: fish, arguments: ["--no-config", "-c", driver],
+            harness: harness, socketPath: socketPath, label: "fish"
+        )
+        return offered.map { $0.split(separator: "\t", maxSplits: 1).first.map(String.init) ?? $0 }
+    }
+
+    private static func requireFish() throws -> String {
+        let candidates = [
+            "/opt/homebrew/bin/fish",
+            "/usr/local/bin/fish",
+            "/usr/bin/fish"
+        ]
+        if let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
+            return found
+        }
+        XCTFail("fish is required to drive the generated fish completion script")
+        throw NSError(domain: "CLICompletionDriver", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "fish is required to drive the generated fish completion script"
+        ])
+    }
+
     private static func writeScript(
         _ harness: CLIBinaryHarness, shell: String, socketPath: String?
     ) async throws -> URL {
@@ -113,6 +145,8 @@ enum CLICompletionDriver {
     private static func environment(_ harness: CLIBinaryHarness, socketPath: String?) -> [String: String] {
         var environment = ProcessInfo.processInfo.environment
         environment["TARTELET_CLI"] = harness.binary.path
+        let helpers = harness.binary.deletingLastPathComponent().path
+        environment["PATH"] = helpers + ":" + (environment["PATH"] ?? "/usr/bin:/bin")
         if let socketPath {
             environment[ControlSocket.environmentKey] = socketPath
         } else if let socket = harness.socketPath {

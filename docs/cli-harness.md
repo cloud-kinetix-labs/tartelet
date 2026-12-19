@@ -11,7 +11,7 @@ Later tickets prove new `tartelet` commands by running the shipped helper, not b
 3. Start the helper as a subprocess with `TARTELET_CONTROL_SOCKET` set to that socket.
 4. Check that stdout is exactly one JSON envelope `{ok, exit, app, result|error}`, that the process exit status equals `exit`, and that success and error replies match the schemas `tartelet schema` reports. `tartelet completion zsh|bash|fish` is the exception: success prints the completion script, and a usage error still uses the envelope.
 
-`tartelet schema` and `tartelet completion zsh|bash|fish` are answered by the helper itself, so they succeed with exit `0` when no app is running and when `TARTELET_CONTROL_SOCKET` is unset. Completion scripts are generated from the same command table as `schema`.
+`tartelet schema` and `tartelet completion zsh|bash|fish` are answered by the helper itself, so they succeed with exit `0` when no app is running and when `TARTELET_CONTROL_SOCKET` is unset. Completion scripts are generated from the same command table as `schema`. Fish completion is driven with `fish --no-config` and `complete -C`; argument positions must not offer unrelated subcommand words. The harness needs `fish` on `PATH`.
 
 `TARTELET_CONTROL_TIMEOUT` is the seconds the helper waits for the app. The harness sets it to `1` for the timeout scenario. Leave it unset in production: the default is 200 seconds.
 
