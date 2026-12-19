@@ -64,8 +64,14 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     public var summary: String
     public var details: String?
     public var writes: Bool
+    /// A write that stops, removes, or runs an arbitrary guest command. Meaningless when `writes` is false.
+    public var destructive: Bool
     /// Answered by the command itself, so it works while the app is closed.
     public var answeredLocally: Bool
+    /// Listed in `schema` and `help`, but not exposed as an MCP tool.
+    public var cliOnly: Bool
+    /// A command that does not finish with one JSON envelope. Streaming commands stay CLI-only.
+    public var streaming: Bool
     /// The shape of `result` on success, for commands that document one.
     public var result: String?
     /// JSON Schema for `result` on success.
@@ -97,7 +103,8 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     init(
         _ words: [String], arguments: [String] = [], optionalArguments: [String] = [], repeatingArguments: [String] = [],
         flags: [ControlFlag] = [], summary: String,
-        details: String? = nil, writes: Bool = false, answeredLocally: Bool = false, result: String? = nil,
+        details: String? = nil, writes: Bool = false, destructive: Bool = false, answeredLocally: Bool = false,
+        cliOnly: Bool = false, streaming: Bool = false, result: String? = nil,
         errors: [ControlErrorCode] = [], rest: String? = nil
     ) {
         self.words = words
@@ -108,7 +115,10 @@ public struct ControlCommand: Codable, Equatable, Sendable {
         self.summary = summary
         self.details = details
         self.writes = writes
+        self.destructive = destructive
         self.answeredLocally = answeredLocally
+        self.cliOnly = cliOnly || streaming
+        self.streaming = streaming
         self.result = result
         resultSchema = nil
         self.errors = errors
@@ -202,7 +212,7 @@ public enum ControlCommands {
             details: "Runs the same request as the Settings window's Shut Down: the guest's own shutdown, or "
                 + "the stop command saved for a VM another tool runs. Never kills the VM. Ends with an error "
                 + "naming the VM when it is still running after the wait.",
-            writes: true,
+            writes: true, destructive: true,
             errors: [
                 ControlErrorCode("notFound", .usage, "No manual VM has that name."),
                 ControlErrorCode("ambiguous", .usage, "More than one manual VM has that name."),
@@ -220,7 +230,7 @@ public enum ControlCommands {
         ControlCommand(["version"], summary: "This command's version and, when it runs, the app's.", answeredLocally: true),
         ControlCommand(["schema"], summary: "Every command, its flags and the exit codes, as JSON.", answeredLocally: true),
         ControlCommand(["help"], summary: "This text; `help <command>` for one command.", answeredLocally: true)
-    ] + pool + exec + vmManagement + slots + settings
+    ] + pool + exec + vmManagement + slots + settings + mcp
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -329,6 +339,8 @@ public enum ControlCommands {
             "A slots write returns once the plan is saved; --wait S re-reads `slots` until it settles or S seconds pass.",
             "A slots write with --if-generation N goes ahead only while the plan is still generation N; a mismatch exits 1.",
             "pool start, pool stop and pool drain return once the change is asked for; --wait S stays until the requested state is reached.",
+            "mcp serve speaks the Model Context Protocol on stdin and stdout; each tool is one control command.",
+            "Streaming commands stay CLI-only in `schema` and are not MCP tools.",
             "",
             "A read can wait on macOS: status reads the Keychain, and capacity, vm list and images list run tart against each Tart library,",
             "which can raise a Files & Folders prompt. While such a prompt waits on a locked screen, the command ends with 75."

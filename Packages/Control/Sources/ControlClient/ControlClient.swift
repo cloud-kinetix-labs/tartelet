@@ -86,6 +86,11 @@ public struct ControlClient: Sendable {
             return output(ControlJSON.line(ControlReply(app: nil, result: ControlCommands.Schema())))
         case ["version"], ["--version"]:
             return versions()
+        case let words where words.starts(with: ["mcp", "serve"]):
+            return failure(
+                .usage, code: "usage",
+                message: "mcp serve takes no arguments and speaks MCP on stdin and stdout. Usage: tartelet mcp serve"
+            )
         default:
             if let host = Self.host(in: argv) {
                 return remote(argv, host: host)

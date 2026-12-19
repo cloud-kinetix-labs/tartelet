@@ -59,8 +59,18 @@ enum ControlSchemas {
         "slots preset save": presets,
         "slots preset remove": presets,
         "settings get": settingsGet,
-        "settings set": settingsSet
+        "settings set": settingsSet,
+        "mcp serve": mcpServe
     ]
+
+    static let mcpServe = ControlJSONSchema.object(
+        [
+            "transport": .string(enum: ["stdio"]),
+            "protocol": .string(description: "MCP JSON-RPC on stdin and stdout. The server does not emit the CLI envelope.")
+        ],
+        required: ["transport", "protocol"],
+        description: "mcp serve is CLI-only: it speaks MCP on stdio rather than returning one CLI envelope."
+    )
 
     static let version = ControlJSONSchema.object(
         [

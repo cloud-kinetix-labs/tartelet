@@ -295,8 +295,14 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["images", "list"], command: "images list")
         try await check(["images", "list", "--nope"], command: "images list")
 
-        XCTAssertEqual(sawSuccess, CLIBinaryHarnessCatalog.listedCommands, "every command produced a success reply")
-        XCTAssertEqual(sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
+        XCTAssertEqual(
+            sawSuccess, CLIBinaryHarnessCatalog.listedCommands.subtracting(["mcp serve"]),
+            "every command except mcp serve produced a success reply"
+        )
+        XCTAssertEqual(
+            sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]),
+            "every command except help produced an error reply"
+        )
 
         let current = try await run(harness, ["slots"])
         let generation = try XCTUnwrap((current.result["plan"] as? [String: Any])?["generation"] as? Int)
@@ -388,7 +394,8 @@ private enum CLIBinaryHarnessCatalog {
         (["settings", "get"], "settings get"),
         (["settings", "get", "no-such-key"], "settings get"),
         (["settings", "set", "linux.count", "1"], "settings set"),
-        (["settings", "set", "linux.count", "99"], "settings set")
+        (["settings", "set", "linux.count", "99"], "settings set"),
+        (["mcp", "serve", "--nope"], "mcp serve")
     ]
 
     static let listedCommands: Set<String> = [
@@ -396,6 +403,7 @@ private enum CLIBinaryHarnessCatalog {
         "vm exec", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher", "images list",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
-        "settings get", "settings set"
+        "settings get", "settings set",
+        "mcp serve"
     ]
 }
