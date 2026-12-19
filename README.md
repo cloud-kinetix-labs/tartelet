@@ -23,6 +23,8 @@ To run jobs on Ubuntu ARM64 guests, see [Running Jobs on a Linux Virtual Machine
 
 To keep the Mac from idle sleep while pools or role VMs run, see [Keeping the Mac awake while runner pools run](docs/keep-awake.md).
 
+To read per-job and host resource samples, see [Resource telemetry](docs/analytics.md).
+
 To run a saved host command when a pool, runner or `slots` event happens, see [Host lifecycle hooks](docs/hooks.md).
 
 ## 👨‍🔧 How does it work?

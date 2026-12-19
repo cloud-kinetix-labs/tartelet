@@ -320,6 +320,7 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["auth", "status"],
         ["logs", "export"],
         ["allocation", "check"],
+        ["analytics", "host"],
         ["hooks", "list"]
     ]
 

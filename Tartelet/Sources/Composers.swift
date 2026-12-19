@@ -81,6 +81,26 @@ enum Composers {
         }
     )
 
+    /// Continuous resource samples, kept beside job history for 28 days.
+    @MainActor static let resourceTelemetry = ResourceTelemetry(
+        host: Host.current().localizedName ?? "This Mac",
+        store: FileTelemetryStore(
+            fileURL: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "History/telemetry.json")
+        )
+    )
+
+    @MainActor static let resourceSampler = HostResourceSampler(snapshots: hostSnapshots)
+
+    @MainActor static let telemetryRecorder = TelemetryRecorder(
+        telemetry: resourceTelemetry,
+        history: jobHistory,
+        sampler: resourceSampler
+    ) {
+        RunnerPool.allCases.flatMap { pool in
+            Self.pools.fleet(pool).slotNamesInUse.sorted().map { (pool: pool, runner: $0) }
+        }
+    }
+
     /// Persistent VMs beside the pools. They share the admission, so a manual start and a runner start are counted once,
     /// and they need no GitHub setup. Only references are stored; removing one never touches the VM. VMs another tool
     /// runs are started and stopped only through the commands saved for them, in their own file.
@@ -176,6 +196,7 @@ enum Composers {
         pools: pools,
         manualMachines: manualMachines,
         jobHistory: jobHistory,
+        telemetry: resourceTelemetry,
         readCapacity: { try await admission.read(templates: $0) },
         sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
         gitHubCredentialsStore: gitHubCredentialsStore,
