@@ -64,8 +64,12 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     public var answeredLocally: Bool
     /// The shape of `result` on success, for commands that document one.
     public var result: String?
+    /// JSON Schema for `result` on success.
+    public var resultSchema: ControlJSONSchema?
     /// The error codes this command can end with, beyond a usage error and the transport's own exits.
     public var errors: [ControlErrorCode]
+    /// JSON Schema for `error` on failure.
+    public var errorSchema: ControlJSONSchema?
     /// The name of the values taken verbatim after `--`, such as `COMMAND`; nil when the command takes none.
     public var rest: String?
 
@@ -94,7 +98,9 @@ public struct ControlCommand: Codable, Equatable, Sendable {
         self.writes = writes
         self.answeredLocally = answeredLocally
         self.result = result
+        resultSchema = nil
         self.errors = errors
+        errorSchema = nil
         self.rest = rest
     }
 }
@@ -123,7 +129,6 @@ public enum ControlCommands {
     static let vmListResult = "{selectedLibrary, machines:[{name, library?, ownership:external|persistentCopy|launcher, state, stateDetail?, "
         + "inSelectedLibrary, spec?:{cpus,memoryBytes,os}, available:[open|start|shutDown], unavailable:{open?,start?,shutDown?}}], "
         + "otherGuests:[{name?, directory, spec}], hiddenByLauncher:[{name, library, launcher, note}], storeProblem?}"
-
 
     public static let all: [ControlCommand] = [
         ControlCommand(
@@ -264,14 +269,16 @@ public enum ControlCommands {
 
     public struct Schema: Encodable {
         public var `protocol` = ControlRequest.currentProtocol
-        public var commands = all
+        public var envelope = ControlSchemas.envelope
+        public var commands = all.map(ControlSchemas.documented)
         public var exits = ControlExit.allCases.map { ControlExitDescription(code: $0.rawValue, meaning: $0.meaning) }
+        public var transportErrors = ControlSchemas.transportErrors
 
         public init() {}
     }
 }
 
-public struct ControlExitDescription: Encodable {
+public struct ControlExitDescription: Encodable, Equatable, Sendable {
     var code: Int32
     var meaning: String
 }

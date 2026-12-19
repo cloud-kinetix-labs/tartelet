@@ -1,0 +1,42 @@
+# CLI binary harness
+
+Later tickets prove new `tartelet` commands by running the shipped helper, not by calling `ControlClient` in process.
+
+## What it runs
+
+`scripts/cli-harness.sh` builds `Tartelet.app` when needed and runs `CLIBinaryHarnessTests` in `Packages/Control`. Those tests:
+
+1. Take the helper at `TARTELET_CLI` (`Tartelet.app/Contents/Helpers/tartelet`).
+2. Serve a `ControlServer` on a short `/tmp` Unix socket, with the same fakes `SlotRig` uses for Tart, VMs and the Keychain.
+3. Start the helper as a subprocess with `TARTELET_CONTROL_SOCKET` set to that socket.
+4. Check that stdout is exactly one JSON envelope `{ok, exit, app, result|error}`, that the process exit status equals `exit`, and that success and error replies match the schemas `tartelet schema` reports.
+
+`tartelet schema` is answered by the helper itself, so it succeeds with exit `0` when no app is running and when `TARTELET_CONTROL_SOCKET` is unset.
+
+`TARTELET_CONTROL_TIMEOUT` is the seconds the helper waits for the app. The harness sets it to `1` for the timeout scenario. Leave it unset in production: the default is 200 seconds.
+
+Cloud macOS can run this harness. It needs no Tart guest.
+
+## How a later ticket uses it
+
+```sh
+scripts/cli-harness.sh
+```
+
+To drive the helper yourself against the same kind of server:
+
+```sh
+scripts/build-app.sh "${TMPDIR:-/tmp}/tartelet-build"
+TARTELET=/tmp/tartelet-build/Build/Products/Release/Tartelet.app/Contents/Helpers/tartelet
+
+# In a test, start ControlServer on a short path, then:
+TARTELET_CONTROL_SOCKET=/tmp/tt-cli.sock "$TARTELET" status
+```
+
+Add scenarios to `CLIBinaryHarnessTests`, or a new test class that uses `CLIBinaryHarness`. Keep the socket path under `ControlSocket.maximumPathBytes` (103). Point `TARTELET_CLI` at the helper you built.
+
+A new command belongs in `ControlCommands.all`. Give it a `resultSchema` and an `errorSchema` in `ControlSchemas`, list its error codes, and add a harness scenario that checks a real success reply and a real error reply against those schemas.
+
+## CI
+
+The `cli-harness` step in `scripts/ci/steps.yml` runs `scripts/cli-harness.sh`. Pull requests run it on the SignedAppBuild job after the signed app is built, with `TARTELET_CLI` pointing at that helper.

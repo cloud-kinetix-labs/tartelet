@@ -1,0 +1,48 @@
+#!/bin/bash
+# End-to-end harness for the shipped `tartelet` binary.
+#
+# Builds Tartelet.app when TARTELET_CLI is unset, then runs CLIBinaryHarnessTests: the real helper as a
+# subprocess, the control socket named by TARTELET_CONTROL_SOCKET, and a ControlServer with fakes in place of
+# Tart, VMs and the Keychain. Needs no Tart guest. Later tickets reuse this script and CLIBinaryHarness.
+#
+# Usage: scripts/cli-harness.sh [derived-data-dir]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+derived="${1:-${TMPDIR:-/tmp}/tartelet-build}"
+helper="$derived/Build/Products/Release/Tartelet.app/Contents/Helpers/tartelet"
+if [ -z "${TARTELET_CLI:-}" ]; then
+  if [ ! -x "$helper" ]; then
+    scripts/build-app.sh "$derived"
+  fi
+  TARTELET_CLI="$helper"
+fi
+if [ ! -x "$TARTELET_CLI" ]; then
+  echo "error: TARTELET_CLI is not an executable: $TARTELET_CLI" >&2
+  exit 1
+fi
+export TARTELET_CLI
+
+log=$(mktemp -t cli-harness)
+trap 'rm -f "$log"' EXIT
+echo "== CLI binary harness: $TARTELET_CLI"
+swift test --package-path Packages/Control --filter CLIBinaryHarnessTests >"$log" 2>&1 || rc=$?
+rc=${rc:-0}
+grep -E "^Test Case '.*' (passed|failed|skipped)" "$log" || true
+passed=$(grep -cE "^Test Case '.*' passed" "$log" || true)
+skipped=$(grep -cE "^Test Case '.*' skipped" "$log" || true)
+if [ "$rc" -ne 0 ] || grep -qE "^Test Case '.*' failed" "$log"; then
+  grep -E ": error: " "$log" || true
+  tail -40 "$log"
+  echo "FAILED: CLIBinaryHarnessTests (swift test exited $rc)"
+  exit 1
+fi
+if [ "$skipped" -ne 0 ]; then
+  echo "FAILED: CLIBinaryHarnessTests skipped $skipped tests; TARTELET_CLI must be set"
+  exit 1
+fi
+if [ "$passed" -lt 6 ]; then
+  echo "FAILED: CLIBinaryHarnessTests ran $passed tests, expected at least 6"
+  exit 1
+fi
+echo "ok: $passed tests passed"

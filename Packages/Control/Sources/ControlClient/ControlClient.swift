@@ -55,18 +55,31 @@ public struct ControlClient: Sendable {
             version: Version(
                 version: info["CFBundleShortVersionString"] as? String ?? "unknown",
                 build: info["CFBundleVersion"] as? String ?? "unknown"
-            )
+            ),
+            timeout: Self.timeout(from: environment)
         )
+    }
+
+    /// Seconds the command waits for the app. `TARTELET_CONTROL_TIMEOUT` overrides the default, for tests and for a
+    /// harness that must not sit on the two-hundred-second production wait.
+    public static let timeoutEnvironmentKey = "TARTELET_CONTROL_TIMEOUT"
+    public static let defaultTimeout: Duration = .seconds(200)
+
+    static func timeout(from environment: [String: String]) -> Duration {
+        guard let raw = environment[timeoutEnvironmentKey], let seconds = Int(raw), seconds > 0 else {
+            return defaultTimeout
+        }
+        return .seconds(seconds)
     }
 
     public func run(_ argv: [String]) -> ControlClientResult {
         if argv.isEmpty || ["help", "--help", "-h"].contains(argv[0]) {
-            return ControlClientResult(exit: 0, stdout: ControlCommands.helpText(for: Array(argv.dropFirst())), stderr: "")
+            return help(for: Array(argv.dropFirst()))
         }
         // After `--` a `--help` is a command's own argument, as in `vm exec qa-1 -- git --help`.
         let own = Array(argv.prefix(while: { $0 != "--" }))
         if own.contains("--help") || own.contains("-h") {
-            return ControlClientResult(exit: 0, stdout: ControlCommands.helpText(for: own.filter { $0 != "--help" && $0 != "-h" }), stderr: "")
+            return help(for: own.filter { $0 != "--help" && $0 != "-h" })
         }
         switch argv {
         case ["schema"]:
@@ -79,6 +92,10 @@ public struct ControlClient: Sendable {
             }
             return waiting(argv) ?? forward(argv)
         }
+    }
+
+    private func help(for argv: [String]) -> ControlClientResult {
+        output(ControlJSON.line(ControlReply(app: nil, result: ControlHelp(argv: argv))))
     }
 }
 

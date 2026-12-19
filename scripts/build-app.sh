@@ -40,5 +40,7 @@ for binary in "$app/Contents/MacOS/Tartelet" "$app/Contents/Helpers/tartelet"; d
 done
 codesign --verify --deep --strict --verbose=2 "$app"
 codesign --verify --strict --verbose=2 "$app/Contents/Helpers/tartelet"
-"$app/Contents/Helpers/tartelet" help | head -1
+help=$("$app/Contents/Helpers/tartelet" help)
+echo "$help" | head -1
+python3 -c 'import json,sys; reply=json.loads(sys.argv[1]); assert reply["ok"] is True and reply["exit"]==0 and "result" in reply and "error" not in reply' "$help"
 echo "$app"

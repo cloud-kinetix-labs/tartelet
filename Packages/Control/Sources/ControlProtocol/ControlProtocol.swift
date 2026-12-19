@@ -135,6 +135,24 @@ public struct ControlReply<Result: Encodable>: Encodable {
         self.app = app
         self.result = result
     }
+
+    enum CodingKeys: String, CodingKey {
+        case ok, exit, app, result, error
+    }
+
+    /// `app` is always present, as JSON null when no app answered. Success carries `result` and no `error`;
+    /// failure carries `error` and no `result`.
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(ok, forKey: .ok)
+        try container.encode(exit, forKey: .exit)
+        try container.encode(app, forKey: .app)
+        if ok {
+            try container.encode(result, forKey: .result)
+        } else {
+            try container.encode(error, forKey: .error)
+        }
+    }
 }
 
 public extension ControlReply where Result == Empty {
@@ -164,7 +182,7 @@ public enum ControlJSON {
         do {
             return try encoder.encode(value) + Data("\n".utf8)
         } catch {
-            return Data(#"{"error":{"code":"internal","message":"The reply could not be encoded"},"exit":70,"ok":false}"#.utf8) + Data("\n".utf8)
+            return Data(#"{"app":null,"error":{"code":"internal","message":"The reply could not be encoded"},"exit":70,"ok":false}"#.utf8) + Data("\n".utf8)
         }
     }
 

@@ -159,8 +159,9 @@ final class ExecHostTests: XCTestCase {
         let client = try client(hosts: "{}")
         let help = client.run(["vm", "exec", "--help"])
         XCTAssertEqual(help.exit, 0)
-        XCTAssertTrue(help.stdout.hasPrefix("Usage: tartelet vm exec <NAME> [--timeout S] [--user USER] [--host NAME] -- <COMMAND>...\n"), help.stdout)
-        XCTAssertTrue(help.stdout.contains("--timeout S  Seconds the command may run: 1 to 540, 120 when not given."))
+        let helpText = ((try json(help.stdout)["result"] as? [String: Any])?["text"] as? String) ?? ""
+        XCTAssertTrue(helpText.hasPrefix("Usage: tartelet vm exec <NAME> [--timeout S] [--user USER] [--host NAME] -- <COMMAND>...\n"), help.stdout)
+        XCTAssertTrue(helpText.contains("--timeout S  Seconds the command may run: 1 to 540, 120 when not given."))
         let own = client.run(["vm", "exec", "ci-mac", "--", "git", "--help"])
         XCTAssertEqual(own.exit, 69, "a --help after -- is the command's own: with no app it is not run")
         XCTAssertEqual((try json(own.stdout)["error"] as? [String: Any])?["code"] as? String, "not-running")
