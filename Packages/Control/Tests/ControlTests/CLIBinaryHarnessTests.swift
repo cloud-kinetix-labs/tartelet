@@ -172,6 +172,10 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["analytics", "steps"],
             ["analytics", "tests"],
             ["audit"],
+            ["hooks", "list"],
+            ["hooks", "set", "poolStarted", "true"],
+            ["hooks", "test", "poolStarted"],
+            ["hooks", "remove", "poolStarted"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -192,7 +196,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["tasks"], ["tasks", "--all"], ["tasks", "status", "no-such-operation"],
             ["analytics", "job", "1"], ["analytics", "host"],
             ["analytics", "steps"], ["analytics", "tests"],
-            ["events", "--duration", "0"], ["audit"]
+            ["events", "--duration", "0"], ["audit"],
+            ["hooks", "list"], ["hooks", "set", "poolStarted", "true"], ["hooks", "remove", "poolStarted"],
+            ["hooks", "test", "poolStarted"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -633,7 +639,16 @@ private enum CLIBinaryHarnessCatalog {
         (["ssh-config"], "ssh-config"),
         (["ssh-config", "--print", "--install"], "ssh-config"),
         (["audit"], "audit"),
-        (["audit", "--since", "not-a-time"], "audit")
+        (["audit", "--since", "not-a-time"], "audit"),
+        (["hooks", "list"], "hooks list"),
+        (["hooks", "list", "--nope"], "hooks list"),
+        (["hooks", "set", "poolStarted", "true"], "hooks set"),
+        (["hooks", "set", "notAnEvent", "true"], "hooks set"),
+        (["hooks", "test", "poolStarted"], "hooks test"),
+        (["hooks", "list"], "hooks list"),
+        (["hooks", "remove", "poolStarted"], "hooks remove"),
+        (["hooks", "remove", "notAnEvent"], "hooks remove"),
+        (["hooks", "test", "poolStopped"], "hooks test")
     ]
 
     static let listedCommands: Set<String> = [
@@ -650,6 +665,7 @@ private enum CLIBinaryHarnessCatalog {
         "events", "logs export", "history import", "allocation check", "allocation apply",
         "tasks", "tasks status",
         "analytics job", "analytics host", "analytics steps", "analytics tests",
-        "audit"
+        "audit",
+        "hooks list", "hooks set", "hooks remove", "hooks test"
     ]
 }

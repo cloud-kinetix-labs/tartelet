@@ -242,7 +242,7 @@ public enum ControlCommands {
             answeredLocally: true, cliOnly: true
         )
     ] + pool + exec + guest + sshConfig + vmManagement + slots + settings + auth + daemon + mcp + events + logs + historyImport + allocation
-        + tasks + analytics + audit
+        + tasks + analytics + audit + hooks
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -376,6 +376,7 @@ public enum ControlCommands {
             "events writes NDJSON, one JSON object per line, not the usual envelope; it exits 0 when the stream ends.",
             "A wait that ends pending (exit 3) reports the operation id; `tartelet tasks` lists running operations, and `tasks status ID` returns one.",
             "audit lists control-socket writes oldest first; --last N and --since TIME filter that record.",
+            "hooks set saves a host command for a documented event; each run lasts at most \(hookTimeLimitSeconds) seconds.",
             "mcp serve speaks the Model Context Protocol on stdin and stdout; each tool is one control command.",
             "Streaming commands stay CLI-only in `schema` and are not MCP tools.",
             "",

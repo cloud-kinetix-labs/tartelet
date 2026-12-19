@@ -11,14 +11,14 @@ import VirtualMachineDomain
 /// (an immediate stop that deletes clones), `vm add`, `vm copy`, `vm remove`, `vm protect`, `vm launcher` and `vm prune`, which
 /// change the same manual VM list the Settings window edits or delete leftover runner clones, `settings set`, which saves the Settings window's store,
 /// `auth set` and `auth clear`, which write the same Keychain stores the Settings window uses, the slots writes,
-/// which change only the Slots folder, `history import`, which reads GitHub into the local ledger, and
-/// `allocation apply`, which saves the reviewed pool counts.
+/// which change only the Slots folder, `history import`, which reads GitHub into the local ledger,
+/// `allocation apply`, which saves the reviewed pool counts, and `hooks set|remove|test`, which save or run host hooks.
 /// `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
 /// `ssh-config` maps each manual and role VM name to its current address and guest username, and never writes a password.
 /// `--print` reads the machines already on the list and writes nothing. After Tartelet's SSH file exists, later owner
 /// commands rewrite that file from the listed machines without discovering guests. A read-only caller never rewrites it.
 /// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
-/// add running guests from other libraries to the saved list. `images list`, `events`, `logs export` and
+/// add running guests from other libraries to the saved list. `images list`, `events`, `logs export`, `hooks list` and
 /// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `audit` and `tasks` read and save nothing.
 /// Every write, including a refused one, is recorded in the audit log.
 @MainActor
@@ -44,6 +44,10 @@ public final class ControlService<Store: SettingsStore> {
     public let auditLog: AuditLog
     private let logsDirectory: URL
     let operations: OperationLog
+    private let hooks: HookCommands
+    private var slotsWatch: Task<Void, Never>?
+    private var slotsSignal: SlotsSignal?
+    private var slotsWatchPrimed = false
 
     public init(
         app: ControlAppInfo,
@@ -65,7 +69,9 @@ public final class ControlService<Store: SettingsStore> {
         beforeSettingsWrite: (@MainActor (Int) throws -> Void)? = nil,
         eventLog: EventLog? = nil,
         auditLog: AuditLog? = nil,
-        logsDirectory: URL? = nil
+        logsDirectory: URL? = nil,
+        hooksDirectory: URL? = nil,
+        hookTimeLimit: TimeInterval = TimeInterval(ControlCommands.hookTimeLimitSeconds)
     ) {
         self.app = app
         self.settingsStore = settingsStore
@@ -88,6 +94,28 @@ public final class ControlService<Store: SettingsStore> {
         self.auditLog = auditLog ?? AuditLog(directory: nil)
         self.logsDirectory = logsDirectory ?? FileManager.default.temporaryDirectory.appending(path: "tartelet-logs")
         operations = OperationLog(finishedRetention: ControlCommands.finishedTaskRetention)
+        let store = HookStore(directory: hooksDirectory)
+        let ssh = sshCredentialsStores
+        let gitHub = gitHubCredentialsStore
+        let events = self.eventLog
+        self.hooks = HookCommands(
+            app: app, store: store, timeLimit: hookTimeLimit,
+            redactor: { SecretRedactor(ssh: ssh, gitHub: gitHub) },
+            emit: { _, _ in },
+            latestEvent: { type in events.retained().last { $0.type == type } }
+        )
+        hooks.emit = { [weak self] type, data in
+            self?.emit(type, data: data)
+        }
+        if slots != nil {
+            slotsWatch = Task { @MainActor [weak self] in
+                await self?.watchSlots()
+            }
+        }
+    }
+
+    deinit {
+        slotsWatch?.cancel()
     }
 
     public func handle(_ request: ControlRequest) async -> Data {
@@ -191,6 +219,8 @@ public final class ControlService<Store: SettingsStore> {
             return AuditCommands(auditLog: auditLog, app: app).handle(invocation)
         case ["tasks"], ["tasks", "status"]:
             return tasks(invocation)
+        case ["hooks", "list"], ["hooks", "set"], ["hooks", "remove"], ["hooks", "test"]:
+            return await hooks.handle(invocation)
         case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"]:
             return await AnalyticsCommands(app: app, history: jobHistory, telemetry: telemetry).handle(invocation)
         case ["settings", "get"], ["settings", "set"]:
@@ -261,7 +291,12 @@ public final class ControlService<Store: SettingsStore> {
             emit("poolStopped", data: ["pool": pool.rawValue])
         case .started:
             emit("runnerStarting", data: ["pool": pool.rawValue, "slot": event.slot ?? "", "template": event.template])
-        case .exited, .deleted:
+        case .exited:
+            emit("runnerStopping", data: ["pool": pool.rawValue, "slot": event.slot ?? "", "template": event.template])
+            if event.detail != "stopped early" {
+                emit("runnerFinished", data: ["pool": pool.rawValue, "slot": event.slot ?? "", "template": event.template])
+            }
+        case .deleted:
             emit("runnerStopping", data: ["pool": pool.rawValue, "slot": event.slot ?? "", "template": event.template])
         default:
             break
@@ -269,7 +304,13 @@ public final class ControlService<Store: SettingsStore> {
     }
 
     public func emit(_ type: String, data: [String: String] = [:]) {
-        eventLog.emit(type: type, data: data, redactor: SecretRedactor(ssh: sshCredentialsStores, gitHub: gitHubCredentialsStore))
+        let event = eventLog.emit(type: type, data: data, redactor: SecretRedactor(ssh: sshCredentialsStores, gitHub: gitHubCredentialsStore))
+        hooks.consider(event)
+    }
+
+    public func noteSlots() async {
+        await observeSlots(emitChanges: slotsWatchPrimed)
+        slotsWatchPrimed = true
     }
 }
 
@@ -449,8 +490,39 @@ private extension ControlService {
         if let generation {
             emit("slotsGenerationSaved", data: ["generation": String(generation)])
         }
-        if let observation = try? await controller.observe(), observation.isCarriedOut, let generation = observation.plan?.generation {
+        await observeSlots(emitChanges: true)
+        slotsWatchPrimed = true
+    }
+
+    func watchSlots() async {
+        await noteSlots()
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(1))
+            await noteSlots()
+        }
+    }
+
+    func observeSlots(emitChanges: Bool) async {
+        guard let slots, let observation = try? await slots.peek(), let generation = observation.plan?.generation else {
+            return
+        }
+        let state: String
+        if observation.isCarriedOut || observation.assessment?.state == .settled {
+            state = "settled"
+        } else if observation.assessment?.state == .blocked {
+            state = "blocked"
+        } else {
+            state = "pending"
+        }
+        let signal = SlotsSignal(generation: generation, state: state)
+        defer { slotsSignal = signal }
+        guard emitChanges, signal != slotsSignal else {
+            return
+        }
+        if state == "settled" {
             emit("slotsGenerationSettled", data: ["generation": String(generation)])
+        } else if state == "blocked" {
+            emit("slotsGenerationBlocked", data: ["generation": String(generation)])
         }
     }
 
@@ -689,6 +761,11 @@ private final class CommandLeft: @unchecked Sendable {
     func hasLeft() -> Bool {
         lock.withLock { left }
     }
+}
+
+private struct SlotsSignal: Equatable {
+    var generation: Int
+    var state: String
 }
 
 extension SettingsDomain.VirtualMachine {

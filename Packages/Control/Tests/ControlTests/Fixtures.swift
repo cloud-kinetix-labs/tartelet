@@ -296,7 +296,8 @@ final class World {
         beforeSettingsWrite: { [unowned self] index in try self.settingsWriteHook?(index) },
         eventLog: eventLog,
         auditLog: auditLog,
-        logsDirectory: logsFolder
+        logsDirectory: logsFolder,
+        hooksDirectory: self.opsFolder.appending(path: "Hooks")
     )
 
     init(
