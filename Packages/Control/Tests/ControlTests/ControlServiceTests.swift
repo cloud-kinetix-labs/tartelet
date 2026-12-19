@@ -152,6 +152,7 @@ final class ControlServiceTests: XCTestCase {
         for argv in [
             ["status"], ["capacity"], ["capacity", "--macos", "1"], ["history"], ["version"], ["settings", "get"],
             ["events"], ["logs", "export"], ["allocation", "check"], ["analytics", "host"], ["analytics", "job", "1"],
+            ["analytics", "steps"], ["analytics", "tests"],
             ["tasks"], ["tasks", "--all"]
         ] {
             let data = await world.service.handle(ControlRequest(argv: argv))

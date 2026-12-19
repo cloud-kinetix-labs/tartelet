@@ -1,6 +1,6 @@
 import Foundation
 
-/// Continuous per-job and host resource telemetry.
+/// Continuous per-job and host resource telemetry, plus step timings and test summaries.
 public extension ControlCommands {
     enum AnalyticsErrors {
         public static let notFound = ControlErrorCode(
@@ -13,6 +13,17 @@ public extension ControlCommands {
             "invalidSince", .usage, "`--since` is not a duration such as 30s, 5m, 1h or 7d."
         )
     }
+
+    static let analyticsFilters: [ControlFlag] = [
+        ControlFlag("--repo", value: "R", summary: "Only jobs of this repository, as owner/name.", kind: .string),
+        ControlFlag("--workflow", value: "W", summary: "Only jobs of this workflow name.", kind: .string),
+        ControlFlag("--job-name", value: "N", summary: "Only jobs with this GitHub job name.", kind: .string),
+        ControlFlag(
+            "--since", value: "DURATION",
+            summary: "Only jobs whose last timestamp falls in this window, as 30s, 5m, 1h or 7d.",
+            kind: .string
+        )
+    ]
 
     /// How often samples are taken, in seconds. Documented on both analytics commands.
     static let telemetryIntervalSeconds = 5
@@ -51,6 +62,31 @@ public extension ControlCommands {
                 + "`--since` defaults to 1h. A bad duration exits 2. Samples are kept for \(telemetryRetentionDays) days. Changes nothing.",
             result: "{host, since, intervalSeconds, retentionSeconds, sampleCount, utilization:{p50?,p90?,p95?,p99?}, "
                 + "idleSeconds?, queueDepth:{p50?,p90?,p95?,p99?}, series:[{timestamp, utilization?, idle?, queueDepth?, jobRunning}]}",
+            errors: [AnalyticsErrors.invalidSince]
+        ),
+        ControlCommand(
+            ["analytics", "steps"],
+            flags: analyticsFilters,
+            summary: "Per-step duration percentiles, share of job time, and wait decomposition.",
+            details: "Reads job names and step timings stored by `history import`. Returns p50/p90 duration and share of job "
+                + "time for each step, and flags the slowest steps. Also returns wait decomposition totals and p50/p90 per pool: "
+                + "upstream workflow dependency wait, runner-pool queue wait, and VM clone, boot and readiness overhead. "
+                + "Parts that cannot be determined are counted as unknown. Filters: `--repo`, `--workflow`, `--job-name`, `--since`. "
+                + "A bad `--since` exits 2. Changes nothing.",
+            result: "{jobs, filters:{repo?, workflow?, jobName?, since?}, steps:[{name, number, jobs, duration:{p50?,p90?}, "
+                + "shareOfJobTime:{p50?,p90?}, slowest}], waits:{macOS:{jobs, upstream, queue, provisioning}, linux:{...}}}",
+            errors: [AnalyticsErrors.invalidSince]
+        ),
+        ControlCommand(
+            ["analytics", "tests"],
+            flags: analyticsFilters,
+            summary: "JUnit failure counts, repeatedly failing tests, slowest tests, and wait decomposition.",
+            details: "Reads JUnit summaries stored by `history import` when a job uploaded a test report artifact. Jobs without "
+                + "one are counted as having no test data. Returns failure counts, tests that failed in more than one job, and the "
+                + "slowest tests across runs. Also returns wait decomposition totals and p50/p90 per pool. "
+                + "Filters: `--repo`, `--workflow`, `--job-name`, `--since`. A bad `--since` exits 2. Changes nothing.",
+            result: "{jobs, jobsWithTestData, jobsWithoutTestData, filters, total, passed, failed, skipped, "
+                + "failures:[{name, failures, jobs}], repeatedlyFailing, slowest:[{name, duration:{p50?,p90?}, runs}], waits}",
             errors: [AnalyticsErrors.invalidSince]
         )
     ]

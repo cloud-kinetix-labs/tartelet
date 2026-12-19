@@ -16,7 +16,7 @@ import VirtualMachineDomain
 /// `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
 /// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export`,
-/// `allocation check`, `analytics job`, `analytics host` and `tasks` read and save nothing.
+/// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests` and `tasks` read and save nothing.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -143,7 +143,7 @@ public final class ControlService<Store: SettingsStore> {
             return await ops().handle(invocation)
         case ["tasks"], ["tasks", "status"]:
             return tasks(invocation)
-        case ["analytics", "job"], ["analytics", "host"]:
+        case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"]:
             return await AnalyticsCommands(app: app, history: jobHistory, telemetry: telemetry).handle(invocation)
         case ["settings", "get"], ["settings", "set"]:
             let reply = SettingsCommands(

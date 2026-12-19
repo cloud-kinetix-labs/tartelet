@@ -81,7 +81,7 @@ final class NetworkingGitHubJobHistoryClientTests: XCTestCase {
         )
     }
 
-    func testJobsOfEveryAttemptAreDecodedWithoutStepsOrOutput() async throws {
+    func testJobsOfEveryAttemptAreDecodedWithNameAndStepsWithoutLogsOrOutput() async throws {
         let service = RoutedNetworkingService([
             "/repos/example-org/a/actions/runs/11/jobs": .ok("""
             {"total_count": 2, "jobs": [
@@ -90,7 +90,9 @@ final class NetworkingGitHubJobHistoryClientTests: XCTestCase {
                "created_at": "2030-01-01T10:00:00Z", "started_at": "2030-01-01T10:01:00Z",
                "completed_at": "2030-01-01T10:02:00Z", "labels": ["self-hosted", "Linux"],
                "runner_name": "linux 1", "runner_group_name": "Default",
-               "steps": [{"name": "secret step"}]},
+               "logs_url": "https://example.invalid/logs",
+               "steps": [{"name": "Checkout", "status": "completed", "conclusion": "success", "number": 1,
+                          "started_at": "2030-01-01T10:01:00Z", "completed_at": "2030-01-01T10:01:10Z"}]},
               {"id": 102, "run_id": 11, "run_attempt": 2, "workflow_name": "CI", "name": "build",
                "status": "queued", "conclusion": null,
                "created_at": "2030-01-01T10:05:00Z", "started_at": "2030-01-01T10:05:00Z",
@@ -105,34 +107,29 @@ final class NetworkingGitHubJobHistoryClientTests: XCTestCase {
 
         XCTAssertEqual(service.queries["/repos/example-org/a/actions/runs/11/jobs"], "filter=all&per_page=100&page=1")
         XCTAssertEqual(page.totalCount, 2)
+        XCTAssertEqual(page.items, [decodedBuildJob(), decodedQueuedJob()])
+    }
+
+    func testRunArtifactsAreListedWithoutDownloadingLogs() async throws {
+        let service = RoutedNetworkingService([
+            "/repos/example-org/a/actions/runs/11/artifacts": .ok("""
+            {"total_count": 1, "artifacts": [
+              {"id": 90, "name": "unit-results", "size_in_bytes": 120, "expired": false,
+               "created_at": "2030-01-01T10:02:00Z"}
+            ]}
+            """)
+        ])
+        let client = try makeClient(service)
+
+        let page = try await client.getRunArtifacts(with: GitHubAppAccessToken("t"), repository: "example-org/a", runID: 11, page: 1)
+
         XCTAssertEqual(page.items, [
-            GitHubWorkflowJob(
-                id: 101,
-                runID: 11,
-                runAttempt: 1,
-                workflowName: "CI",
-                status: "completed",
-                conclusion: "cancelled",
-                createdAt: Date(timeIntervalSince1970: 1_893_492_000),
-                startedAt: Date(timeIntervalSince1970: 1_893_492_060),
-                completedAt: Date(timeIntervalSince1970: 1_893_492_120),
-                labels: ["self-hosted", "Linux"],
-                runnerName: "linux 1"
-            ),
-            GitHubWorkflowJob(
-                id: 102,
-                runID: 11,
-                runAttempt: 2,
-                workflowName: "CI",
-                status: "queued",
-                conclusion: nil,
-                createdAt: Date(timeIntervalSince1970: 1_893_492_300),
-                startedAt: Date(timeIntervalSince1970: 1_893_492_300),
-                completedAt: nil,
-                labels: ["self-hosted", "Linux"],
-                runnerName: nil
+            GitHubRunArtifact(
+                id: 90, name: "unit-results", sizeInBytes: 120, expired: false,
+                createdAt: Date(timeIntervalSince1970: 1_893_492_120)
             )
         ])
+        XCTAssertFalse(service.requestedPaths.contains { $0.contains("logs") })
     }
 
     func testRateLimitingIsNotMistakenForAMissingPermission() async throws {
@@ -180,6 +177,47 @@ final class NetworkingGitHubJobHistoryClientTests: XCTestCase {
 }
 
 private extension NetworkingGitHubJobHistoryClientTests {
+    func decodedBuildJob() -> GitHubWorkflowJob {
+        GitHubWorkflowJob(
+            id: 101,
+            runID: 11,
+            runAttempt: 1,
+            workflowName: "CI",
+            status: "completed",
+            conclusion: "cancelled",
+            createdAt: Date(timeIntervalSince1970: 1_893_492_000),
+            startedAt: Date(timeIntervalSince1970: 1_893_492_060),
+            completedAt: Date(timeIntervalSince1970: 1_893_492_120),
+            labels: ["self-hosted", "Linux"],
+            runnerName: "linux 1",
+            name: "build",
+            steps: [
+                GitHubWorkflowStep(
+                    name: "Checkout", number: 1, status: "completed", conclusion: "success",
+                    startedAt: Date(timeIntervalSince1970: 1_893_492_060),
+                    completedAt: Date(timeIntervalSince1970: 1_893_492_070)
+                )
+            ]
+        )
+    }
+
+    func decodedQueuedJob() -> GitHubWorkflowJob {
+        GitHubWorkflowJob(
+            id: 102,
+            runID: 11,
+            runAttempt: 2,
+            workflowName: "CI",
+            status: "queued",
+            conclusion: nil,
+            createdAt: Date(timeIntervalSince1970: 1_893_492_300),
+            startedAt: Date(timeIntervalSince1970: 1_893_492_300),
+            completedAt: nil,
+            labels: ["self-hosted", "Linux"],
+            runnerName: nil,
+            name: "build"
+        )
+    }
+
     func makeClient(_ service: RoutedNetworkingService, privateKey: Data? = nil) throws -> NetworkingGitHubClient {
         NetworkingGitHubClient(
             credentialsStore: HistoryCredentialsStore(privateKey: privateKey),

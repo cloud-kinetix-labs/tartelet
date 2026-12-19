@@ -151,6 +151,8 @@ final class CountingHistoryClient: GitHubJobHistoryClient, @unchecked Sendable {
     var delayNanoseconds: UInt64 = 0
     var repositories = ["example-org/app"]
     var jobs: [GitHubWorkflowJob] = []
+    var artifacts: [Int: [GitHubRunArtifact]] = [:]
+    var artifactZips: [Int: Data] = [:]
 
     func getHistoryAccessToken(runnerScope: GitHubRunnerScope) async throws -> GitHubAppAccessToken {
         calls += 1
@@ -181,6 +183,19 @@ final class CountingHistoryClient: GitHubJobHistoryClient, @unchecked Sendable {
         calls += 1
         let items = jobs.filter { $0.runID == runID }
         return GitHubPage(items: page == 1 ? items : [], totalCount: items.count)
+    }
+
+    func getRunArtifacts(
+        with token: GitHubAppAccessToken, repository: String, runID: Int, page: Int
+    ) async throws -> GitHubPage<GitHubRunArtifact> {
+        calls += 1
+        let items = artifacts[runID] ?? []
+        return GitHubPage(items: page == 1 ? items : [], totalCount: items.count)
+    }
+
+    func downloadArtifact(with token: GitHubAppAccessToken, repository: String, artifactID: Int) async throws -> Data {
+        calls += 1
+        return artifactZips[artifactID] ?? Data()
     }
 }
 

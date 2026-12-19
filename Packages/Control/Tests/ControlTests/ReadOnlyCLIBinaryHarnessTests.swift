@@ -322,7 +322,9 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["allocation", "check"],
         ["tasks"],
         ["tasks", "--all"],
-        ["analytics", "host"]
+        ["analytics", "host"],
+        ["analytics", "steps"],
+        ["analytics", "tests"]
     ]
 
     static let writes: [[String]] = [

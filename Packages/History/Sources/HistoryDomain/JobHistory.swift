@@ -123,6 +123,11 @@ public final class JobHistory {
         ledger.jobs.first { $0.jobID == id }
     }
 
+    /// The ledger analytics reads: stored jobs, lifecycle events and the recording start.
+    public var historyLedger: JobHistoryLedger {
+        ledger
+    }
+
     /// The attempt this runner is executing, or the completed attempt whose window covers `date`.
     public func jobRunning(on runner: String, at date: Date) -> JobRecord? {
         let matches = ledger.jobs.filter { $0.ranHere && $0.runnerName == runner }
