@@ -321,6 +321,8 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["logs", "export"],
         ["allocation", "check"],
         ["analytics", "host"],
+        ["analytics", "steps"],
+        ["analytics", "tests"],
         ["hooks", "list"]
     ]
 

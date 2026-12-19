@@ -85,6 +85,8 @@ enum ControlSchemas {
         "allocation apply": allocationApply,
         "analytics job": analyticsJob,
         "analytics host": analyticsHost,
+        "analytics steps": analyticsSteps,
+        "analytics tests": analyticsTests,
         "hooks list": hooksList,
         "hooks set": hooksSet,
         "hooks remove": hooksRemove,
