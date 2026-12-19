@@ -134,10 +134,14 @@ extension ControlJSONSchema {
         [
             "code": .string(description: "Stable machine-readable error code."),
             "message": .string(),
-            "reasons": .array(.string())
+            "reasons": .array(.string()),
+            "generation": .integer(
+                description: "The plan generation in force when a `--if-generation` write was refused.",
+                minimum: 0
+            )
         ],
         required: ["code", "message"],
-        description: "The error object of a reply whose ok is false."
+        description: "The error object of a reply whose ok is false. A generation conflict includes `generation`."
     )
 
     static let app = object(

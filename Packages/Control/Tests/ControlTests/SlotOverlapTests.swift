@@ -72,6 +72,23 @@ final class SlotOverlapTests: XCTestCase {
         XCTAssertEqual(presets, ["runner-plus-qa", "solo"])
     }
 
+    func testAGuardedWritePreparedAgainstAPlanThatMovedIsRefused() async throws {
+        let rig = try await started()
+        duringTheNextRead(rig) { slots in
+            _ = try? await slots.apply(SlotSplit(pool: 0, vms: ["qa-1"]), dryRun: false)
+        }
+        do {
+            _ = try await rig.world.slots.apply(SlotSplit(pool: 2, vms: []), dryRun: false, ifGeneration: 1)
+            XCTFail("a guarded write must not save over a generation it did not read")
+        } catch let error as SlotError {
+            XCTAssertEqual(error.code, .generationConflict)
+            XCTAssertEqual(error.generation, 2)
+        }
+        let plan = try FileSlotStore(directory: rig.world.slotsFolder).loadPlan()
+        XCTAssertEqual(plan?.generation, 2)
+        XCTAssertEqual(plan?.split, SlotSplit(pool: 0, vms: ["qa-1"]), "the other write stands")
+    }
+
     func testASplitNamingARoleRemovedMeanwhileIsRefused() async throws {
         let rig = try await started()
         let before = try await rig.world.slots.apply(SlotSplit(pool: 2, vms: []), dryRun: false)
