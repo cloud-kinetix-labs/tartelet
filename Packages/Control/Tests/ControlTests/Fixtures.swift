@@ -292,7 +292,7 @@ final class World {
         app: app, settingsStore: settings, pools: pools, manualMachines: manualMachines, jobHistory: history,
         telemetry: telemetry,
         hooks: hooks,
-        hookInbox: hookInbox,
+        hookInbox: { [unowned self] in self.hookInbox },
         readCapacity: { [admission] in try await admission.read(templates: $0) },
         sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, sshProbe: sshProbe, slots: slots, keepAwake: keepAwake,
         loginRestore: loginRestore,

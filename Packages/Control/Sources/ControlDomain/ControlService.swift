@@ -27,7 +27,7 @@ public final class ControlService<Store: SettingsStore> {
     private let jobHistory: JobHistory
     private let telemetry: ResourceTelemetry
     private let hooks: HookTelemetry
-    private let hookInbox: URL
+    private let hookInbox: () -> URL
     private let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
     private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let gitHubCredentialsStore: GitHubCredentialsStore
@@ -51,7 +51,7 @@ public final class ControlService<Store: SettingsStore> {
         jobHistory: JobHistory,
         telemetry: ResourceTelemetry,
         hooks: HookTelemetry,
-        hookInbox: URL,
+        hookInbox: @escaping () -> URL,
         readCapacity: @escaping @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading,
         sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
         gitHubCredentialsStore: GitHubCredentialsStore,

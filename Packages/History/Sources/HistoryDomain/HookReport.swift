@@ -111,10 +111,28 @@ public enum HookReportParser {
     public static let maximumBytes = 64 * 1_024
     public static let maximumKeyLength = 512
     public static let maximumNameLength = 200
+    /// The largest whole number a JSON double holds exactly, so no accepted ID is a rounded one.
+    public static let maximumJobID = (1 << 53) - 1
+    public static let maximumStep = 10_000
+    /// 100 TB. Times the 50,000 reports a ledger keeps, the total still fits an Int.
+    public static let maximumSizeBytes = 100_000_000_000_000
+    /// About 115 days.
+    public static let maximumSeconds = 10_000_000.0
+    public static let maximumTests = 1_000_000_000
 
     static let secretKeys: Set<String> = [
         "token", "password", "secret", "authorization", "privatekey", "private_key",
         "credentials", "apikey", "api_key", "accesstoken", "access_token", "registrationtoken"
+    ]
+
+    /// Token shapes that no cache key or step name has a reason to carry.
+    static let secretValuePatterns = [
+        #"gh[pousr]_[A-Za-z0-9]{30,}"#,
+        #"github_pat_[A-Za-z0-9_]{22,}"#,
+        #"AKIA[0-9A-Z]{16}"#,
+        #"xox[abprs]-[A-Za-z0-9-]{10,}"#,
+        #"-----BEGIN [A-Z ]*PRIVATE KEY-----"#,
+        #"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"#
     ]
 
     public static func parse(_ data: Data, recordedAt: Date) -> Result<ParsedHookReport, HookReportProblem> {
@@ -126,6 +144,9 @@ public enum HookReportParser {
         }
         if let secret = secretKey(in: object) {
             return .failure(.malformed("The report names a secret field (\(secret)) and was refused."))
+        }
+        if let field = secretValueField(in: object) {
+            return .failure(.malformed("The report holds what looks like a secret in \(field) and was refused."))
         }
         guard let kind = string(object["kind"]) else {
             return .failure(.malformed("The report needs kind cache or selective."))
@@ -164,14 +185,14 @@ private extension HookReportParser {
         guard let resultRaw = string(object["result"]), let result = CacheHookResult(rawValue: resultRaw) else {
             return .failure(.malformed("A cache report needs result hit, partial or miss."))
         }
-        guard let sizeBytes = integer(object["sizeBytes"]), sizeBytes >= 0 else {
-            return .failure(.malformed("A cache report needs sizeBytes as a whole number, 0 or more."))
+        guard let sizeBytes = integer(object["sizeBytes"], maximum: maximumSizeBytes), sizeBytes >= 0 else {
+            return .failure(.malformed("A cache report needs sizeBytes as a whole number, 0 to \(maximumSizeBytes)."))
         }
-        guard let restoreSeconds = number(object["restoreSeconds"]), restoreSeconds >= 0 else {
-            return .failure(.malformed("A cache report needs restoreSeconds as a number, 0 or more."))
+        guard let restoreSeconds = seconds(object["restoreSeconds"]) else {
+            return .failure(.malformed("A cache report needs restoreSeconds as a number, 0 to \(Int(maximumSeconds))."))
         }
-        guard let saveSeconds = number(object["saveSeconds"]), saveSeconds >= 0 else {
-            return .failure(.malformed("A cache report needs saveSeconds as a number, 0 or more."))
+        guard let saveSeconds = seconds(object["saveSeconds"]) else {
+            return .failure(.malformed("A cache report needs saveSeconds as a number, 0 to \(Int(maximumSeconds))."))
         }
         guard let persistent = boolean(object["persistent"]) else {
             return .failure(.malformed("A cache report needs persistent as true or false."))
@@ -202,17 +223,17 @@ private extension HookReportParser {
         var testsRun: Int?
         var testsSkipped: Int?
         if outcome == .reduced {
-            guard let run = integer(object["testsRun"]), run >= 0,
-                  let skipped = integer(object["testsSkipped"]), skipped >= 0 else {
-                return .failure(.malformed("A reduced test run needs testsRun and testsSkipped as whole numbers, 0 or more."))
+            guard let run = integer(object["testsRun"], maximum: maximumTests), run >= 0,
+                  let skipped = integer(object["testsSkipped"], maximum: maximumTests), skipped >= 0 else {
+                return .failure(.malformed("A reduced test run needs testsRun and testsSkipped as whole numbers, 0 to \(maximumTests)."))
             }
             testsRun = run
             testsSkipped = skipped
         }
         var saved: Double?
         if object["estimatedSavedSeconds"] != nil {
-            guard let value = number(object["estimatedSavedSeconds"]), value >= 0 else {
-                return .failure(.malformed("estimatedSavedSeconds must be a number, 0 or more."))
+            guard let value = seconds(object["estimatedSavedSeconds"]) else {
+                return .failure(.malformed("estimatedSavedSeconds must be a number, 0 to \(Int(maximumSeconds))."))
             }
             saved = value
         }
@@ -240,12 +261,12 @@ private extension HookReportParser {
 
     static func identity(_ object: [String: Any]) -> Identity? {
         guard let repository = repository(string(object["repository"]) ?? ""),
-              let jobID = integer(object["jobID"]), jobID > 0 else {
+              let jobID = integer(object["jobID"], maximum: maximumJobID), jobID > 0 else {
             return nil
         }
         var step: Int?
         if object["step"] != nil {
-            guard let value = integer(object["step"]), value >= 0 else {
+            guard let value = integer(object["step"], maximum: maximumStep), value >= 0 else {
                 return nil
             }
             step = value
@@ -262,23 +283,35 @@ private extension HookReportParser {
         return nil
     }
 
+    static func secretValueField(in object: [String: Any]) -> String? {
+        for (key, value) in object {
+            guard let text = value as? String else {
+                continue
+            }
+            if secretValuePatterns.contains(where: { text.range(of: $0, options: .regularExpression) != nil }) {
+                return key
+            }
+        }
+        return nil
+    }
+
     static func string(_ value: Any?) -> String? {
         value as? String
     }
 
-    static func integer(_ value: Any?) -> Int? {
-        guard let number = jsonNumber(value) else {
+    /// A whole number no larger than `maximum`. `Int(exactly:)` refuses a double that rounded up to 2^63.
+    static func integer(_ value: Any?, maximum: Int) -> Int? {
+        guard let double = jsonNumber(value)?.doubleValue, let whole = Int(exactly: double), whole <= maximum else {
             return nil
         }
-        let double = number.doubleValue
-        guard double.rounded() == double, double >= Double(Int.min), double <= Double(Int.max) else {
-            return nil
-        }
-        return Int(double)
+        return whole
     }
 
-    static func number(_ value: Any?) -> Double? {
-        jsonNumber(value)?.doubleValue
+    static func seconds(_ value: Any?) -> Double? {
+        guard let double = jsonNumber(value)?.doubleValue, double.isFinite, double >= 0, double <= maximumSeconds else {
+            return nil
+        }
+        return double
     }
 
     static func boolean(_ value: Any?) -> Bool? {

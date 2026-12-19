@@ -12,7 +12,8 @@ struct AnalyticsCommands<Store: SettingsStore> {
     let telemetry: ResourceTelemetry
     let hooks: HookTelemetry
     let settings: Store
-    let inbox: URL
+    /// Read on every use: Tart home can change while the app runs, and guests write where the current one points.
+    let inbox: () -> URL
 
     func handle(_ invocation: ControlInvocation, input: Data = Data()) async -> Data {
         await history.load()
@@ -150,17 +151,14 @@ private extension AnalyticsCommands {
         guard HookOptIn.isEnabled(store: settings) else {
             return
         }
-        for item in HookInbox.reports(in: inbox) {
-            switch HookReportParser.parse(item.data, recordedAt: Date()) {
-            case .failure:
-                HookInbox.remove(item.url)
-            case let .success(parsed):
-                let identity = identity(of: parsed)
-                let job = history.recordedJobs.first { $0.jobID == identity.jobID && $0.repository == identity.repository }
-                if HookOptIn.accepts(repository: identity.repository, template: identity.template, job: job, store: settings) {
-                    hooks.record(parsed)
-                }
-                HookInbox.remove(item.url)
+        HookInbox.drain(inbox()) { data in
+            guard case let .success(parsed) = HookReportParser.parse(data, recordedAt: Date()) else {
+                return
+            }
+            let identity = identity(of: parsed)
+            let job = history.recordedJobs.first { $0.jobID == identity.jobID && $0.repository == identity.repository }
+            if HookOptIn.accepts(repository: identity.repository, template: identity.template, job: job, store: settings) {
+                hooks.record(parsed)
             }
         }
     }

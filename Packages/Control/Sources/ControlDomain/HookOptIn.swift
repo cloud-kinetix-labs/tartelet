@@ -80,37 +80,65 @@ public enum HookInbox {
         tartHome.appending(path: "cache").appending(path: folderName)
     }
 
-    static func reports(in directory: URL) -> [(url: URL, data: Data)] {
-        let manager = FileManager.default
-        guard let items = try? manager.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles]
-        ) else {
-            return []
+    /// Hands each report in the inbox to `receive`, then deletes the file. The share belongs to a guest that runs
+    /// untrusted code, so the folder is opened without following a link, and every file is opened, measured and
+    /// deleted relative to that handle: a link swapped in afterwards cannot point a read or a delete at the host.
+    /// Links, oversized files and unsafe names are deleted unread. Empty files stay, because a guest may still be
+    /// writing them, and folders stay. Neither counts toward the `maximumFiles` read in one pass.
+    static func drain(_ directory: URL, receive: (Data) -> Void) {
+        let folder = open(directory.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard folder >= 0 else {
+            return
         }
-        var found: [(URL, Data)] = []
-        for url in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }).prefix(maximumFiles) {
-            let name = url.lastPathComponent
-            guard isSafeName(name) else {
+        defer { close(folder) }
+        var read = 0
+        for name in entries(of: folder) where !name.hasPrefix(".") {
+            var info = stat()
+            guard fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT != S_IFDIR else {
                 continue
             }
-            let resolved = url.resolvingSymlinksInPath().standardizedFileURL
-            let root = directory.resolvingSymlinksInPath().standardizedFileURL
-            guard resolved.path.hasPrefix(root.path + "/") || resolved.path == root.path else {
+            guard info.st_mode & S_IFMT == S_IFREG, isSafeName(name), info.st_size <= HookReportParser.maximumBytes else {
+                unlinkat(folder, name, 0)
                 continue
             }
-            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                  values.isRegularFile == true,
-                  let size = values.fileSize, size > 0, size <= HookReportParser.maximumBytes,
-                  let data = try? Data(contentsOf: url) else {
+            guard info.st_size > 0, read < maximumFiles else {
                 continue
             }
-            found.append((url, data))
+            read += 1
+            if let data = contents(of: name, in: folder) {
+                receive(data)
+            }
+            unlinkat(folder, name, 0)
         }
-        return found
     }
 
-    static func remove(_ url: URL) {
-        try? FileManager.default.removeItem(at: url)
+    private static func entries(of folder: Int32) -> [String] {
+        guard let stream = fdopendir(dup(folder)) else {
+            return []
+        }
+        defer { closedir(stream) }
+        var names: [String] = []
+        while let entry = readdir(stream) {
+            names.append(withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(NAME_MAX) + 1) { String(cString: $0) }
+            })
+        }
+        return names.sorted()
+    }
+
+    private static func contents(of name: String, in folder: Int32) -> Data? {
+        let file = openat(folder, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard file >= 0 else {
+            return nil
+        }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              let data = try? handle.read(upToCount: HookReportParser.maximumBytes + 1),
+              data.count <= HookReportParser.maximumBytes else {
+            return nil
+        }
+        return data
     }
 
     static func isSafeName(_ name: String) -> Bool {

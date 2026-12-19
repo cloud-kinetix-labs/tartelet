@@ -283,7 +283,9 @@ extension ControlSchemas {
         description: "A cache report has kind cache, repository, jobID, key, result hit|partial|miss, sizeBytes, "
             + "restoreSeconds, saveSeconds and persistent. A selective-execution report has kind selective, repository, "
             + "jobID and outcome skipped|reduced; reduced also needs testsRun and testsSkipped. Optional: step, stepName, "
-            + "template, estimatedSavedSeconds. Secret-named fields are refused. Unknown fields are dropped.",
+            + "template, estimatedSavedSeconds. Limits: jobID up to 2^53-1, step up to 10000, sizeBytes up to 100 TB, seconds "
+            + "up to 10000000, testsRun and testsSkipped up to 1000000000. Secret-named fields and string values that look "
+            + "like a token are refused. Unknown fields are dropped.",
         oneOf: [
             .object(
                 [

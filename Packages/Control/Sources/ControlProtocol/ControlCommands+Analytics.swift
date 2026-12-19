@@ -104,8 +104,11 @@ public extension ControlCommands {
                 + "A cache report needs kind cache, repository, jobID, key, result hit|partial|miss, sizeBytes, restoreSeconds, "
                 + "saveSeconds and persistent, and may name step, stepName and template. A selective-execution report needs "
                 + "kind selective, repository, jobID and outcome skipped|reduced; reduced also needs testsRun and testsSkipped; "
-                + "estimatedSavedSeconds is optional. Unknown fields are dropped. Secret-named fields, invalid JSON and missing "
-                + "required fields exit 2 with malformedReport and store nothing. The report is never executed and cannot write "
+                + "estimatedSavedSeconds is optional. Unknown fields are dropped. Numbers have limits: jobID up to 2^53-1, "
+                + "step up to 10000, sizeBytes up to 100 TB, seconds up to 10000000, testsRun and testsSkipped up to 1000000000. "
+                + "Secret-named fields, string values that look like a token or private key, numbers beyond those limits, invalid "
+                + "JSON and missing required fields exit 2 with malformedReport and store nothing. The report is never executed "
+                + "and cannot write "
                 + "outside the analytics store. Workflows may also drop the same JSON as a `.json` file in the cache share folder "
                 + "`tartelet-hooks`. A rejected report does not change the job.",
             writes: true,
