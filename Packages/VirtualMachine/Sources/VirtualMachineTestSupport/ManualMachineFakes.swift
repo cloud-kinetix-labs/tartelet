@@ -137,6 +137,34 @@ public final class FakeManualHost: ManualMachineHost {
             ? GuestCommandResult(exitCode: execResult.exitCode, stdout: String(decoding: command.standardInput, as: UTF8.self))
             : execResult
     }
+
+    /// Addresses by machine name. A running machine with no entry has no address yet.
+    public var ipAddresses: [String: String] = [:]
+
+    public func ipAddress(of id: ManualMachineID) async throws -> String {
+        guard let address = ipAddresses[id.name], !address.isEmpty else {
+            throw ManualMachineError.unavailable("Tart has no IP address for \(id.name)")
+        }
+        return address
+    }
+}
+
+/// Records the last SSH probe. The password is kept only so a test can see the login was used; replies never include it.
+public final class FakeGuestSSHProbe: GuestSSHProbe, @unchecked Sendable {
+    public var answers = true
+    public private(set) var lastHost: String?
+    public private(set) var lastUsername: String?
+    public private(set) var probes = 0
+
+    public init() {}
+
+    public func answers(host: String, username: String, password: String) async -> Bool {
+        probes += 1
+        lastHost = host
+        lastUsername = username
+        _ = password
+        return answers
+    }
 }
 
 /// One command a test's Tart ran in a guest.

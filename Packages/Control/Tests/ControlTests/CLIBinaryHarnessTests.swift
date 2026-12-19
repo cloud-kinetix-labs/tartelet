@@ -162,6 +162,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["vm", "list"],
             ["vm", "start", "ci-mac"],
             ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
+            ["vm", "ip", "ci-mac"],
+            ["vm", "wait", "ci-mac", "--timeout", "1"],
             ["vm", "stop", "ci-mac"],
             ["vm", "add", "desk"],
             ["vm", "copy", "base", "--as", "cli-copy"],
@@ -203,6 +205,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         rig.stopServer()
         for arguments in [
             ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
+            ["vm", "ip", "ci-mac"], ["vm", "wait", "ci-mac"],
             ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
             ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"],
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
@@ -313,8 +316,13 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
         rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
         rig.world.host.running.append(ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac"))
+        rig.world.host.ipAddresses["ci-mac"] = "192.168.64.21"
         try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], command: "vm exec")
         try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], command: "vm exec")
+        try await check(["vm", "ip", "ci-mac"], command: "vm ip")
+        try await check(["vm", "ip", "no-such-vm"], command: "vm ip")
+        try await check(["vm", "wait", "ci-mac", "--timeout", "1"], command: "vm wait")
+        try await check(["vm", "wait", "no-such-vm", "--timeout", "1"], command: "vm wait")
 
         let completion = try await harness.run(["completion", "zsh"])
         XCTAssertEqual(completion.exit, 0)
@@ -367,6 +375,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         rig.world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
         rig.world.settings[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
         rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["desk"] = .stopped
+        rig.world.host.ipAddresses["ci-mac"] = "192.168.64.21"
         rig.world.host.otherGuests = [
             RunningGuest(
                 vmDirectory: "process 1", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30), displayName: "Desk"
@@ -394,6 +403,10 @@ private enum CLIBinaryHarnessCatalog {
         (["vm", "start", "no-such-vm"], "vm start"),
         (["vm", "stop", "ci-mac"], "vm stop"),
         (["vm", "stop", "no-such-vm"], "vm stop"),
+        (["vm", "ip", "ci-mac"], "vm ip"),
+        (["vm", "ip", "ci-mac", "--wait", "soon"], "vm ip"),
+        (["vm", "wait", "ci-mac", "--timeout", "0"], "vm wait"),
+        (["vm", "wait", "ci-mac", "--timeout", "soon"], "vm wait"),
         (["vm", "add", "desk"], "vm add"),
         (["vm", "add", "no-such-machine"], "vm add"),
         (["vm", "copy", "base", "--as", "schema-copy"], "vm copy"),
@@ -454,7 +467,7 @@ private enum CLIBinaryHarnessCatalog {
     static let listedCommands: Set<String> = [
         "status", "pool start", "pool stop", "pool drain", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
         "completion",
-        "vm exec", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher", "images list",
+        "vm exec", "vm ip", "vm wait", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher", "images list",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
         "settings get", "settings set",

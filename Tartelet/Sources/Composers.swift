@@ -174,6 +174,7 @@ enum Composers {
         readCapacity: { try await admission.read(templates: $0) },
         sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
         gitHubCredentialsStore: gitHubCredentialsStore,
+        sshProbe: AppGuestSSHProbe(client: CitadelSSHClient(logger: logger(subsystem: "GuestSSH"))),
         slots: slotController,
         keepAwake: keepAwake,
         answeringProcess: answeringProcess,

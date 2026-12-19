@@ -11,8 +11,8 @@ import VirtualMachineDomain
 /// (an immediate stop that deletes clones), `vm add`, `vm copy`, `vm remove`, `vm protect` and `vm launcher`, which
 /// change the same manual VM list the Settings window edits, `settings set`, which saves the Settings window's store,
 /// `auth set` and `auth clear`, which write the same Keychain stores the Settings window uses, and the slots writes,
-/// which change only the Slots folder.
-/// `vm list`, `vm exec`, the VM writes and every slots command run the same discovery the Settings window runs, which can
+/// which change only the Slots folder. `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
+/// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list` reads the same libraries and saves nothing.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
@@ -24,6 +24,7 @@ public final class ControlService<Store: SettingsStore> {
     private let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
     private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let gitHubCredentialsStore: GitHubCredentialsStore
+    private let sshProbe: GuestSSHProbe
     private let slots: SlotController?
     private let keepAwake: KeepAwakeController?
     private let answeringProcess: AnsweringProcess
@@ -40,6 +41,7 @@ public final class ControlService<Store: SettingsStore> {
         readCapacity: @escaping @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading,
         sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
         gitHubCredentialsStore: GitHubCredentialsStore,
+        sshProbe: GuestSSHProbe,
         slots: SlotController? = nil,
         keepAwake: KeepAwakeController? = nil,
         answeringProcess: AnsweringProcess = .menuBar,
@@ -55,6 +57,7 @@ public final class ControlService<Store: SettingsStore> {
         self.readCapacity = readCapacity
         self.sshCredentialsStores = sshCredentialsStores
         self.gitHubCredentialsStore = gitHubCredentialsStore
+        self.sshProbe = sshProbe
         self.slots = slots
         self.keepAwake = keepAwake
         self.answeringProcess = answeringProcess
@@ -102,6 +105,14 @@ public final class ControlService<Store: SettingsStore> {
             return await change(invocation.arguments[0], starting: false)
         case ["vm", "exec"]:
             return await exec(invocation, input: request.standardInput)
+        case ["vm", "ip"]:
+            return await GuestCommands(
+                manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, sshProbe: sshProbe, app: app
+            ).ip(invocation)
+        case ["vm", "wait"]:
+            return await GuestCommands(
+                manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, sshProbe: sshProbe, app: app
+            ).wait(invocation)
         case ["vm", "add"], ["vm", "copy"], ["vm", "remove"], ["vm", "protect"], ["vm", "launcher"]:
             return await VMCommands(manualMachines: manualMachines, settingsStore: settingsStore, slots: slots, app: app)
                 .handle(invocation)
