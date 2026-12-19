@@ -255,7 +255,7 @@ struct MachineChangeProjection: Encodable {
     var state: String
 }
 
-/// A command that ran in a guest. The command's own exit code is the reply's, so a caller sees it as this command's.
+/// A command that ran in a guest. The envelope exit is 0; the guest's own exit code is `exitCode`.
 struct GuestCommandProjection: Encodable {
     var vm: String
     var exitCode: Int32

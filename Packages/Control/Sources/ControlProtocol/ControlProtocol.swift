@@ -137,14 +137,6 @@ public struct ControlReply<Result: Encodable>: Encodable {
         self.result = result
     }
 
-    /// A success that ends with an exit code of its own, such as a command that ran in a guest and failed there.
-    public init(app: ControlAppInfo?, exit: Int32, result: Result) {
-        ok = true
-        self.exit = exit
-        self.app = app
-        self.result = result
-    }
-
     enum CodingKeys: String, CodingKey {
         case ok, exit, app, result, error
     }
