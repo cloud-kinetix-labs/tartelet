@@ -28,6 +28,7 @@ public final class ControlService<Store: SettingsStore> {
     private let telemetry: ResourceTelemetry
     private let fleet: FleetRepository
     private let fleetSource: FleetSnapshotSource
+    private let hostID: String
     private let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
     private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let gitHubCredentialsStore: GitHubCredentialsStore
@@ -52,6 +53,7 @@ public final class ControlService<Store: SettingsStore> {
         telemetry: ResourceTelemetry,
         fleet: FleetRepository? = nil,
         fleetSource: FleetSnapshotSource = LocalOnlyFleetSource(),
+        hostID: String = UUID().uuidString,
         readCapacity: @escaping @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading,
         sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
         gitHubCredentialsStore: GitHubCredentialsStore,
@@ -75,6 +77,7 @@ public final class ControlService<Store: SettingsStore> {
         self.telemetry = telemetry
         self.fleet = fleet ?? FleetRepository(store: MemoryFleetStore())
         self.fleetSource = fleetSource
+        self.hostID = hostID
         self.readCapacity = readCapacity
         self.sshCredentialsStores = sshCredentialsStores
         self.gitHubCredentialsStore = gitHubCredentialsStore
@@ -156,7 +159,7 @@ public final class ControlService<Store: SettingsStore> {
         case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"],
              ["analytics", "snapshot"], ["analytics", "fleet"]:
             return await AnalyticsCommands(
-                app: app, history: jobHistory, telemetry: telemetry, fleet: fleet, fleetSource: fleetSource
+                app: app, history: jobHistory, telemetry: telemetry, fleet: fleet, fleetSource: fleetSource, hostID: hostID
             ).handle(invocation)
         case ["settings", "get"], ["settings", "set"]:
             return settings(invocation)

@@ -10,6 +10,7 @@ struct AnalyticsCommands {
     let telemetry: ResourceTelemetry
     let fleet: FleetRepository
     let fleetSource: FleetSnapshotSource
+    let hostID: String
 
     func handle(_ invocation: ControlInvocation) async -> Data {
         await history.load()
@@ -115,6 +116,7 @@ private extension AnalyticsCommands {
     func currentSnapshot() -> AnalyticsSnapshot {
         AnalyticsSnapshot.make(
             host: telemetry.host,
+            hostID: hostID,
             jobs: history.recordedJobs,
             telemetry: telemetry.snapshot(),
             exportedAt: Date()
@@ -133,22 +135,21 @@ private extension AnalyticsCommands {
             )
         }
         await fleet.load()
-        let local = currentSnapshot()
-        await fleet.importSnapshot(local, named: FleetLedger.thisMac)
+        defer { fleet.acknowledgeStorageProblem() }
         switch await fleetSource.configuredHosts() {
         case let .failure(.hostsFile(message)):
             return ControlJSON.failure(.usage, code: "hostsFile", message: message, app: app)
         case let .failure(other):
             return ControlJSON.failure(.internalError, code: "internal", message: "\(other)", app: app)
         case let .success(hosts):
-            await importHosts(hosts, thisMac: local.host)
+            await importHosts(hosts, local: currentSnapshot())
         }
         let report = FleetAnalytics.report(ledger: fleet.snapshot(), groupBy: groupBy, now: Date())
         return reply(FleetProjection(report, storageProblem: fleet.storageProblem))
     }
 
     /// Asks every listed Mac at once, then keeps exactly the listed ones. A listed name that answers as this Mac is dropped.
-    func importHosts(_ hosts: [FleetHost], thisMac: String) async {
+    func importHosts(_ hosts: [FleetHost], local: AnalyticsSnapshot) async {
         let source = fleetSource
         let answers = await withTaskGroup(of: (Int, FleetFetch).self) { group in
             for (index, host) in hosts.enumerated() {
@@ -162,21 +163,32 @@ private extension AnalyticsCommands {
         }
         let others = answers.filter { answer in
             if case let .snapshot(snapshot) = answer.fetch {
-                return snapshot.host != thisMac
+                return !Self.isThisMac(snapshot, local: local)
             }
             return true
         }
-        await fleet.retainHosts(named: Set(others.map(\.host.name) + [FleetLedger.thisMac]))
-        for (host, fetch) in others {
-            switch fetch {
-            case let .snapshot(snapshot):
-                await fleet.importSnapshot(snapshot, named: host.name)
-            case .nonLocal:
-                await fleet.markNonLocal(host.name)
-            case .unreachable, .hostsFile:
-                await fleet.markUnreachable(host.name)
+        await fleet.apply { ledger, now in
+            ledger.importSnapshot(local, named: FleetLedger.thisMac, reachable: true, now: now)
+            ledger.retainHosts(named: Set(others.map(\.host.name) + [FleetLedger.thisMac]))
+            for (host, fetch) in others {
+                switch fetch {
+                case let .snapshot(snapshot):
+                    ledger.importSnapshot(snapshot, named: host.name, reachable: true, now: now)
+                case .nonLocal:
+                    ledger.markNonLocal(host.name)
+                case .unreachable, .hostsFile:
+                    ledger.markUnreachable(host.name)
+                }
             }
         }
+    }
+
+    /// Two Macs can share a localized name. Prefer the stable identifier when both snapshots have one.
+    static func isThisMac(_ snapshot: AnalyticsSnapshot, local: AnalyticsSnapshot) -> Bool {
+        if let remote = snapshot.hostID, let mine = local.hostID {
+            return remote == mine
+        }
+        return snapshot.host == local.host
     }
 
     func reply(_ result: some Encodable) -> Data {
@@ -469,6 +481,7 @@ struct TestAnalyticsProjection: Encodable {
 struct SnapshotProjection: Encodable {
     var schema: Int
     var host: String
+    var hostID: String
     var exportedAt: Date
     var coverage: Coverage
     var jobs: [Job]
@@ -517,6 +530,7 @@ struct SnapshotProjection: Encodable {
     init(_ snapshot: AnalyticsSnapshot) {
         schema = snapshot.schema
         host = snapshot.host
+        hostID = snapshot.hostID ?? ""
         exportedAt = snapshot.exportedAt
         coverage = Coverage(
             from: JSONMetric(value: snapshot.coverage.from),

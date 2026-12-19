@@ -10,6 +10,7 @@ public final class FleetRepository {
     @ObservationIgnored private var ledger = FleetLedger()
     @ObservationIgnored private var isLoaded = false
     @ObservationIgnored private var loading: Task<Void, Never>?
+    @ObservationIgnored private var readProblemAcknowledged = false
     private let store: FleetStore
     private let now: () -> Date
 
@@ -32,9 +33,23 @@ public final class FleetRepository {
     }
 
     public func importSnapshot(_ snapshot: AnalyticsSnapshot, named name: String) async {
+        await apply { ledger, now in
+            ledger.importSnapshot(snapshot, named: name, reachable: true, now: now)
+        }
+    }
+
+    /// Applies several ledger changes and writes the store once.
+    public func apply(_ change: (inout FleetLedger, Date) -> Void) async {
         await load()
-        ledger.importSnapshot(snapshot, named: name, reachable: true, now: now())
+        change(&ledger, now())
         await persist()
+    }
+
+    /// Lets a later successful save clear a read failure that a reply has already reported.
+    public func acknowledgeStorageProblem() {
+        if storageProblem?.hasPrefix("Saved fleet snapshots could not be read") == true {
+            readProblemAcknowledged = true
+        }
     }
 
     public func retainHosts(named names: Set<String>) async {
@@ -87,6 +102,7 @@ private extension FleetRepository {
             storageProblem = nil
         } catch {
             storageProblem = "Saved fleet snapshots could not be read: \(error.localizedDescription)"
+            readProblemAcknowledged = false
         }
         isLoaded = true
     }
@@ -99,6 +115,10 @@ private extension FleetRepository {
             try await store.save(ledger)
             if storageProblem?.hasPrefix("Fleet snapshots could not be saved") == true {
                 storageProblem = nil
+            } else if readProblemAcknowledged,
+                      storageProblem?.hasPrefix("Saved fleet snapshots could not be read") == true {
+                storageProblem = nil
+                readProblemAcknowledged = false
             }
         } catch {
             storageProblem = "Fleet snapshots could not be saved: \(error.localizedDescription)"

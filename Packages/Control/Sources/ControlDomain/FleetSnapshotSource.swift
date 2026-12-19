@@ -86,6 +86,9 @@ public final class SSHFleetSnapshotSource: FleetSnapshotSource, @unchecked Senda
         if outcome.timedOut {
             return .unreachable("no answer within \(Int(deadline)) seconds")
         }
+        if outcome.truncated {
+            return .unreachable("the snapshot was too large")
+        }
         let lastLine = String(bytes: outcome.stdout, encoding: .utf8)?.split(separator: "\n").last
         guard let line = lastLine,
               let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],

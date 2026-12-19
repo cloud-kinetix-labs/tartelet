@@ -11,6 +11,8 @@ public enum FleetRetention {
 public struct AnalyticsSnapshot: Codable, Equatable, Sendable {
     public var schema: Int
     public var host: String
+    /// Stable identity of this Mac, so two Macs that share a localized name stay distinct.
+    public var hostID: String?
     public var exportedAt: Date
     public var coverage: SnapshotCoverage
     public var jobs: [SnapshotJob]
@@ -19,6 +21,7 @@ public struct AnalyticsSnapshot: Codable, Equatable, Sendable {
     public init(
         schema: Int = FleetRetention.snapshotSchema,
         host: String,
+        hostID: String? = nil,
         exportedAt: Date,
         coverage: SnapshotCoverage,
         jobs: [SnapshotJob],
@@ -26,6 +29,7 @@ public struct AnalyticsSnapshot: Codable, Equatable, Sendable {
     ) {
         self.schema = schema
         self.host = host
+        self.hostID = hostID
         self.exportedAt = exportedAt
         self.coverage = coverage
         self.jobs = jobs
@@ -35,6 +39,7 @@ public struct AnalyticsSnapshot: Codable, Equatable, Sendable {
     /// Builds a snapshot from this host's job history and telemetry. Jobs that ran elsewhere are left out.
     public static func make(
         host: String,
+        hostID: String,
         jobs: [JobRecord],
         telemetry: TelemetryLedger,
         exportedAt: Date
@@ -49,6 +54,7 @@ public struct AnalyticsSnapshot: Codable, Equatable, Sendable {
         } + telemetry.hostSamples.map(\.date)
         return Self(
             host: host,
+            hostID: hostID,
             exportedAt: exportedAt,
             coverage: SnapshotCoverage(
                 from: dates.min(),

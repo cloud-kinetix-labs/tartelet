@@ -14,12 +14,18 @@ import XCTest
 
 let gib: UInt64 = 1 << 30
 
-/// A fleet store in memory whose saves can be made to fail.
+/// A fleet store in memory whose loads and saves can be made to fail.
 final class FlakyFleetStore: FleetStore, @unchecked Sendable {
     var ledger: FleetLedger?
+    var loadFails = false
     var saveFails = false
 
-    func load() async throws -> FleetLedger? { ledger }
+    func load() async throws -> FleetLedger? {
+        if loadFails {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        return ledger
+    }
 
     func save(_ ledger: FleetLedger) async throws {
         if saveFails {
@@ -270,6 +276,7 @@ final class World {
     let sampler = FakeResourceSampler()
     let historyDirectory: URL?
     let hostName: String
+    let hostID: String
     var telemetryInterval: TimeInterval = 0.05
     let opsFolder: URL
     let logsFolder: URL
@@ -320,6 +327,7 @@ final class World {
         telemetry: telemetry,
         fleet: fleet,
         fleetSource: fleetSource,
+        hostID: hostID,
         readCapacity: { [admission] in try await admission.read(templates: $0) },
         sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, sshProbe: sshProbe, slots: slots, keepAwake: keepAwake,
         loginRestore: loginRestore,
@@ -331,7 +339,8 @@ final class World {
 
     init(
         opsFolder: URL? = nil, eventRetention: Int = ControlCommands.eventRetention, historyDirectory: URL? = nil,
-        hostName: String = "Example Mac"
+        hostName: String = "Example Mac",
+        hostID: String = UUID().uuidString
     ) {
         defaults = UserDefaults(suiteName: suiteName)!
         settings = AppStorageSettingsStore(userDefaults: defaults)
@@ -339,6 +348,7 @@ final class World {
         ownsOpsFolder = opsFolder == nil
         self.historyDirectory = historyDirectory
         self.hostName = hostName
+        self.hostID = hostID
         let hostsFile = FileManager.default.temporaryDirectory.appending(path: "ControlTests-hosts-\(UUID().uuidString).json")
         try? Data(#"{"hosts":{}}"#.utf8).write(to: hostsFile)
         fleetHostsBox = URLBox(hostsFile)

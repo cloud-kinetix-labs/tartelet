@@ -65,7 +65,7 @@ public struct FleetLedger: Codable, Equatable, Sendable {
         }
     }
 
-    /// Combined hourly readings, one per host and hour. A Mac that two snapshots describe counts once, from the fuller one.
+    /// Combined hourly readings, one per Mac and hour. A Mac that two snapshots describe counts once, from the fuller one.
     public func hostHours() -> [SnapshotHostHour] {
         struct Slot: Hashable {
             var host: String
@@ -74,7 +74,7 @@ public struct FleetLedger: Codable, Equatable, Sendable {
         var chosen: [Slot: SnapshotHostHour] = [:]
         for stored in hosts.values.sorted(by: { $0.name < $1.name }) {
             for hour in stored.snapshot?.hostHours ?? [] {
-                let slot = Slot(host: hour.host, hourStart: hour.hourStart)
+                let slot = Slot(host: stored.snapshot?.hostID ?? hour.host, hourStart: hour.hourStart)
                 if let existing = chosen[slot], existing.sampleCount >= hour.sampleCount {
                     continue
                 }

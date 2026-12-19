@@ -250,12 +250,13 @@ extension ControlSchemas {
         [
             "schema": .integer(minimum: 1),
             "host": .string(),
+            "hostID": .string(),
             "exportedAt": .string(),
             "coverage": snapshotCoverage,
             "jobs": .array(snapshotJob),
             "hostHours": .array(snapshotHour)
         ],
-        required: ["schema", "host", "exportedAt", "coverage", "jobs", "hostHours"]
+        required: ["schema", "host", "hostID", "exportedAt", "coverage", "jobs", "hostHours"]
     )
 
     static let fleetHost = ControlJSONSchema.object(
