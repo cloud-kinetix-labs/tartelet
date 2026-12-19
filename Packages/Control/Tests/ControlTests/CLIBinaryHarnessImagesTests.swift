@@ -28,22 +28,10 @@ final class CLIBinaryHarnessImagesTests: XCTestCase {
         XCTAssertEqual(reply.exit, 0, reply.stdoutText)
         XCTAssertEqual(reply.json["ok"] as? Bool, true)
         XCTAssertEqual(rig.world.manualStore.saves, saves, "images list does not add machines to the manual VM list")
-
-        let schema = try await run(harness, ["schema"])
-        let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
-        let command = try XCTUnwrap(commands.first { ($0["words"] as? [String]) == ["images", "list"] })
-        let resultSchema = try XCTUnwrap(command["resultSchema"] as? [String: Any])
-        ControlJSONSchemaCheck.assertValid(reply.result, schema: resultSchema)
+        try await assertMatchesResultSchema(harness, reply)
 
         XCTAssertEqual(reply.result["selectedLibrary"] as? String, rig.world.selectedLibrary)
-        let machines = try XCTUnwrap(reply.result["machines"] as? [[String: Any]])
-        var byName: [String: [String: Any]] = [:]
-        for machine in machines {
-            guard let name = machine["name"] as? String else {
-                continue
-            }
-            byName[name] = machine
-        }
+        let byName = try machinesByName(reply)
 
         let macTemplate = try XCTUnwrap(byName["mac-template"])
         XCTAssertEqual(macTemplate["library"] as? String, rig.world.selectedLibrary)
@@ -171,6 +159,28 @@ final class CLIBinaryHarnessImagesTests: XCTestCase {
         let reply = try await harness.run(arguments)
         CLIEnvelope.assertValid(reply, file: file, line: line)
         return reply
+    }
+
+    private func machinesByName(_ reply: CLIBinaryHarness.Reply) throws -> [String: [String: Any]] {
+        let machines = try XCTUnwrap(reply.result["machines"] as? [[String: Any]])
+        var byName: [String: [String: Any]] = [:]
+        for machine in machines {
+            guard let name = machine["name"] as? String else {
+                continue
+            }
+            byName[name] = machine
+        }
+        return byName
+    }
+
+    private func assertMatchesResultSchema(
+        _ harness: CLIBinaryHarness, _ reply: CLIBinaryHarness.Reply
+    ) async throws {
+        let schema = try await run(harness, ["schema"])
+        let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
+        let command = try XCTUnwrap(commands.first { ($0["words"] as? [String]) == ["images", "list"] })
+        let resultSchema = try XCTUnwrap(command["resultSchema"] as? [String: Any])
+        ControlJSONSchemaCheck.assertValid(reply.result, schema: resultSchema)
     }
 
     private func prepareWorld(_ rig: SlotRig) async throws {
