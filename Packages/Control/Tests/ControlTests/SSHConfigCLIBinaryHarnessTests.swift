@@ -209,6 +209,53 @@ final class SSHConfigCLIBinaryHarnessTests: XCTestCase {
         )
     }
 
+    func testInstallAndUninstallEditTheFileASymlinkedUserConfigPointsAtAndKeepTheLink() async throws {
+        let (rig, harness) = try await started()
+        let dotfiles = rig.world.sshFolder.appending(path: "dotfiles")
+        try FileManager.default.createDirectory(at: dotfiles, withIntermediateDirectories: true)
+        let target = dotfiles.appending(path: "config")
+        let original = "Host keep-me\n  User alice\n"
+        try original.write(to: target, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: rig.world.userSSHConfig, withDestinationURL: target)
+
+        let installed = try await run(harness, ["ssh-config", "--install"])
+        XCTAssertEqual(installed.exit, 0, installed.stdoutText)
+        let include = try XCTUnwrap(installed.result["include"] as? String)
+        XCTAssertEqual(
+            try FileManager.default.destinationOfSymbolicLink(atPath: rig.world.userSSHConfig.path), target.path,
+            "install keeps the user's SSH configuration a link"
+        )
+        XCTAssertTrue(try contents(of: target).contains(include), "the include lands in the file the link points at")
+        XCTAssertTrue(try contents(of: target).contains("Host keep-me"))
+
+        let removed = try await run(harness, ["ssh-config", "--uninstall"])
+        XCTAssertEqual(removed.exit, 0, removed.stdoutText)
+        XCTAssertEqual(
+            try FileManager.default.destinationOfSymbolicLink(atPath: rig.world.userSSHConfig.path), target.path,
+            "uninstall keeps the link too"
+        )
+        XCTAssertEqual(try contents(of: target), original, "the rest of the file is unchanged")
+    }
+
+    func testUninstallStripsTheIncludeFromAnEmptyFileASymlinkedUserConfigPointsAt() async throws {
+        let (rig, harness) = try await started()
+        let dotfiles = rig.world.sshFolder.appending(path: "dotfiles")
+        try FileManager.default.createDirectory(at: dotfiles, withIntermediateDirectories: true)
+        let target = dotfiles.appending(path: "config")
+        try Data().write(to: target)
+        try FileManager.default.createSymbolicLink(at: rig.world.userSSHConfig, withDestinationURL: target)
+
+        let installed = try await run(harness, ["ssh-config", "--install"])
+        XCTAssertEqual(installed.exit, 0, installed.stdoutText)
+        let include = try XCTUnwrap(installed.result["include"] as? String)
+        XCTAssertTrue(try contents(of: target).contains(include))
+
+        let removed = try await run(harness, ["ssh-config", "--uninstall"])
+        XCTAssertEqual(removed.exit, 0, removed.stdoutText)
+        XCTAssertEqual(try contents(of: target), "", "the include is gone from the file, and the file stays")
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: rig.world.userSSHConfig.path), target.path)
+    }
+
     func testPasswordsAreNeverWrittenToSSHConfiguration() async throws {
         let (rig, harness) = try await started()
         markRunning(rig, "ci-mac", ip: "192.168.64.21")

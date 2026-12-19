@@ -192,7 +192,7 @@ private extension SSHConfigCommands {
         }
         if kept.allSatisfy(\.isEmpty) {
             let backup = (try? read(files.backup)) ?? ""
-            if backup.isEmpty {
+            if backup.isEmpty, !Self.isSymbolicLink(files.userConfig) {
                 try FileManager.default.removeItem(at: files.userConfig)
                 return UninstallResult(userConfig: userPath, uninstalled: true)
             }
@@ -232,15 +232,31 @@ private extension SSHConfigCommands {
         }
     }
 
+    /// An atomic write renames a new file over its path, which would turn a symbolic link into a plain file, so the write
+    /// goes to the file the link points at and the link stays.
     func write(_ text: String, to url: URL, permissions: Int) throws {
-        let folder = url.deletingLastPathComponent()
+        let target = Self.resolvingLinks(url)
+        let folder = target.deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try text.write(to: url, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path(percentEncoded: false))
+            try text.write(to: target, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: target.path(percentEncoded: false))
         } catch {
             throw SSHConfigStoreError("The SSH configuration at \(url.path(percentEncoded: false)) could not be written.")
         }
+    }
+
+    static func isSymbolicLink(_ url: URL) -> Bool {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path(percentEncoded: false))) != nil
+    }
+
+    static func resolvingLinks(_ url: URL) -> URL {
+        var current = url
+        for _ in 0 ..< 16 where isSymbolicLink(current) {
+            let destination = (try? FileManager.default.destinationOfSymbolicLink(atPath: current.path(percentEncoded: false))) ?? ""
+            current = URL(fileURLWithPath: destination, relativeTo: current.deletingLastPathComponent()).standardizedFileURL
+        }
+        return current
     }
 
     func existingMode(of url: URL) -> Int? {
