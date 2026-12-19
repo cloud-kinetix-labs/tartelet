@@ -3,11 +3,13 @@ import Foundation
 import SettingsDomain
 import VirtualMachineDomain
 
-/// `tartelet vm add|copy|remove|protect|launcher`: the same ManualMachines calls the Settings window uses.
+/// `tartelet vm add|copy|remove|protect|launcher|prune`: the same ManualMachines calls the Settings window uses,
+/// and leftover runner clones the fleets no longer own.
 @MainActor
 struct VMCommands<Store: SettingsStore> {
     let manualMachines: ManualMachines
     let settingsStore: Store
+    let pools: VirtualMachinePools
     let slots: SlotController?
     let app: ControlAppInfo
 
@@ -35,6 +37,8 @@ struct VMCommands<Store: SettingsStore> {
                 return try protect(invocation, dryRun: dryRun)
             case ["vm", "launcher"]:
                 return try await launcher(invocation, dryRun: dryRun)
+            case ["vm", "prune"]:
+                return try await prune(dryRun: dryRun)
             default:
                 return ControlJSON.failure(.usage, code: "usage", message: "\(invocation.command.name) is not answered by this app", app: app)
             }
@@ -203,6 +207,82 @@ private extension VMCommands {
         return reply(ProtectProjection(name: name, protected: dryRun ? wanted : manualMachines.isProtected(name), dryRun: dryRun))
     }
 
+    func prune(dryRun: Bool) async throws -> Data {
+        let templates = poolTemplatesByPool()
+        let roles: [ManualMachineID]
+        do {
+            roles = try slots?.taggedRoles() ?? []
+        } catch let error as SlotError {
+            return failure(.internalError, code: error.code.rawValue, message: error.message)
+        } catch {
+            return failure(.internalError, code: "internal", message: error.localizedDescription)
+        }
+        let orphans: [OrphanedRunnerClone]
+        do {
+            orphans = try await manualMachines.orphanedRunnerClones(
+                templates: templates,
+                ownedCloneNames: ownedCloneNames(),
+                roleNames: Set(roles.map(\.name))
+            )
+        } catch ManualMachineError.tartMissing {
+            return failure(.refused, code: "tartMissing", message: "Tart could not be found")
+        } catch let ManualMachineError.libraryUnavailable(library) {
+            return failure(.refused, code: "libraryUnavailable", message: "The Tart library \(library) could not be read")
+        } catch {
+            return failure(.refused, code: "unavailable", message: error.localizedDescription)
+        }
+        if dryRun {
+            return reply(PruneProjection(dryRun: true, orphans: orphans, deleted: [], failed: []))
+        }
+        var deleted: [OrphanedRunnerClone] = []
+        var failed: [FailedClone] = []
+        for orphan in orphans {
+            let stillOwned = ownedCloneNames()
+            let stillOrphaned: [OrphanedRunnerClone]
+            do {
+                stillOrphaned = try await manualMachines.orphanedRunnerClones(
+                    templates: templates,
+                    ownedCloneNames: stillOwned,
+                    roleNames: Set(roles.map(\.name))
+                )
+            } catch {
+                failed.append(FailedClone(orphan, message: error.localizedDescription))
+                continue
+            }
+            guard stillOrphaned.contains(where: { $0.name == orphan.name }) else {
+                continue
+            }
+            do {
+                try await manualMachines.deleteOrphanedClone(named: orphan.name)
+                deleted.append(orphan)
+            } catch {
+                failed.append(FailedClone(orphan, message: error.localizedDescription))
+            }
+        }
+        if !failed.isEmpty {
+            let names = failed.map(\.name).joined(separator: ", ")
+            return ControlJSON.failure(
+                .refused, code: "deleteFailed",
+                message: "Could not delete orphaned runner clone \(names).",
+                reasons: failed.map { "\($0.name): \($0.message)" },
+                app: app
+            )
+        }
+        return reply(PruneProjection(dryRun: false, orphans: orphans, deleted: deleted, failed: []))
+    }
+
+    func ownedCloneNames() -> Set<String> {
+        RunnerPool.allCases.reduce(into: Set<String>()) { names, pool in
+            names.formUnion(pools.fleet(pool).slotNamesInUse)
+        }
+    }
+
+    func poolTemplatesByPool() -> [RunnerPool: String] {
+        Dictionary(uniqueKeysWithValues: RunnerPool.allCases.compactMap { pool in
+            settingsStore[pool: pool, \.virtualMachine].templateName.map { (pool, $0) }
+        })
+    }
+
     func launcher(_ invocation: ControlInvocation, dryRun: Bool) async throws -> Data {
         let name = invocation.arguments[0]
         guard let existing = manualMachines.launcherNamed(name) else {
@@ -352,6 +432,46 @@ private struct ProtectProjection: Encodable {
     var name: String
     var protected: Bool
     var dryRun: Bool
+}
+
+private struct PruneProjection: Encodable {
+    var dryRun: Bool
+    var orphans: [OrphanedCloneProjection]
+    var deleted: [OrphanedCloneProjection]
+    var failed: [FailedClone]
+
+    init(dryRun: Bool, orphans: [OrphanedRunnerClone], deleted: [OrphanedRunnerClone], failed: [FailedClone]) {
+        self.dryRun = dryRun
+        self.orphans = orphans.map(OrphanedCloneProjection.init)
+        self.deleted = deleted.map(OrphanedCloneProjection.init)
+        self.failed = failed
+    }
+}
+
+private struct OrphanedCloneProjection: Encodable {
+    var name: String
+    var pool: String
+    var reason: String
+
+    init(_ clone: OrphanedRunnerClone) {
+        name = clone.name
+        pool = clone.pool.rawValue
+        reason = clone.reason
+    }
+}
+
+private struct FailedClone: Encodable {
+    var name: String
+    var pool: String
+    var reason: String
+    var message: String
+
+    init(_ clone: OrphanedRunnerClone, message: String) {
+        name = clone.name
+        pool = clone.pool.rawValue
+        reason = clone.reason
+        self.message = message
+    }
 }
 
 private struct LauncherProjection: Encodable {

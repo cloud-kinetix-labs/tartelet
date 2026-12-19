@@ -53,6 +53,7 @@ enum ControlSchemas {
         "vm remove": vmRemove,
         "vm protect": vmProtect,
         "vm launcher": vmLauncher,
+        "vm prune": vmPrune,
         "history": history,
         "version": version,
         "schema": schema,
