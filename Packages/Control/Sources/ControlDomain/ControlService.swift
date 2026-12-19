@@ -19,7 +19,8 @@ import VirtualMachineDomain
 /// commands rewrite that file from the listed machines without discovering guests. A read-only caller never rewrites it.
 /// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export` and
-/// `allocation check`, `analytics job`, `analytics host`, `analytics steps` and `analytics tests` read and save nothing.
+/// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests` and `audit` read and save nothing.
+/// Every write, including a refused one, is recorded in the audit log.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -40,6 +41,7 @@ public final class ControlService<Store: SettingsStore> {
     private let isEditorStarted: @MainActor () -> Bool
     private let beforeSettingsWrite: (@MainActor (Int) throws -> Void)?
     public let eventLog: EventLog
+    public let auditLog: AuditLog
     private let logsDirectory: URL
 
     public init(
@@ -61,6 +63,7 @@ public final class ControlService<Store: SettingsStore> {
         isEditorStarted: @escaping @MainActor () -> Bool = { false },
         beforeSettingsWrite: (@MainActor (Int) throws -> Void)? = nil,
         eventLog: EventLog? = nil,
+        auditLog: AuditLog? = nil,
         logsDirectory: URL? = nil
     ) {
         self.app = app
@@ -81,25 +84,46 @@ public final class ControlService<Store: SettingsStore> {
         self.isEditorStarted = isEditorStarted
         self.beforeSettingsWrite = beforeSettingsWrite
         self.eventLog = eventLog ?? EventLog(directory: nil)
+        self.auditLog = auditLog ?? AuditLog(directory: nil)
         self.logsDirectory = logsDirectory ?? FileManager.default.temporaryDirectory.appending(path: "tartelet-logs")
     }
 
     public func handle(_ request: ControlRequest) async -> Data {
-        let invocation: ControlInvocation
-        do {
-            invocation = try ControlCommands.parse(request.argv)
-        } catch let error as ControlUsageError {
-            return ControlJSON.failure(.usage, code: "usage", message: error.message, app: app)
-        } catch {
-            return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
-        }
-        await keepAwake?.refresh()
-        let reply = await answer(invocation, request: request)
-        await keepAwake?.refresh()
-        if invocation.command.words == ["ssh-config"] || !request.callerMayWrite {
+        let matched = ControlCommands.match(request.argv)?.command
+        if request.readOnly, let matched, matched.writes {
+            let generation = planGeneration(for: matched)
+            let reply = ControlJSON.failure(
+                .forbidden, code: "readOnly",
+                message: "The caller is granted read-only access and asked for a write. Nothing was changed.",
+                app: app
+            )
+            await recordWrite(
+                request: request, command: matched, invocation: nil, reply: reply, generationBefore: generation
+            )
             return reply
         }
-        if let sshConfig {
+        let generationBefore = planGeneration(for: matched)
+        let invocation: ControlInvocation?
+        let reply: Data
+        do {
+            let parsed = try ControlCommands.parse(request.argv)
+            invocation = parsed
+            await keepAwake?.refresh()
+            reply = await answer(parsed, request: request)
+            await keepAwake?.refresh()
+        } catch let error as ControlUsageError {
+            invocation = nil
+            reply = ControlJSON.failure(.usage, code: "usage", message: error.message, app: app)
+        } catch {
+            invocation = nil
+            reply = ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
+        }
+        if let matched, matched.writes {
+            await recordWrite(
+                request: request, command: matched, invocation: invocation, reply: reply, generationBefore: generationBefore
+            )
+        }
+        if let invocation, invocation.command.words != ["ssh-config"], !request.readOnly, let sshConfig {
             await SSHConfigCommands(
                 manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, files: sshConfig, app: app
             ).refreshIfWritten()
@@ -161,6 +185,8 @@ public final class ControlService<Store: SettingsStore> {
             return reply(HistoryProjection(jobHistory))
         case ["history", "import"], ["logs", "export"], ["allocation", "check"], ["allocation", "apply"]:
             return await ops().handle(invocation)
+        case ["audit"]:
+            return AuditCommands(auditLog: auditLog, app: app).handle(invocation)
         case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"]:
             return await AnalyticsCommands(app: app, history: jobHistory, telemetry: telemetry).handle(invocation)
         case ["settings", "get"], ["settings", "set"]:
@@ -246,6 +272,35 @@ public final class ControlService<Store: SettingsStore> {
 private extension ControlService {
     func reply(_ result: some Encodable) -> Data {
         ControlJSON.line(ControlReply(app: app, result: result))
+    }
+
+    func planGeneration(for command: ControlCommand?) -> Int? {
+        guard command?.writes == true, command?.words.first == "slots", let slots else {
+            return nil
+        }
+        return (try? slots.currentPlan())?.generation ?? 0
+    }
+
+    func recordWrite(
+        request: ControlRequest, command: ControlCommand, invocation: ControlInvocation?, reply: Data, generationBefore: Int?
+    ) async {
+        let object = (try? JSONSerialization.jsonObject(with: reply) as? [String: Any]) ?? [:]
+        let ok = object["ok"] as? Bool == true
+        let errorCode = ok ? nil : (object["error"] as? [String: Any])?["code"] as? String
+        let generationAfter = command.words.first == "slots" ? planGeneration(for: command) : nil
+        let redactor = SecretRedactor(ssh: sshCredentialsStores, gitHub: gitHubCredentialsStore)
+        let entry = AuditEntry(
+            timestamp: Date(),
+            command: command.name,
+            arguments: AuditArguments.recorded(argv: request.argv, command: command, invocation: invocation, redactor: redactor),
+            caller: AuditCaller(request.caller),
+            outcome: ok ? "ok" : "refused",
+            errorCode: errorCode,
+            generationBefore: generationBefore,
+            generationAfter: generationAfter
+        )
+        let stored = auditLog.record(entry, redactor: redactor)
+        eventLog.emit(type: "audit", data: stored.eventData, redactor: redactor)
     }
 
     func ops() -> OpsCommands<Store> {

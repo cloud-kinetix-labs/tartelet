@@ -168,6 +168,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["analytics", "host"],
             ["analytics", "steps"],
             ["analytics", "tests"],
+            ["audit"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -187,7 +188,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
             ["analytics", "job", "1"], ["analytics", "host"],
             ["analytics", "steps"], ["analytics", "tests"],
-            ["events", "--duration", "0"]
+            ["events", "--duration", "0"], ["audit"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -478,7 +479,10 @@ private enum CLISchemaContracts {
             XCTAssertEqual(command["streaming"] as? Bool, true, file: file, line: line)
             XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
         }
-        if ["logs export", "history import", "allocation check", "allocation apply", "analytics job", "analytics host", "analytics steps", "analytics tests"].contains(name) {
+        if [
+            "logs export", "history import", "allocation check", "allocation apply",
+            "analytics job", "analytics host", "analytics steps", "analytics tests", "audit"
+        ].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(
@@ -573,7 +577,9 @@ private enum CLIBinaryHarnessCatalog {
         (["daemon", "stop", "--nope"], "daemon stop"),
         (["mcp", "serve", "--nope"], "mcp serve"),
         (["ssh-config"], "ssh-config"),
-        (["ssh-config", "--print", "--install"], "ssh-config")
+        (["ssh-config", "--print", "--install"], "ssh-config"),
+        (["audit"], "audit"),
+        (["audit", "--since", "not-a-time"], "audit")
     ]
 
     static let listedCommands: Set<String> = [
@@ -588,6 +594,7 @@ private enum CLIBinaryHarnessCatalog {
         "mcp serve",
         "ssh-config",
         "events", "logs export", "history import", "allocation check", "allocation apply",
-        "analytics job", "analytics host", "analytics steps", "analytics tests"
+        "analytics job", "analytics host", "analytics steps", "analytics tests",
+        "audit"
     ]
 }

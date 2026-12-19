@@ -226,7 +226,12 @@ private extension ControlServer {
             guard var request = try? JSONDecoder().decode(ControlRequest.self, from: line) else {
                 return reply(ControlJSON.failure(.usage, code: "usage", message: "The request is not a control request line"))
             }
-            request.callerMayWrite = access != .readOnly
+            var caller = UnixSocket.caller(connection)
+            if let uid = peerUID(connection) {
+                caller = ControlCaller(pid: caller.pid, uid: uid, name: caller.name)
+            }
+            request.caller = caller
+            request.readOnly = access == .readOnly
             guard request.protocol == ControlRequest.currentProtocol else {
                 return reply(ControlJSON.failure(
                     .usage,
@@ -236,14 +241,14 @@ private extension ControlServer {
             }
             guard request.readsStandardInput else {
                 if request.argv.first == "events", stream != nil {
-                    return respondStreaming(to: request, on: connection, access: access)
+                    return respondStreaming(to: request, on: connection)
                 }
-                return respond(to: request, on: connection, access: access)
+                return respond(to: request, on: connection)
             }
             guard let withInput = input(behind: request, arrived: arrived, on: connection, reply: reply) else {
                 return
             }
-            respond(to: withInput, on: connection, access: access)
+            respond(to: withInput, on: connection)
         case .timedOut:
             reply(ControlJSON.failure(.usage, code: "usage", message: "No complete request arrived within \(requestTimeout.components.seconds) s"))
         case .tooLarge:
@@ -286,20 +291,9 @@ private extension ControlServer {
     }
 
     /// Streams NDJSON until the handler ends or the client disconnects. A usage or transport error is one envelope line.
-    func respondStreaming(to request: ControlRequest, on connection: Int32, access: Access) {
-        if access == .readOnly, ControlCommands.match(request.argv)?.command.writes == true {
-            _ = UnixSocket.writeAll(
-                connection,
-                ControlJSON.failure(
-                    .forbidden, code: "readOnly",
-                    message: "The caller is granted read-only access and asked for a write. Nothing was changed."
-                )
-            )
-            close(connection)
-            return
-        }
+    func respondStreaming(to request: ControlRequest, on connection: Int32) {
         guard let stream else {
-            return respond(to: request, on: connection, access: access)
+            return respond(to: request, on: connection)
         }
         let write: @Sendable (Data) -> Bool = { data in
             UnixSocket.writeAll(connection, data)
@@ -327,18 +321,7 @@ private extension ControlServer {
     /// Runs the handler and answers when it returns. A command that went away, because it timed out or was interrupted,
     /// closes its end of the socket; the handler's task is then cancelled, and a request still waiting for the main
     /// actor is dropped when it gets there, so nothing a command stopped waiting for happens later.
-    func respond(to request: ControlRequest, on connection: Int32, access: Access) {
-        if access == .readOnly, ControlCommands.match(request.argv)?.command.writes == true {
-            _ = UnixSocket.writeAll(
-                connection,
-                ControlJSON.failure(
-                    .forbidden, code: "readOnly",
-                    message: "The caller is granted read-only access and asked for a write. Nothing was changed."
-                )
-            )
-            close(connection)
-            return
-        }
+    func respond(to request: ControlRequest, on connection: Int32) {
         var ends: [Int32] = [0, 0]
         guard pipe(&ends) == 0 else {
             _ = UnixSocket.writeAll(

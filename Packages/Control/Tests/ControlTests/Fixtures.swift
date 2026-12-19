@@ -235,7 +235,9 @@ final class World {
     let opsFolder: URL
     let logsFolder: URL
     let eventLog: EventLog
+    let auditLog: AuditLog
     var eventRetention = ControlCommands.eventRetention
+    var auditRetention = ControlCommands.auditRetention
     let lifecycleSink: LifecycleSink
     let ownsOpsFolder: Bool
     let ssh = [RunnerPool.macOS: MemorySSHCredentials(), .linux: MemorySSHCredentials()]
@@ -278,10 +280,14 @@ final class World {
         isEditorStarted: { [unowned self] in self.editorStarted },
         beforeSettingsWrite: { [unowned self] index in try self.settingsWriteHook?(index) },
         eventLog: eventLog,
+        auditLog: auditLog,
         logsDirectory: logsFolder
     )
 
-    init(opsFolder: URL? = nil, eventRetention: Int = ControlCommands.eventRetention, historyDirectory: URL? = nil) {
+    init(
+        opsFolder: URL? = nil, eventRetention: Int = ControlCommands.eventRetention,
+        auditRetention: Int = ControlCommands.auditRetention, historyDirectory: URL? = nil
+    ) {
         defaults = UserDefaults(suiteName: suiteName)!
         settings = AppStorageSettingsStore(userDefaults: defaults)
         admission = HostCapacityAdmission(snapshotProvider: capacityHost, logger: SilentLogger())
@@ -290,7 +296,9 @@ final class World {
         self.opsFolder = opsFolder ?? FileManager.default.temporaryDirectory.appending(path: "ControlTests-ops-\(UUID().uuidString)")
         logsFolder = self.opsFolder.appending(path: "Logs")
         self.eventRetention = eventRetention
+        self.auditRetention = auditRetention
         eventLog = EventLog(directory: self.opsFolder.appending(path: "Events"), retention: eventRetention)
+        auditLog = AuditLog(directory: self.opsFolder.appending(path: "Audit"), retention: auditRetention)
         try? FileManager.default.createDirectory(at: logsFolder, withIntermediateDirectories: true)
         let settings = settings
         let runners = runners
