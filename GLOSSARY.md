@@ -273,7 +273,7 @@ The macOS app. It owns the pools, manual VMs, slots plan, settings, and the cont
 _Avoid_: the service, the backend
 
 **Daemon**:
-Tartelet running with `--daemon`: no menu-bar UI, the same **Control Socket**, pools, settings, and credentials as the menu-bar app. `tartelet daemon start` launches it; `tartelet daemon stop` drains pools and releases the socket.
+Tartelet running with `--daemon`: no menu-bar UI, the same **Control Socket**, pools, settings, and credentials as the menu-bar app. `tartelet daemon start` launches it; `tartelet daemon stop` drains pools and releases the socket. With **Launch at login** on, the daemon also starts at login with `--login` and restores pools and the slots plan.
 _Avoid_: service, agent, background app
 _Not to be confused with_: the `tartelet` command.
 
@@ -334,6 +334,10 @@ _Avoid_: health, status (when this readiness check is meant)
 **Keep awake**:
 The setting that makes Tartelet prevent idle system sleep while a **Runner Pool** or a **slots** **Role** VM it manages is running. `tartelet status` reports whether that hold is active.
 _Avoid_: caffeinate, insomnia, sleep lock
+
+**Launch at login**:
+The setting that starts Tartelet's **Daemon** after login, without the menu-bar UI. A login-time start restores **Runner Pools** to the started or stopped state they had before the restart, and keeps the saved **Slots** **Plan** in force.
+_Avoid_: login item (when the Tartelet setting is meant), autostart
 
 ## Verification and CI
 
