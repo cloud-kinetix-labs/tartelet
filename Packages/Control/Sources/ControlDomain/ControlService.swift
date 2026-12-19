@@ -220,7 +220,9 @@ public final class ControlService<Store: SettingsStore> {
             emit("runnerStarting", data: ["pool": pool.rawValue, "slot": event.slot ?? "", "template": event.template])
         case .exited:
             emit("runnerStopping", data: ["pool": pool.rawValue, "slot": event.slot ?? "", "template": event.template])
-            emit("runnerFinished", data: ["pool": pool.rawValue, "slot": event.slot ?? "", "template": event.template])
+            if event.detail != "stopped early" {
+                emit("runnerFinished", data: ["pool": pool.rawValue, "slot": event.slot ?? "", "template": event.template])
+            }
         case .deleted:
             emit("runnerStopping", data: ["pool": pool.rawValue, "slot": event.slot ?? "", "template": event.template])
         default:
@@ -279,7 +281,8 @@ private extension ControlService {
         if let generation {
             emit("slotsGenerationSaved", data: ["generation": String(generation)])
         }
-        await noteSlots()
+        await observeSlots(emitChanges: true)
+        slotsWatchPrimed = true
     }
 
     func watchSlots() async {

@@ -23,7 +23,7 @@ tartelet events --type hookRan --last 20
 |---|---|
 | `poolStarted` | A runner pool starts |
 | `poolStopped` | A runner pool stops |
-| `runnerFinished` | A runner guest finishes and exits |
+| `runnerFinished` | A runner guest finishes its job and exits |
 | `slotsGenerationSettled` | A `slots` generation settles |
 | `slotsGenerationBlocked` | A `slots` generation becomes blocked |
 

@@ -220,7 +220,6 @@ final class CLIBinaryHarnessHooksTests: XCTestCase {
         let settledHook = try await run(harness, ["hooks", "set", "slotsGenerationSettled", "echo settled > '\(settled.path)'; exit 3"])
         XCTAssertEqual(settledHook.exit, 0, settledHook.stdoutText)
 
-        try await Task.sleep(for: .milliseconds(300))
         try await rig.standardSetup()
         try await waitUntil(timeout: 12) { FileManager.default.fileExists(atPath: settled.path) }
         let slots = try await run(harness, ["slots"])
