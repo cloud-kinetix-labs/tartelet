@@ -77,6 +77,7 @@ final class CLIBinaryHarnessFleetTests: XCTestCase {
         XCTAssertEqual(reply.exit, 0, reply.stdoutText)
         XCTAssertEqual(reply.result["schema"] as? Int, 1)
         XCTAssertEqual(reply.result["host"] as? String, "Example Mac")
+        XCTAssertFalse((reply.result["hostID"] as? String ?? "").isEmpty)
         XCTAssertNotNil(reply.result["exportedAt"] as? String)
         let jobs = try XCTUnwrap(reply.result["jobs"] as? [[String: Any]])
         XCTAssertEqual(jobs.count, 1)

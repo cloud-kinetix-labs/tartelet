@@ -6,23 +6,33 @@ import Foundation
 /// Reading stops with it. A process that ends, or is killed, can leave a child of its own holding its output pipes
 /// open, and waiting for those pipes to close would wait for that child instead.
 enum BoundedProcess {
+    /// Bytes kept from each of stdout and stderr. Extra output is drained and discarded.
+    static let outputLimit = 64 << 20
+
     struct Outcome {
         var exit: Int32
         var stdout: Data
         var stderr: Data
         var timedOut: Bool
+        var truncated: Bool
     }
 
     /// Runs on a dispatch thread, so asking several hosts at once never holds up the cooperative pool.
-    static func run(_ executable: String, _ arguments: [String], deadline: TimeInterval) async -> Outcome {
+    static func run(
+        _ executable: String, _ arguments: [String], deadline: TimeInterval, outputLimit: Int = Self.outputLimit
+    ) async -> Outcome {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: runBlocking(executable, arguments, deadline: deadline))
+                continuation.resume(
+                    returning: runBlocking(executable, arguments, deadline: deadline, outputLimit: outputLimit)
+                )
             }
         }
     }
 
-    static func runBlocking(_ executable: String, _ arguments: [String], deadline: TimeInterval) -> Outcome {
+    static func runBlocking(
+        _ executable: String, _ arguments: [String], deadline: TimeInterval, outputLimit: Int = Self.outputLimit
+    ) -> Outcome {
         let process = Process()
         let output = Pipe()
         let errors = Pipe()
@@ -36,10 +46,14 @@ enum BoundedProcess {
         } catch {
             return Outcome(
                 exit: 127, stdout: Data(),
-                stderr: Data("\(executable) could not be run: \(error.localizedDescription)\n".utf8), timedOut: false
+                stderr: Data("\(executable) could not be run: \(error.localizedDescription)\n".utf8),
+                timedOut: false, truncated: false
             )
         }
-        var streams = [Stream(output.fileHandleForReading), Stream(errors.fileHandleForReading)]
+        var streams = [
+            Stream(output.fileHandleForReading, limit: outputLimit),
+            Stream(errors.fileHandleForReading, limit: outputLimit)
+        ]
         let started = ProcessInfo.processInfo.systemUptime
         var timedOut = false
         var killAt: TimeInterval?
@@ -66,7 +80,10 @@ enum BoundedProcess {
             }
             wait(for: streams)
         }
-        return Outcome(exit: process.terminationStatus, stdout: streams[0].data, stderr: streams[1].data, timedOut: timedOut)
+        return Outcome(
+            exit: process.terminationStatus, stdout: streams[0].data, stderr: streams[1].data, timedOut: timedOut,
+            truncated: streams.contains(where: \.truncated)
+        )
     }
 
     private static func wait(for streams: [Stream]) {
@@ -80,11 +97,14 @@ enum BoundedProcess {
 
     private struct Stream {
         let descriptor: Int32
+        let limit: Int
         var data = Data()
         var isOpen = true
+        var truncated = false
 
-        init(_ handle: FileHandle) {
+        init(_ handle: FileHandle, limit: Int) {
             descriptor = handle.fileDescriptor
+            self.limit = limit
             _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK)
         }
 
@@ -93,7 +113,13 @@ enum BoundedProcess {
             while isOpen {
                 let count = read(descriptor, &buffer, buffer.count)
                 if count > 0 {
-                    data.append(buffer, count: count)
+                    let room = max(0, limit - data.count)
+                    if room > 0 {
+                        data.append(buffer, count: min(count, room))
+                    }
+                    if count > room {
+                        truncated = true
+                    }
                 } else if count == 0 {
                     isOpen = false
                 } else if errno != EINTR {

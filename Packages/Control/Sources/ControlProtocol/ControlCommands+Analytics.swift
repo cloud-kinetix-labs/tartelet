@@ -100,9 +100,10 @@ public extension ControlCommands {
             summary: "This host's analytics snapshot for the local fleet store.",
             details: "Exports jobs that ran on this host, their queue wait and duration, resource summaries, and hourly host "
                 + "utilization and idle time. The snapshot schema is 1. Each job keeps this host, repository and job ID. "
-                + "The snapshot stays on the local network, uses no external hosted service, and includes no secrets, "
-                + "job output or credentials. Samples are kept for \(telemetryRetentionDays) days. Changes nothing.",
-            result: "{schema, host, exportedAt, coverage:{from?,to?,jobCount,hostSampleCount}, "
+                + "hostID identifies this Mac across renames. The snapshot stays on the local network, "
+                + "uses no external hosted service, and includes no secrets, job output or credentials. "
+                + "Samples are kept for \(telemetryRetentionDays) days. Changes nothing.",
+            result: "{schema, host, hostID, exportedAt, coverage:{from?,to?,jobCount,hostSampleCount}, "
                 + "jobs:[{host, repository, jobID, workflow?, jobName?, runnerLabels, runnerName?, pool?, ranHere, "
                 + "createdAt, startedAt?, completedAt?, queueWaitSeconds?, durationSeconds?, cpu, cpuPercents, peakMemoryBytes?, "
                 + "diskReadBytes?, diskWriteBytes?, networkRxBytes?, networkTxBytes?}], "

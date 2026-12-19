@@ -278,6 +278,49 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
         }
     }
 
+    func testAMalformedHostsFileDoesNotWriteTheFleetStore() async throws {
+        let (rig, harness) = try await started()
+        try Data("{".utf8).write(to: rig.world.fleetHostsURL)
+
+        let reply = try await fleet(harness)
+        XCTAssertEqual(reply.exit, 2, reply.stdoutText)
+        XCTAssertEqual(reply.code, "hostsFile")
+        XCTAssertNil(rig.world.fleetStore.ledger, "a hosts file error leaves the fleet store unwritten")
+    }
+
+    func testTwoMacsWithTheSameNameStayDistinct() async throws {
+        let (rig, harness) = try await started()
+        try await FleetHarness.seedLocalJob(rig, FleetHarness.job(101, hour: 10))
+        let studio = try await FleetHarness.peer(
+            name: "studio", host: "Example Mac", jobs: [FleetHarness.job(202, hour: 14)],
+            hostSampleAt: FleetHarness.utcHour(10, minute: 1), startsTelemetry: false
+        )
+        peers.append(studio)
+        let idleOfThisMac = try idleSeconds(try await fleet(harness))
+        scratch = try FleetHarness.configure(rig, hosts: ["studio": studio], scratch: scratch)
+
+        let reply = try await fleet(harness)
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        XCTAssertEqual(Set(FleetHarness.hostsByName(reply.result).keys), ["local", "studio"], reply.stdoutText)
+        XCTAssertEqual(totals(reply)["jobCount"] as? Int, 2, reply.stdoutText)
+        XCTAssertEqual(try idleSeconds(reply), idleOfThisMac + 5, "each Mac's hours count, even when the names match")
+    }
+
+    func testAReadFailureOfTheFleetStoreClearsAfterASuccessfulSave() async throws {
+        let (rig, harness) = try await started()
+        rig.world.fleetStore.loadFails = true
+        let failed = try await fleet(harness)
+        XCTAssertEqual(failed.exit, 0, failed.stdoutText)
+        XCTAssertTrue(
+            (failed.result["storageProblem"] as? String ?? "").contains("could not be read"), failed.stdoutText
+        )
+
+        rig.world.fleetStore.loadFails = false
+        _ = try await fleet(harness)
+        let recovered = try await fleet(harness)
+        XCTAssertTrue(recovered.result["storageProblem"] is NSNull, recovered.stdoutText)
+    }
+
     func testAFailedSaveOfTheFleetStoreIsReportedInTheReply() async throws {
         let (rig, harness) = try await started()
         rig.world.fleetStore.saveFails = true
