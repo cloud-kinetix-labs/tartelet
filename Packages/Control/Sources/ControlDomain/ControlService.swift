@@ -8,10 +8,11 @@ import VirtualMachineDomain
 /// Runs each command through the objects the Settings window and the menu bar use, and answers in JSON.
 /// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do, `vm exec`, which
 /// runs a command inside a guest, `pool start` (the menu bar's Start), `pool drain` (the menu bar's Stop), `pool stop`
-/// (an immediate stop that deletes clones), `settings set`, which saves the Settings window's store, and the slots writes,
-/// which change only the Slots folder. `vm list`, `vm exec` and every slots command run the same discovery the Settings
-/// window runs, which can add running guests from other libraries to the saved list. `images list` reads the same
-/// libraries and saves nothing.
+/// (an immediate stop that deletes clones), `vm add`, `vm copy`, `vm remove`, `vm protect` and `vm launcher`, which
+/// change the same manual VM list the Settings window edits, `settings set`, which saves the Settings window's store,
+/// and the slots writes, which change only the Slots folder.
+/// `vm list`, `vm exec`, the VM writes and every slots command run the same discovery the Settings window runs, which can
+/// add running guests from other libraries to the saved list. `images list` reads the same libraries and saves nothing.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -84,6 +85,9 @@ public final class ControlService<Store: SettingsStore> {
             return await change(invocation.arguments[0], starting: false)
         case ["vm", "exec"]:
             return await exec(invocation, input: request.standardInput)
+        case ["vm", "add"], ["vm", "copy"], ["vm", "remove"], ["vm", "protect"], ["vm", "launcher"]:
+            return await VMCommands(manualMachines: manualMachines, settingsStore: settingsStore, slots: slots, app: app)
+                .handle(invocation)
         case ["history"]:
             jobHistory.refreshReport()
             return reply(HistoryProjection(jobHistory))

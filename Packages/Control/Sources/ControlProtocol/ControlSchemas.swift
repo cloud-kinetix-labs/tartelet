@@ -37,6 +37,11 @@ enum ControlSchemas {
         "vm start": machineChange,
         "vm stop": machineChange,
         "vm exec": vmExec,
+        "vm add": vmAdd,
+        "vm copy": vmCopy,
+        "vm remove": vmRemove,
+        "vm protect": vmProtect,
+        "vm launcher": vmLauncher,
         "history": history,
         "version": version,
         "schema": schema,
@@ -85,6 +90,7 @@ enum ControlSchemas {
                 [
                     "words": .array(.string()),
                     "arguments": .array(.string()),
+                    "optionalArguments": .array(.string()),
                     "flags": .array(.object(
                         ["name": .string(), "summary": .string()],
                         required: ["name", "summary"],

@@ -28,7 +28,13 @@ struct ManualMachinesSection: View {
                     message: messages[machine.id],
                     isBusy: busy.contains(machine.id),
                     perform: { perform($0, on: machine.id) },
-                    remove: { manualMachines.remove(machine.id) }
+                    remove: {
+                        if machine.isProtected {
+                            messages[machine.id] = "\(machine.id.name) is protected. Clear protection before removing it."
+                        } else {
+                            manualMachines.remove(machine.id)
+                        }
+                    }
                 )
             }
             ForEach(manualMachines.otherGuests, id: \.vmDirectory) { guest in

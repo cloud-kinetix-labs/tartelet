@@ -73,7 +73,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
         let commands = try XCTUnwrap(reply.result["commands"] as? [[String: Any]])
         let names = Set(commands.compactMap { ($0["words"] as? [String])?.joined(separator: " ") })
-        XCTAssertEqual(names, Self.listedCommands, "schema lists every existing command and no extras")
+        XCTAssertEqual(names, CLIBinaryHarnessCatalog.listedCommands, "schema lists every existing command and no extras")
 
         let byName = Dictionary(uniqueKeysWithValues: commands.compactMap { command -> (String, [String: Any])? in
             guard let name = (command["words"] as? [String])?.joined(separator: " ") else {
@@ -145,6 +145,11 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["vm", "start", "ci-mac"],
             ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
             ["vm", "stop", "ci-mac"],
+            ["vm", "add", "desk"],
+            ["vm", "copy", "base", "--as", "cli-copy"],
+            ["vm", "launcher", "qa-1"],
+            ["vm", "protect", "ci-mac"],
+            ["vm", "remove", "desk"],
             ["history"],
             ["version"],
             ["schema"],
@@ -175,6 +180,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
         rig.stopServer()
         for arguments in [
             ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
+            ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
+            ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"],
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"]
         ] {
             let reply = try await harness.run(arguments)
@@ -276,7 +283,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             }
         }
 
-        for (arguments, name) in Self.schemaScenarios {
+        for (arguments, name) in CLIBinaryHarnessCatalog.schemaScenarios {
             try await check(arguments, command: name)
         }
 
@@ -288,8 +295,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["images", "list"], command: "images list")
         try await check(["images", "list", "--nope"], command: "images list")
 
-        XCTAssertEqual(sawSuccess, Self.listedCommands, "every command produced a success reply")
-        XCTAssertEqual(sawError, Self.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
+        XCTAssertEqual(sawSuccess, CLIBinaryHarnessCatalog.listedCommands, "every command produced a success reply")
+        XCTAssertEqual(sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
 
         let current = try await run(harness, ["slots"])
         let generation = try XCTUnwrap((current.result["plan"] as? [String: Any])?["generation"] as? Int)
@@ -303,7 +310,23 @@ final class CLIBinaryHarnessTests: XCTestCase {
         XCTAssertEqual(conflict.error?["generation"] as? Int, generation)
     }
 
-    private static let schemaScenarios: [([String], String)] = [
+    /// Templates so capacity can admit, a stopped persistent copy, a launcher role VM, and a pool report.
+    private func prepareWorld(_ rig: SlotRig) async throws {
+        rig.world.configurePoolsReady()
+        rig.world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
+        rig.world.settings[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
+        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["desk"] = .stopped
+        rig.world.host.otherGuests = [
+            RunningGuest(
+                vmDirectory: "process 1", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30), displayName: "Desk"
+            )
+        ]
+        try rig.report(applied: 0, running: 0)
+    }
+}
+
+private enum CLIBinaryHarnessCatalog {
+    static let schemaScenarios: [([String], String)] = [
         (["status"], "status"),
         (["status", "--verbose"], "status"),
         (["pool", "start"], "pool start"),
@@ -320,6 +343,16 @@ final class CLIBinaryHarnessTests: XCTestCase {
         (["vm", "start", "no-such-vm"], "vm start"),
         (["vm", "stop", "ci-mac"], "vm stop"),
         (["vm", "stop", "no-such-vm"], "vm stop"),
+        (["vm", "add", "desk"], "vm add"),
+        (["vm", "add", "no-such-machine"], "vm add"),
+        (["vm", "copy", "base", "--as", "schema-copy"], "vm copy"),
+        (["vm", "copy", "base"], "vm copy"),
+        (["vm", "launcher", "qa-1"], "vm launcher"),
+        (["vm", "launcher", "ci-mac"], "vm launcher"),
+        (["vm", "protect", "linux-1"], "vm protect"),
+        (["vm", "protect", "no-such"], "vm protect"),
+        (["vm", "remove", "desk"], "vm remove"),
+        (["vm", "remove", "no-such"], "vm remove"),
         (["history"], "history"),
         (["history", "--nope"], "history"),
         (["version"], "version"),
@@ -358,22 +391,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
         (["settings", "set", "linux.count", "99"], "settings set")
     ]
 
-    /// Templates so capacity can admit, a stopped persistent copy, a launcher role VM, and a pool report.
-    private func prepareWorld(_ rig: SlotRig) async throws {
-        rig.world.configurePoolsReady()
-        rig.world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
-        rig.world.settings[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
-        rig.world.host.otherGuests = [
-            RunningGuest(
-                vmDirectory: "process 1", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30), displayName: "Desk"
-            )
-        ]
-        try rig.report(applied: 0, running: 0)
-    }
-
-    private static let listedCommands: Set<String> = [
+    static let listedCommands: Set<String> = [
         "status", "pool start", "pool stop", "pool drain", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
-        "vm exec", "images list",
+        "vm exec", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher", "images list",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
         "settings get", "settings set"
