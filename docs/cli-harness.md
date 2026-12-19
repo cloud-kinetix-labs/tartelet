@@ -39,4 +39,4 @@ A new command belongs in `ControlCommands.all`. Give it a `resultSchema` and an 
 
 ## CI
 
-The `cli-harness` step in `scripts/ci/steps.yml` runs `scripts/cli-harness.sh`. Pull requests run it on the SignedAppBuild job after the signed app is built, with `TARTELET_CLI` pointing at that helper.
+The `cli-harness` step in `scripts/ci/steps.yml` runs `scripts/cli-harness.sh`. Pull requests run it on the SignedAppBuild job after the signed app is built, with `TARTELET_CLI` pointing at that helper. That job installs `fish` first, because the harness drives the generated fish script.
