@@ -20,21 +20,42 @@ extension SlotController {
             if requestedStops.contains(role.name) {
                 if role.state == .stopped {
                     requestedStops.remove(role.name)
-                    restarts[role.name] = nil
+                    forgetRestarts(role.name)
                 }
             } else if observation.isCarriedOut, sawRoleStates, previous?.holdsSeat == true, role.state == .stopped,
                       restarting.contains(role.name), wanted.contains(role.name), restarts[role.name] == nil {
-                restarts[role.name] = SlotRestartState(attempts: 0, nextAt: now().addingTimeInterval(restartBackoff))
+                restarts[role.name] = stateAfterUnexpectedStop(of: role.name)
             }
             if role.state == .running, restarts[role.name] != nil {
-                restarts[role.name] = nil
+                forgetRestarts(role.name)
             }
             if !wanted.contains(role.name) || !restarting.contains(role.name) {
-                restarts[role.name] = nil
+                forgetRestarts(role.name)
             }
             lastRoleStates[role.name] = role.state
         }
         sawRoleStates = true
+    }
+
+    /// A stop soon after a restart keeps the attempts already used, so a guest that boots and crashes again reaches the
+    /// limit. A role that stayed up for the stable window starts over.
+    private func stateAfterUnexpectedStop(of name: String) -> SlotRestartState {
+        var attempts = 0
+        if let streak = restartStreaks[name], now().timeIntervalSince(streak.startedAt) < restartStableWindow {
+            attempts = streak.attempts
+        }
+        var state = SlotRestartState(attempts: attempts, nextAt: now().addingTimeInterval(restartBackoff))
+        if attempts >= restartLimit {
+            state.blocked = true
+            onRestart?(SlotRestartAttempt(name: name, attempt: attempts, limit: restartLimit, outcome: "blocked"))
+        }
+        return state
+    }
+
+    /// Forgets a role's pending restart and the attempts it used, as when an operator stops it or the plan or setting changes.
+    func forgetRestarts(_ name: String) {
+        restarts[name] = nil
+        restartStreaks[name] = nil
     }
 
     func overlayRestarts(_ assessment: SlotAssessment, _ observation: SlotObservation) -> SlotAssessment {
@@ -86,7 +107,7 @@ extension SlotController {
                 continue
             }
             guard observation.config.restart.contains(name) else {
-                restarts[name] = nil
+                forgetRestarts(name)
                 continue
             }
             guard let role = observation.inventory.roles.first(where: { $0.name == name }), role.state == .stopped else {
@@ -105,6 +126,7 @@ extension SlotController {
             do {
                 try await manualMachines.start(id)
                 onRestart?(SlotRestartAttempt(name: name, attempt: restart.attempts, limit: restartLimit, outcome: "started"))
+                restartStreaks[name] = SlotRestartStreak(attempts: restart.attempts, startedAt: now())
                 restarts[name] = nil
             } catch let refusal as CapacityRefusal {
                 restart.reason = refusal.localizedDescription

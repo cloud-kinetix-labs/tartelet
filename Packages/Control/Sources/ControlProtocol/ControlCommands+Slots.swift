@@ -150,7 +150,8 @@ public extension ControlCommands {
             ],
             summary: "Turn restarting a role after an unexpected stop on or off. Off by default.",
             details: "A restart happens only while the current plan gives that role a seat, waits "
-                + "\(Int(60)) seconds, and stops after 3 attempts. A stop asked for by `vm stop`, a slots switch, "
+                + "\(Int(60)) seconds, and stops after 3 attempts. The attempts carry over a restart that succeeds and "
+                + "start over only after the role stayed running for 10 minutes. A stop asked for by `vm stop`, a slots switch, "
                 + "or `slots drain` never causes a restart. Each attempt is reported in `slots` and in `events` as slotsRoleRestart.",
             writes: true, result: "as `slots roles`",
             errors: [SlotErrors.notFound, SlotErrors.generationConflict, SlotErrors.planUnwritable, SlotErrors.storeUnreadable]

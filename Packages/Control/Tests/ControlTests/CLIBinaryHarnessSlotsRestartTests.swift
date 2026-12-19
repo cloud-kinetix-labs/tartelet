@@ -275,6 +275,67 @@ final class CLIBinaryHarnessSlotsRestartTests: XCTestCase {
         XCTAssertEqual((events.lines.last?["data"] as? [String: Any])?["attempt"] as? String, "\(SlotController.restartLimit)")
     }
 
+    func testAGuestThatBootsAndCrashesAgainStopsAtTheRetryLimitAndSlotsReportsBlocked() async throws {
+        let (rig, harness) = try await started()
+        try await settleRunnerPlusQA(rig, harness)
+        _ = try await run(harness, ["slots", "role", "restart", "qa-1", "--on"])
+        try await observeRunning(rig)
+
+        for attempt in 1 ... SlotController.restartLimit {
+            crashQA(rig)
+            await rig.world.slots.tick()
+            rig.world.clock += SlotController.restartBackoff
+            await rig.world.slots.tick()
+            XCTAssertTrue(rig.qa.status.hasPrefix("running"), "restart \(attempt) boots the guest")
+            try await observeRunning(rig)
+        }
+
+        crashQA(rig)
+        await rig.world.slots.tick()
+        rig.world.clock += SlotController.restartBackoff
+        await rig.world.slots.tick()
+        XCTAssertEqual(rig.qa.status, "stopped", "a guest that keeps crashing is not started again after the limit")
+        let blocked = try await run(harness, ["slots"])
+        XCTAssertEqual(blocked.result["state"] as? String, "blocked", blocked.stdoutText)
+        let block = try XCTUnwrap((blocked.result["blocked"] as? [[String: Any]])?.first { $0["vm"] as? String == "qa-1" })
+        XCTAssertEqual(block["code"] as? String, "restartLimit")
+        XCTAssertEqual(
+            rig.world.launcher.ran.filter { $0 == "vm-launcher --vm qa-1 up" }.count,
+            1 + SlotController.restartLimit,
+            "the original start plus the retry limit; nothing is tried after that"
+        )
+
+        let events = try await harness.run(["events", "--type", "slotsRoleRestart", "--last", "20", "--duration", "0"])
+        let outcomes = events.lines.compactMap { ($0["data"] as? [String: Any])?["outcome"] as? String }
+        XCTAssertEqual(outcomes.filter { $0 == "started" }.count, SlotController.restartLimit)
+        XCTAssertEqual(outcomes.last, "blocked")
+    }
+
+    func testAGuestThatStaysUpForTheStableWindowGetsItsRetriesBack() async throws {
+        let (rig, harness) = try await started()
+        try await settleRunnerPlusQA(rig, harness)
+        _ = try await run(harness, ["slots", "role", "restart", "qa-1", "--on"])
+        try await observeRunning(rig)
+
+        for _ in 1 ... SlotController.restartLimit {
+            crashQA(rig)
+            await rig.world.slots.tick()
+            rig.world.clock += SlotController.restartBackoff
+            await rig.world.slots.tick()
+            try await observeRunning(rig)
+        }
+        rig.world.clock += SlotController.restartStableWindow
+        try await observeRunning(rig)
+
+        crashQA(rig)
+        await rig.world.slots.tick()
+        rig.world.clock += SlotController.restartBackoff
+        await rig.world.slots.tick()
+        XCTAssertTrue(rig.qa.status.hasPrefix("running"), "a guest that stayed up for the window is restarted again")
+        let settled = try await run(harness, ["slots"])
+        XCTAssertNotEqual(settled.result["state"] as? String, "blocked", settled.stdoutText)
+    }
+
     func testARestartNeverExceedsTheTwoMacOSSeatsOrTheHostCapacity() async throws {
         let (rig, harness) = try await started()
         try await prepareRoles(harness)

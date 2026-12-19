@@ -72,7 +72,7 @@ The app checks the plan when a generation is saved, then every 15 seconds.
 
 `tartelet slots role restart NAME --on` lets Tartelet start that role again when it stops unexpectedly, for example because the guest crashed. The setting is off until it is turned on, and `--off` turns it off. `--dry-run` shows the change and writes nothing.
 
-A restart happens only while the current plan gives that role a seat. Tartelet waits 60 seconds after the unexpected stop, then starts the role through the same capacity check as **Start**. It never starts a third macOS guest, and it never starts when the host cannot take the guest. After 3 attempts the role is left stopped and `slots` reports it blocked with `restartLimit`.
+A restart happens only while the current plan gives that role a seat. Tartelet waits 60 seconds after the unexpected stop, then starts the role through the same capacity check as **Start**. It never starts a third macOS guest, and it never starts when the host cannot take the guest. After 3 attempts the role is left stopped and `slots` reports it blocked with `restartLimit`. The attempts count across restarts that succeed: a guest that boots and stops again within 10 minutes of its restart keeps the attempts it used, and only a role that stayed running for 10 minutes starts over with 3. Stopping the role with `vm stop`, taking its seat away, or turning its restart setting off also starts it over.
 
 A stop asked for by `tartelet vm stop`, by a slots switch that takes the role's seat away, or by Settings **Shut Down** never causes a restart. `slots drain` does not stop role VMs.
 

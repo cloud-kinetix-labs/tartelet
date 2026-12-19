@@ -9,6 +9,9 @@ public final class SlotController {
     public static let restartBackoff: TimeInterval = 60
     /// How many times a role is started again after unexpected stops before `slots` reports it blocked.
     public static let restartLimit = 3
+    /// How long a restarted role must stay running before a later stop counts as a first one again. A role that stops
+    /// sooner keeps the attempts it already used, so a guest that boots and crashes cannot be restarted forever.
+    public static let restartStableWindow: TimeInterval = 600
 
     let store: SlotStore
     let manualMachines: ManualMachines
@@ -20,12 +23,14 @@ public final class SlotController {
     let retryAfter: TimeInterval
     let restartBackoff: TimeInterval
     let restartLimit: Int
+    let restartStableWindow: TimeInterval
     public var onRestart: (@MainActor (SlotRestartAttempt) -> Void)?
     var failures: [String: SlotFailure] = [:]
     var failuresGeneration = 0
     var lastRoleStates: [String: SlotRoleState] = [:]
     var requestedStops: Set<String> = []
     var restarts: [String: SlotRestartState] = [:]
+    var restartStreaks: [String: SlotRestartStreak] = [:]
     var sawRoleStates = false
     private var isTicking = false
     private var tickAgain = false
@@ -41,6 +46,7 @@ public final class SlotController {
         retryAfter: TimeInterval = 60,
         restartBackoff: TimeInterval = 60,
         restartLimit: Int = 3,
+        restartStableWindow: TimeInterval? = nil,
         onRestart: (@MainActor (SlotRestartAttempt) -> Void)? = nil
     ) {
         self.store = store
@@ -53,6 +59,7 @@ public final class SlotController {
         self.retryAfter = retryAfter
         self.restartBackoff = restartBackoff
         self.restartLimit = restartLimit
+        self.restartStableWindow = restartStableWindow ?? Self.restartStableWindow
         self.onRestart = onRestart
         manualMachines.onShutdownRequested = { [weak self] id in
             self?.noteStopRequested(id.name)
@@ -288,7 +295,7 @@ public final class SlotController {
             config.restart.removeAll { $0 == name }
         }
         observation.machines[name] = nil
-        restarts[name] = nil
+        forgetRestarts(name)
         lastRoleStates[name] = nil
         requestedStops.remove(name)
         observation.dryRun = dryRun
@@ -314,7 +321,7 @@ public final class SlotController {
             }
         }
         if !dryRun, !enabled {
-            restarts[name] = nil
+            forgetRestarts(name)
         }
         observation.restarts = restarts
         observation.dryRun = dryRun

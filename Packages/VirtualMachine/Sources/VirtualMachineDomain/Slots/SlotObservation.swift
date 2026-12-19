@@ -60,6 +60,12 @@ public struct SlotObservation: Sendable {
     }
 }
 
+/// The attempts a role has used since it last stayed running for the stable window, and when its latest restart began.
+struct SlotRestartStreak: Equatable {
+    var attempts: Int
+    var startedAt: Date
+}
+
 /// One role's restart after an unexpected stop.
 public struct SlotRestartState: Equatable, Sendable {
     public var attempts: Int
