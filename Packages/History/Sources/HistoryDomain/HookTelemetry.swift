@@ -32,11 +32,15 @@ public struct HookTelemetryLedger: Codable, Equatable, Sendable {
         trim()
     }
 
-    public mutating func expire(now: Date) {
+    /// Returns whether any report was dropped, so a caller saves only a ledger that changed.
+    @discardableResult
+    public mutating func expire(now: Date) -> Bool {
+        let before = (cache.count, selective.count)
         let cutoff = now.addingTimeInterval(-Self.window)
         cache.removeAll { $0.recordedAt < cutoff }
         selective.removeAll { $0.recordedAt < cutoff }
         trim()
+        return (cache.count, selective.count) != before
     }
 
     private mutating func trim() {
@@ -100,8 +104,14 @@ public final class HookTelemetry {
     }
 
     public func expire() {
-        ledger.expire(now: now())
-        persist()
+        if ledger.expire(now: now()) {
+            persist()
+        }
+    }
+
+    /// Returns once every save asked for so far has reached the store.
+    public func flush() async {
+        await saving?.value
     }
 }
 
@@ -116,8 +126,7 @@ private extension HookTelemetry {
             storageProblem = "Saved hook reports could not be read: \(error.localizedDescription)"
         }
         isLoaded = true
-        ledger.expire(now: now())
-        persist()
+        expire()
     }
 
     func persist() {

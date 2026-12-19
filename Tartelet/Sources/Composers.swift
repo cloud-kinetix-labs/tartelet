@@ -114,6 +114,9 @@ enum Composers {
         sampler: resourceSampler,
         ingestHooks: {
             await controlService.ingestHookInbox()
+        },
+        flushHooks: {
+            await hookTelemetry.flush()
         }
     ) {
         RunnerPool.allCases.flatMap { pool in

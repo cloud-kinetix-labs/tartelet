@@ -169,29 +169,69 @@ final class CLIBinaryHarnessHookAnalyticsTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: inbox.appending(path: "ok.json").path))
     }
 
-    func testAnalyticsCacheRejectsABadSinceAndHooksSurviveARestart() async throws {
+    private func serveHooks(folder: URL) async throws -> HookServe {
         let binary = try CLIBinaryHarness.requireBinary()
+        let world = World(historyDirectory: folder)
+        world.configurePoolsReady()
+        let socket = "/tmp/tt-hk-\(UUID().uuidString.prefix(8)).sock"
+        let server = ControlServer(
+            socketPath: socket, logger: SilentLogger(),
+            stream: { request, write in await world.service.stream(request, write: write) },
+            handle: { request in await world.service.handle(request) }
+        )
+        XCTAssertEqual(server.start(), .listening)
+        world.startTelemetry()
+        return HookServe(
+            world: world, server: server, harness: CLIBinaryHarness(binary: binary, socketPath: socket), socket: socket
+        )
+    }
+
+    func testReadOnlyAnalyticsNeverRewriteTheHookStore() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "hooks-readonly-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hooksFile = folder.appending(path: "hooks.json")
+
+        let fresh = try await serveHooks(folder: folder)
+        defer { fresh.stop() }
+        for arguments in [["analytics", "cache"], ["analytics", "selective"]] {
+            let reply = try await fresh.harness.run(arguments)
+            XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        await fresh.finish()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: hooksFile.path), "a read created hooks.json")
+
+        let first = try await serveHooks(folder: folder)
+        defer { first.stop() }
+        _ = try await first.harness.run(["settings", "set", "analytics.hooks.templates", "mac-template"])
+        let stored = try await first.harness.run(
+            ["analytics", "report"], stdin: cacheReport(jobID: 91, result: "hit", template: "mac-template")
+        )
+        XCTAssertEqual(stored.exit, 0, stored.stdoutText)
+        try await waitUntil { storedJSON(folder, named: "hooks.json", contains: 91) }
+        await first.finish()
+        let written = try fileIdentity(hooksFile)
+
+        let second = try await serveHooks(folder: folder)
+        defer { second.stop() }
+        for arguments in [["analytics", "cache"], ["analytics", "selective"], ["analytics", "cache", "--repo", "example-org/app"]] {
+            let reply = try await second.harness.run(arguments)
+            XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        await second.finish()
+        let after = try fileIdentity(hooksFile)
+        XCTAssertEqual(after.fileNumber, written.fileNumber, "a read replaced hooks.json")
+        XCTAssertEqual(after.contents, written.contents)
+    }
+
+    func testAnalyticsCacheRejectsABadSinceAndHooksSurviveARestart() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "hooks-restart-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
 
-        func serve() async throws -> HookServe {
-            let world = World(historyDirectory: folder)
-            world.configurePoolsReady()
-            let socket = "/tmp/tt-hk-\(UUID().uuidString.prefix(8)).sock"
-            let server = ControlServer(
-                socketPath: socket, logger: SilentLogger(),
-                stream: { request, write in await world.service.stream(request, write: write) },
-                handle: { request in await world.service.handle(request) }
-            )
-            XCTAssertEqual(server.start(), .listening)
-            world.startTelemetry()
-            return HookServe(
-                world: world, server: server, harness: CLIBinaryHarness(binary: binary, socketPath: socket), socket: socket
-            )
-        }
-
-        let first = try await serve()
+        let first = try await serveHooks(folder: folder)
         _ = try await first.harness.run(["settings", "set", "analytics.hooks.templates", "mac-template"])
         let stored = try await first.harness.run(
             ["analytics", "report"], stdin: cacheReport(jobID: 91, result: "hit", template: "mac-template")
@@ -201,9 +241,9 @@ final class CLIBinaryHarnessHookAnalyticsTests: XCTestCase {
         try await waitUntil {
             storedJSON(folder, named: "hooks.json", contains: 91)
         }
-        first.stop()
+        await first.finish()
 
-        let second = try await serve()
+        let second = try await serveHooks(folder: folder)
         defer { second.stop() }
         let cache = try await second.harness.run(["analytics", "cache"])
         CLIEnvelope.assertValid(cache)
@@ -218,9 +258,9 @@ final class CLIBinaryHarnessHookAnalyticsTests: XCTestCase {
         storedCache[0]["recordedAt"] = "2000-01-01T00:00:00Z"
         ledger["cache"] = storedCache
         try JSONSerialization.data(withJSONObject: ledger).write(to: folder.appending(path: "hooks.json"))
-        second.stop()
+        await second.finish()
 
-        let third = try await serve()
+        let third = try await serveHooks(folder: folder)
         defer { third.stop() }
         let expired = try await third.harness.run(["analytics", "cache"])
         CLIEnvelope.assertValid(expired)
@@ -415,6 +455,18 @@ private struct HookServe {
         server.stop()
         unlink(socket)
     }
+
+    /// Stops the server and waits until nothing is left to write to the store.
+    func finish() async {
+        server.stop()
+        unlink(socket)
+        await world.stopTelemetryAndFlush()
+    }
+}
+
+private func fileIdentity(_ url: URL) throws -> (fileNumber: Int, contents: Data) {
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    return (try XCTUnwrap(attributes[.systemFileNumber] as? Int), try Data(contentsOf: url))
 }
 
 private struct HookSchemaCase {

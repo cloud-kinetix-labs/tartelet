@@ -389,6 +389,9 @@ final class World {
         ingestHooks: { [weak self] in
             await self?.service.ingestHookInbox()
         },
+        flushHooks: { [weak self] in
+            await self?.hooks.flush()
+        },
         runningRunners: { [weak self] in
             guard let self else {
                 return []
@@ -405,6 +408,10 @@ final class World {
 
     func stopTelemetry() {
         telemetryRecorder.stop()
+    }
+
+    func stopTelemetryAndFlush() async {
+        await telemetryRecorder.stopAndFlush()
     }
 
     deinit {
