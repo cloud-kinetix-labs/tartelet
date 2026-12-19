@@ -66,7 +66,7 @@ The app checks the plan when a generation is saved, then every 15 seconds.
 1. It stops roles that the plan leaves out, through the same request as **Shut Down** in Settings. A launcher VM's stop command can refuse, for example while a session is active; the switch then stays blocked with `stopRefused` and the stop is retried every minute. Nothing is forced.
 2. It starts roles that the plan names, through the same capacity check as **Start**, and only when a seat is free. A seat is free only after the pool has applied this generation and its running and starting guests fit the plan. A job above the plan finishes first.
 3. It never stops anything that is not a role: not the pool's guests, not other libraries' guests, not untagged manual VMs. A macOS guest outside the plan that holds a needed seat makes the write fail with `seatOutsidePlan`.
-4. Once a generation settles, the app stops acting on it. A role started or stopped by hand afterwards stays that way until the next write.
+4. Once a generation settles, the app stops acting on it. A role started or stopped by hand afterwards stays that way until the next write, unless that role's restart setting is on and the role stopped unexpectedly while the plan still gave it a seat.
 
 ## Restarting a role that stops on its own
 

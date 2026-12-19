@@ -70,7 +70,8 @@ public struct SlotsConfig: Codable, Equatable, Sendable {
     public var roles: [ManualMachineID] = []
     public var presets: [SlotPreset] = []
     /// The newest generation that reached its plan. The app acts on a generation only until it settles, so a VM the
-    /// operator stops or starts by hand afterwards is left as it is until the next write.
+    /// operator stops or starts by hand afterwards is left as it is until the next write, unless that role's restart
+    /// setting is on and the role stopped unexpectedly while the plan still gave it a seat.
     public var settledGeneration = 0
     /// Role names whose unexpected stop is restarted while the plan still gives them a seat. Off unless named here.
     public var restart: [String] = []

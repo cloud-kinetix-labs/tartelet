@@ -57,6 +57,9 @@ public final class SlotController {
         manualMachines.onShutdownRequested = { [weak self] id in
             self?.noteStopRequested(id.name)
         }
+        manualMachines.onShutdownRefused = { [weak self] id in
+            self?.noteStopRefused(id.name)
+        }
     }
 
     /// The plan in force, without refreshing VMs. Nil when no plan has been saved.
@@ -290,7 +293,7 @@ public final class SlotController {
                 config.restart.removeAll { $0 == name }
             }
         }
-        if !enabled {
+        if !dryRun, !enabled {
             restarts[name] = nil
         }
         observation.restarts = restarts

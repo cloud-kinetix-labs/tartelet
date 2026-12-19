@@ -7,6 +7,11 @@ extension SlotController {
         requestedStops.insert(name)
     }
 
+    /// The stop was refused, so the VM is still running and a later crash is unexpected again.
+    public func noteStopRefused(_ name: String) {
+        requestedStops.remove(name)
+    }
+
     func noteRoleStates(_ observation: SlotObservation) {
         let wanted = Set(observation.plan?.vms ?? [])
         let restarting = Set(observation.config.restart)
@@ -17,7 +22,7 @@ extension SlotController {
                     requestedStops.remove(role.name)
                     restarts[role.name] = nil
                 }
-            } else if sawRoleStates, previous?.holdsSeat == true, role.state == .stopped,
+            } else if observation.isCarriedOut, sawRoleStates, previous?.holdsSeat == true, role.state == .stopped,
                       restarting.contains(role.name), wanted.contains(role.name), restarts[role.name] == nil {
                 restarts[role.name] = SlotRestartState(attempts: 0, nextAt: now().addingTimeInterval(restartBackoff))
             }
@@ -33,6 +38,9 @@ extension SlotController {
     }
 
     func overlayRestarts(_ assessment: SlotAssessment, _ observation: SlotObservation) -> SlotAssessment {
+        guard observation.isCarriedOut else {
+            return assessment
+        }
         var assessment = assessment
         let wanted = Set(observation.plan?.vms ?? [])
         for (name, restart) in restarts where wanted.contains(name) {
@@ -70,7 +78,7 @@ extension SlotController {
     }
 
     func restartUnexpectedStops() async {
-        guard let observation = try? await observe(), let plan = observation.plan else {
+        guard let observation = try? await observe(), observation.isCarriedOut, let plan = observation.plan else {
             return
         }
         for name in plan.vms {

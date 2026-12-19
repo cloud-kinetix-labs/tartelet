@@ -138,6 +138,51 @@ final class CLIBinaryHarnessSlotsRestartTests: XCTestCase {
         )
     }
 
+    func testDryRunOffLeavesAPendingRestartInPlace() async throws {
+        let (rig, harness) = try await started()
+        try await settleRunnerPlusQA(rig, harness)
+        _ = try await run(harness, ["slots", "role", "restart", "qa-1", "--on"])
+        try await observeRunning(rig)
+
+        crashQA(rig)
+        await rig.world.slots.tick()
+        let dry = try await run(harness, ["slots", "role", "restart", "qa-1", "--off", "--dry-run"])
+        XCTAssertEqual(dry.exit, 0, dry.stdoutText)
+        XCTAssertEqual(dry.result["dryRun"] as? Bool, true)
+        let roles = try await run(harness, ["slots", "roles"])
+        XCTAssertEqual(
+            (roles.result["roles"] as? [[String: Any]])?.first { $0["name"] as? String == "qa-1" }?["restart"] as? Bool,
+            true, "dry-run --off saved nothing"
+        )
+
+        rig.world.clock += SlotController.restartBackoff
+        await rig.world.slots.tick()
+        XCTAssertTrue(rig.qa.status.hasPrefix("running"), "dry-run --off does not cancel a pending restart")
+    }
+
+    func testARefusedStopDoesNotHideALaterUnexpectedStop() async throws {
+        let (rig, harness) = try await started()
+        try await settleRunnerPlusQA(rig, harness)
+        _ = try await run(harness, ["slots", "role", "restart", "qa-1", "--on"])
+        try await observeRunning(rig)
+
+        rig.qa.stopExit = 10
+        rig.qa.stopStops = false
+        rig.qa.stopOutput = "BUSY: a session is active"
+        let refused = try await run(harness, ["vm", "stop", "qa-1"])
+        XCTAssertNotEqual(refused.exit, 0, refused.stdoutText)
+        XCTAssertTrue(rig.qa.status.hasPrefix("running"), "a refused stop leaves the role running")
+        rig.qa.stopExit = 0
+        rig.qa.stopStops = true
+        rig.qa.stopOutput = ""
+
+        crashQA(rig)
+        await rig.world.slots.tick()
+        rig.world.clock += SlotController.restartBackoff
+        await rig.world.slots.tick()
+        XCTAssertTrue(rig.qa.status.hasPrefix("running"), "a refused stop does not hide a later unexpected stop")
+    }
+
     func testStopsRequestedByVMStopASlotsSwitchOrADrainNeverRestart() async throws {
         let (rig, harness) = try await started()
         try await settleRunnerPlusQA(rig, harness)
@@ -221,6 +266,13 @@ final class CLIBinaryHarnessSlotsRestartTests: XCTestCase {
             1 + SlotController.restartLimit,
             "the original start plus the retry limit; nothing is tried after that"
         )
+
+        let events = try await harness.run(["events", "--type", "slotsRoleRestart", "--last", "20", "--duration", "0"])
+        XCTAssertEqual(events.exit, 0, events.stdoutText)
+        let outcomes = events.lines.compactMap { ($0["data"] as? [String: Any])?["outcome"] as? String }
+        XCTAssertEqual(outcomes.filter { $0 == "failed" }.count, SlotController.restartLimit)
+        XCTAssertEqual(outcomes.last, "blocked")
+        XCTAssertEqual((events.lines.last?["data"] as? [String: Any])?["attempt"] as? String, "\(SlotController.restartLimit)")
     }
 
     func testARestartNeverExceedsTheTwoMacOSSeatsOrTheHostCapacity() async throws {
@@ -341,8 +393,11 @@ final class CLIBinaryHarnessSlotsRestartTests: XCTestCase {
         ControlJSONSchemaCheck.assertValid(try XCTUnwrap(restartReply.json["result"]), schema: restartSchema)
         _ = rig
     }
+}
 
-    private func prepareRoles(_ harness: CLIBinaryHarness) async throws {
+@MainActor
+private extension CLIBinaryHarnessSlotsRestartTests {
+    func prepareRoles(_ harness: CLIBinaryHarness) async throws {
         for arguments in [
             ["slots", "role", "add", "qa-1", "--macos"],
             ["slots", "role", "add", "ci-mac"]
@@ -352,7 +407,7 @@ final class CLIBinaryHarnessSlotsRestartTests: XCTestCase {
         }
     }
 
-    private func settleRunnerPlusQA(_ rig: SlotRig, _ harness: CLIBinaryHarness) async throws {
+    func settleRunnerPlusQA(_ rig: SlotRig, _ harness: CLIBinaryHarness) async throws {
         try await prepareRoles(harness)
         try rig.report(applied: 0, running: 0)
         let set = try await run(harness, ["slots", "set", "--pool", "1", "--vm", "qa-1"])
@@ -366,22 +421,22 @@ final class CLIBinaryHarnessSlotsRestartTests: XCTestCase {
     }
 
     /// Records that the role was seen running, so a later stop can be judged unexpected.
-    private func observeRunning(_ rig: SlotRig) async throws {
+    func observeRunning(_ rig: SlotRig) async throws {
         await rig.world.slots.tick()
         _ = try await rig.run("slots")
     }
 
-    private func crashQA(_ rig: SlotRig) {
+    func crashQA(_ rig: SlotRig) {
         rig.qa.status = "stopped"
         rig.syncLauncherGuest()
     }
 
-    private func crashCIMac(_ rig: SlotRig) {
+    func crashCIMac(_ rig: SlotRig) {
         rig.world.host.libraries[rig.world.selectedLibrary]?["ci-mac"] = .stopped
         rig.world.host.running.removeAll { $0.name == "ci-mac" }
     }
 
-    private func vm(_ reply: CLIBinaryHarness.Reply, named name: String) -> [String: Any]? {
+    func vm(_ reply: CLIBinaryHarness.Reply, named name: String) -> [String: Any]? {
         ((reply.result["actual"] as? [String: Any])?["vms"] as? [[String: Any]])?.first { $0["name"] as? String == name }
     }
 }
