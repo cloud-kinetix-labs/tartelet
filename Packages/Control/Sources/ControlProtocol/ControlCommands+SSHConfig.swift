@@ -27,12 +27,12 @@ public extension ControlCommands {
             ],
             summary: "Write SSH configuration that maps each manual and role VM name to its current address and guest username.",
             details: "`--print` reports the entries and writes nothing. Without flags, Tartelet writes its own SSH configuration "
-                + "file and reports its path. Re-running the command updates addresses. Once that file exists, later commands "
-                + "rewrite it so a changed address is kept current. A stopped VM is marked with a comment and "
-                + "has no Host block, so SSH cannot reach a stale address. `--install` adds one Include line to the user's SSH "
-                + "configuration and keeps a backup of the previous file; running it again changes nothing. `--uninstall` removes "
-                + "that Include line. Passwords and other secrets are never written. The guest username is the saved pool login for "
-                + "that VM's system; the password is never included.",
+                + "file and reports its path. Re-running the command updates addresses. Once that file exists, later owner "
+                + "commands rewrite it so a changed address is kept current. A read-only caller never rewrites it. A stopped VM is "
+                + "marked with a comment and has no Host block, so SSH cannot reach a stale address. `--install` adds one Include "
+                + "line to the user's SSH configuration and keeps a backup of the previous file; running it again changes nothing. "
+                + "`--uninstall` removes that Include line. Passwords and other secrets are never written. The guest username is "
+                + "the saved pool login for that VM's system; the password is never included.",
             writes: true,
             result: sshConfigResult,
             errors: SSHConfigErrors.all

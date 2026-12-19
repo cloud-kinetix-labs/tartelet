@@ -15,6 +15,8 @@ public struct ControlRequest: Codable, Equatable, Sendable {
     public var readsStandardInput: Bool
     /// The standard input the app read after the line. It is never encoded: only the connection carries it.
     public var standardInput: Data
+    /// False when a read-only caller sent the request. Never encoded: the socket decides it from the peer.
+    public var callerMayWrite = true
 
     public init(argv: [String], protocol: Int = Self.currentProtocol) {
         self.init(argv: argv, readsStandardInput: false, protocol: `protocol`)
@@ -82,7 +84,7 @@ public enum ControlExit: Int32, CaseIterable, Sendable {
         case .timedOut:
             "the app did not answer in time"
         case .forbidden:
-            "the socket belongs to another user"
+            "the socket belongs to another user, the caller has no grant, or a read-only caller asked for a write"
         case .unreachableHost:
             "the Mac named by --host could not be reached over ssh"
         }

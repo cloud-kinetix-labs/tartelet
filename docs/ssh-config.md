@@ -35,7 +35,7 @@ Host ci-mac
 
 A stopped, suspended, starting, stopping or missing VM is marked with a comment such as `# ci-mac is stopped` and has no `Host` block, so SSH cannot connect to a stale address. A running VM that has no address yet is marked the same way.
 
-Re-running `ssh-config` updates addresses when a VM's address changes, and marks a VM that has stopped. Once the file exists, Tartelet also rewrites it after later commands so a changed address is kept current. `--print` reads the machines already on the list and writes nothing.
+Re-running `ssh-config` updates addresses when a VM's address changes, and marks a VM that has stopped. Once the file exists, Tartelet also rewrites it after later owner commands so a changed address is kept current. A read-only caller never rewrites that file. `--print` reads the machines already on the list and writes nothing.
 
 `--install` edits `~/.ssh/config`. The backup is `~/.ssh/config.tartelet-backup`. The `Include` line names Tartelet's file.
 

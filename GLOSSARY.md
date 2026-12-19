@@ -248,7 +248,7 @@ _Avoid_: wizard, optimizer
 ## Control plane
 
 **Control Socket**:
-The Unix socket the running app listens on, `control.sock` in its Application Support folder. `TARTELET_CONTROL_SOCKET` overrides the path. Only the user the app runs as may connect.
+The Unix socket the running app listens on, `control.sock` in its Application Support folder. `TARTELET_CONTROL_SOCKET` overrides the path. The user the app runs as may connect and write. `control.readOnlyUsers` grants named local users read-only access; every write from those callers is refused.
 _Avoid_: IPC port, RPC endpoint, HTTP API
 
 **Control Protocol**:
