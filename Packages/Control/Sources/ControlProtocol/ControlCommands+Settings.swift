@@ -34,7 +34,8 @@ public extension ControlCommands {
             summary: "All non-secret settings, or one named setting.",
             details: "Reads the same store the Settings window edits. A secret is reported only as set or unset. "
                 + "An unknown key is refused. `keepAwake` is true when Tartelet keeps the Mac awake while a runner pool "
-                + "or slots role VM is running. `control.readOnlyUsers` is the comma-separated list of local users granted "
+                + "or slots role VM is running. `launchAtLogin` is true when the headless daemon starts at login. "
+                + "`control.readOnlyUsers` is the comma-separated list of local users granted "
                 + "read-only access to the control socket. `analytics.hooks.repositories` and "
                 + "`analytics.hooks.templates` opt repositories or runner templates in to cache and "
                 + "selective-execution hook reports; both default to empty, which collects nothing.",
@@ -51,6 +52,7 @@ public extension ControlCommands {
                 + "settings intact. `--dry-run` runs the same validation and returns the diff without saving. "
                 + "Setting a value to what it already is succeeds and reports no change. Secrets are never written here. "
                 + "`keepAwake` takes true or false and may change while a pool is running. "
+                + "`launchAtLogin` takes true or false. `--dry-run` does not install or remove the login item. "
                 + "`control.readOnlyUsers` takes comma-separated local user names; an empty value grants nobody. "
                 + "A granted caller may read and every write is refused with exit 77. "
                 + "`analytics.hooks.repositories` takes comma-separated owner/name values; "

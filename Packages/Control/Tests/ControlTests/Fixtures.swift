@@ -269,11 +269,24 @@ final class World {
     var settingsWriteHook: ((Int) throws -> Void)?
     private(set) lazy var slots = SlotController(
         store: FileSlotStore(directory: slotsFolder), manualMachines: manualMachines,
-        macOSGuests: { [weak self] in self?.macOSGuests() }, ownPoolSeats: { [weak self] in self?.ownPoolSeats ?? 0 },
+        macOSGuests: { [weak self] in self?.macOSGuests() },
+        ownPoolSeats: { [weak self] in
+            guard let self else {
+                return 0
+            }
+            let started = self.pools.fleet(.macOS).isStarted
+                ? self.settings[pool: .macOS, \.numberOfVirtualMachines] : 0
+            return max(self.ownPoolSeats, started)
+        },
         now: { [weak self] in self?.clock ?? .distantPast }, retryAfter: slotRetryAfter
     )
     private(set) lazy var keepAwake = KeepAwakeController(
         settings: settings, pools: pools, manualMachines: manualMachines, slots: slots
+    )
+    private(set) lazy var loginRestore = LoginRestoreController(
+        settings: settings, pools: pools, poolStateFile: opsFolder.appending(path: "pool-state.json"),
+        readCapacity: { [admission] in try await admission.read(templates: $0) },
+        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, slots: slots
     )
     private(set) lazy var service = ControlService(
         app: app, settingsStore: settings, pools: pools, manualMachines: manualMachines, jobHistory: history,
@@ -282,6 +295,7 @@ final class World {
         hookInbox: hookInbox,
         readCapacity: { [admission] in try await admission.read(templates: $0) },
         sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, sshProbe: sshProbe, slots: slots, keepAwake: keepAwake,
+        loginRestore: loginRestore,
         isEditorStarted: { [unowned self] in self.editorStarted },
         beforeSettingsWrite: { [unowned self] index in try self.settingsWriteHook?(index) },
         eventLog: eventLog,

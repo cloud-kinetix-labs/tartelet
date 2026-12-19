@@ -13,6 +13,7 @@ public final class AppStorageSettingsStore: SettingsStore {
         // The previous release only offers one or two Macs, so a disabled Mac pool is kept apart from the count it reads.
         static let macOSPoolDisabled = "macOS.disabled"
         static let startVirtualMachinesOnLaunch = "startVirtualMachinesOnLaunch"
+        static let launchAtLogin = "launchAtLogin"
         static let keepAwake = "keepAwake"
         static let runnersServedElsewhere = "runnersServedElsewhere"
         static let highestStartPressure = "highestStartPressure"
@@ -109,6 +110,17 @@ public final class AppStorageSettingsStore: SettingsStore {
             }
         }
     }
+    public var launchAtLogin: Bool {
+        get {
+            access(keyPath: \.launchAtLogin)
+            return userDefaults.bool(forKey: AppStorageKey.launchAtLogin)
+        }
+        set {
+            withMutation(keyPath: \.launchAtLogin) {
+                userDefaults.setValue(newValue, forKey: AppStorageKey.launchAtLogin)
+            }
+        }
+    }
     public var keepAwake: Bool {
         get {
             access(keyPath: \.keepAwake)
@@ -163,28 +175,6 @@ public final class AppStorageSettingsStore: SettingsStore {
         set {
             withMutation(keyPath: \.controlReadOnlyUsers) {
                 userDefaults.setValue(newValue, forKey: AppStorageKey.controlReadOnlyUsers)
-            }
-        }
-    }
-    public var analyticsHookRepositories: String {
-        get {
-            access(keyPath: \.analyticsHookRepositories)
-            return userDefaults.string(forKey: AppStorageKey.analyticsHookRepositories) ?? ""
-        }
-        set {
-            withMutation(keyPath: \.analyticsHookRepositories) {
-                userDefaults.setValue(newValue, forKey: AppStorageKey.analyticsHookRepositories)
-            }
-        }
-    }
-    public var analyticsHookTemplates: String {
-        get {
-            access(keyPath: \.analyticsHookTemplates)
-            return userDefaults.string(forKey: AppStorageKey.analyticsHookTemplates) ?? ""
-        }
-        set {
-            withMutation(keyPath: \.analyticsHookTemplates) {
-                userDefaults.setValue(newValue, forKey: AppStorageKey.analyticsHookTemplates)
             }
         }
     }
@@ -353,6 +343,32 @@ public final class AppStorageSettingsStore: SettingsStore {
 
     public init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
+    }
+}
+
+extension AppStorageSettingsStore {
+    public var analyticsHookRepositories: String {
+        get {
+            access(keyPath: \.analyticsHookRepositories)
+            return userDefaults.string(forKey: AppStorageKey.analyticsHookRepositories) ?? ""
+        }
+        set {
+            withMutation(keyPath: \.analyticsHookRepositories) {
+                userDefaults.setValue(newValue, forKey: AppStorageKey.analyticsHookRepositories)
+            }
+        }
+    }
+
+    public var analyticsHookTemplates: String {
+        get {
+            access(keyPath: \.analyticsHookTemplates)
+            return userDefaults.string(forKey: AppStorageKey.analyticsHookTemplates) ?? ""
+        }
+        set {
+            withMutation(keyPath: \.analyticsHookTemplates) {
+                userDefaults.setValue(newValue, forKey: AppStorageKey.analyticsHookTemplates)
+            }
+        }
     }
 }
 
