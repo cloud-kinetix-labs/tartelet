@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             await Composers.slotController.run(every: .seconds(15))
         }
+        Composers.keepAwake.start()
         if Composers.settingsStore.startVirtualMachinesOnLaunch && !Composers.settingsStore.runnersServedElsewhere {
             for pool in RunnerPool.allCases {
                 Composers.pools.start(pool, numberOfMachines: Composers.settingsStore[pool: pool, \.numberOfVirtualMachines])
@@ -41,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Composers.keepAwake.release()
         Composers.controlServer.stop()
         Composers.editor.stop()
         for pool in RunnerPool.allCases {

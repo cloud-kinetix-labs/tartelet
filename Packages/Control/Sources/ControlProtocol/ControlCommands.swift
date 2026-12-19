@@ -146,7 +146,8 @@ public enum ControlCommands {
         ControlCommand(
             ["status"],
             summary: "Settings, both pools and their readiness.",
-            details: "Readiness is the menu bar's check, which reads the Keychain. Secrets are reported only as set or unset."
+            details: "Readiness is the menu bar's check, which reads the Keychain. Secrets are reported only as set or unset. "
+                + "`keepAwakeHold` is true while Tartelet is keeping the Mac from idle sleep."
         ),
         ControlCommand(
             ["capacity"],
