@@ -161,6 +161,8 @@ public final class FakeLauncherHost: LauncherHost {
 
     private var vms: [String: (vm: Machine, role: String)] = [:]
     public private(set) var ran: [String] = []
+    /// How long every command takes before it runs, as on a Mac too busy to answer promptly.
+    public var latency: Duration = .zero
 
     public init() {}
 
@@ -175,6 +177,9 @@ public final class FakeLauncherHost: LauncherHost {
     }
 
     public func run(_ command: String, timeout: Duration) async throws -> LauncherResult {
+        if latency > .zero {
+            try? await Task.sleep(for: latency)
+        }
         ran.append(command)
         guard let (vm, role) = vms[command] else {
             return LauncherResult(exitStatus: 127, output: "command not found")
