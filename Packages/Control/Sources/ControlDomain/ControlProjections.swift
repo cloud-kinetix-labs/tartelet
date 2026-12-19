@@ -270,6 +270,36 @@ struct GuestCommandProjection: Encodable {
     }
 }
 
+struct ImagesProjection: Encodable {
+    struct Machine: Encodable {
+        var name: String
+        var library: String?
+        var system: String
+        var cpus: Int
+        var memoryBytes: UInt64
+        var state: String
+        var use: String
+    }
+
+    var selectedLibrary: String
+    var machines: [Machine]
+
+    init(selectedLibrary: String, images: [LocalImage]) {
+        self.selectedLibrary = selectedLibrary
+        machines = images.map { image in
+            Machine(
+                name: image.name,
+                library: image.library,
+                system: image.spec.os.rawValue,
+                cpus: image.spec.cpuCount,
+                memoryBytes: image.spec.memoryBytes,
+                state: ManualMachinesProjection.state(image.state).0,
+                use: image.use.rawValue
+            )
+        }
+    }
+}
+
 struct ManualMachinesProjection: Encodable {
     struct Machine: Encodable {
         var name: String

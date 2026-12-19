@@ -32,6 +32,7 @@ enum ControlSchemas {
         "pool stop": poolChange,
         "pool drain": poolChange,
         "capacity": capacity,
+        "images list": imagesList,
         "vm list": vmList,
         "vm start": machineChange,
         "vm stop": machineChange,

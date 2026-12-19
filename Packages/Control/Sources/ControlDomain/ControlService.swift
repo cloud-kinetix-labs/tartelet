@@ -10,7 +10,8 @@ import VirtualMachineDomain
 /// runs a command inside a guest, `pool start` (the menu bar's Start), `pool drain` (the menu bar's Stop), `pool stop`
 /// (an immediate stop that deletes clones), `settings set`, which saves the Settings window's store, and the slots writes,
 /// which change only the Slots folder. `vm list`, `vm exec` and every slots command run the same discovery the Settings
-/// window runs, which can add running guests from other libraries to the saved list.
+/// window runs, which can add running guests from other libraries to the saved list. `images list` reads the same
+/// libraries and saves nothing.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -72,6 +73,8 @@ public final class ControlService<Store: SettingsStore> {
             ).handle(invocation)
         case ["capacity"]:
             return await capacity(invocation.counts)
+        case ["images", "list"]:
+            return await imagesList()
         case ["vm", "list"]:
             await manualMachines.refresh()
             return reply(ManualMachinesProjection(manualMachines))
@@ -257,6 +260,35 @@ private extension ControlService {
             message: "The command stopped waiting before this ran, so nothing was changed.",
             app: app
         )
+    }
+
+    /// `images list`: local Tart machines Tartelet can already see. Discovery is left to `vm list`.
+    func imagesList() async -> Data {
+        let templates = Set(RunnerPool.allCases.compactMap { settingsStore[pool: $0, \.virtualMachine].templateName })
+        let roles: [ManualMachineID]
+        do {
+            roles = try slots?.taggedRoles() ?? []
+        } catch let error as SlotError {
+            return ControlJSON.failure(.internalError, code: error.code.rawValue, message: error.message, app: app)
+        } catch {
+            return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
+        }
+        do {
+            let images = try await manualMachines.localImages(templates: templates, roles: roles)
+            return reply(ImagesProjection(
+                selectedLibrary: ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library,
+                images: images
+            ))
+        } catch ManualMachineError.tartMissing {
+            return ControlJSON.failure(.refused, code: "tartMissing", message: "Tart could not be found", app: app)
+        } catch let ManualMachineError.libraryUnavailable(library) {
+            return ControlJSON.failure(
+                .refused, code: "libraryUnavailable",
+                message: "The Tart library \(library) could not be read", app: app
+            )
+        } catch {
+            return ControlJSON.failure(.refused, code: "unavailable", message: error.localizedDescription, app: app)
+        }
     }
 
     func capacity(_ flags: [String: Int]) async -> Data {
