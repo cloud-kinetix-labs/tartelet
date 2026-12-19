@@ -286,15 +286,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             try await check(arguments, command: name)
         }
 
-        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
-        rig.world.host.running.append(ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac"))
-        rig.world.host.ipAddresses["ci-mac"] = "192.168.64.21"
-        try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], command: "vm exec")
-        try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], command: "vm exec")
-        try await check(["vm", "ip", "ci-mac"], command: "vm ip")
-        try await check(["vm", "ip", "no-such-vm"], command: "vm ip")
-        try await check(["vm", "wait", "ci-mac", "--timeout", "1"], command: "vm wait")
-        try await check(["vm", "wait", "no-such-vm", "--timeout", "1"], command: "vm wait")
+        try await CLIGuestSchema.check(rig, check: check)
 
         let completion = try await harness.run(["completion", "zsh"])
         XCTAssertEqual(completion.exit, 0)
@@ -375,6 +367,25 @@ final class CLIBinaryHarnessTests: XCTestCase {
             )
         ]
         try rig.report(applied: 0, running: 0)
+    }
+}
+
+/// Running-guest commands so `vm exec`, `vm ip` and `vm wait` can succeed against their schemas.
+@MainActor
+private enum CLIGuestSchema {
+    static func check(
+        _ rig: SlotRig,
+        check: ([String], String, StaticString, UInt) async throws -> Void
+    ) async throws {
+        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
+        rig.world.host.running.append(ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac"))
+        rig.world.host.ipAddresses["ci-mac"] = "192.168.64.21"
+        try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
+        try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
+        try await check(["vm", "ip", "ci-mac"], "vm ip", #filePath, #line)
+        try await check(["vm", "ip", "no-such-vm"], "vm ip", #filePath, #line)
+        try await check(["vm", "wait", "ci-mac", "--timeout", "1"], "vm wait", #filePath, #line)
+        try await check(["vm", "wait", "no-such-vm", "--timeout", "1"], "vm wait", #filePath, #line)
     }
 }
 
