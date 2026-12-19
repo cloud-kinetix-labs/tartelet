@@ -274,8 +274,9 @@ private extension ControlClient {
         if let error = UnixSocket.connect(fd, to: socketPath) {
             return unreachable(error)
         }
-        // The socket may sit in a folder others can write to, where another user could have bound the path first.
-        guard peerUID(fd) == getuid() else {
+        // The owner talks only to a server running as the owner. Another local user may talk to the owner's socket,
+        // and only when that socket file is owned by the process that accepted the connection.
+        guard trustedServer(fd) else {
             return .failure(.forbidden, code: "forbidden", message: "The control socket at \(socketPath) is served by another user, so nothing was sent to it")
         }
         var request = request
@@ -332,8 +333,25 @@ private extension ControlClient {
             }
             return .input(data)
         } catch {
-            return .refused(.failure(.internalError, code: "internal", message: "The command's standard input could not be read: \(error.localizedDescription)"))
+            return .refused(.failure(
+                .internalError, code: "internal",
+                message: "The command's standard input could not be read: \(error.localizedDescription)"
+            ))
         }
+    }
+
+    func trustedServer(_ fd: Int32) -> Bool {
+        guard let peer = peerUID(fd) else {
+            return false
+        }
+        var status = stat()
+        guard lstat(socketPath, &status) == 0 else {
+            return false
+        }
+        if status.st_uid == getuid() {
+            return peer == getuid()
+        }
+        return peer == status.st_uid
     }
 
     func unreachable(_ error: Int32) -> Exchange {

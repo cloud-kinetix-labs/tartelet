@@ -5,7 +5,9 @@ import LoggingDomain
 
 /// The app's end of the control socket: one JSON line in, one JSON line out, then the connection closes. A request that
 /// reads standard input has the input on the connection after its line, read to its end before the request runs.
-/// Only the user the app runs as may connect: the folder is 0700, the socket 0600, and each peer's uid is checked.
+/// The user the app runs as may connect and write. Named local users in `control.readOnlyUsers` may connect and read.
+/// With no grant the folder is 0700 and the socket 0600; a grant opens the folder to 0711 and the socket to 0666, and
+/// each peer's uid is still checked.
 public final class ControlServer: @unchecked Sendable {
     public enum StartOutcome: Equatable, Sendable {
         case listening
@@ -23,6 +25,10 @@ public final class ControlServer: @unchecked Sendable {
     private let answerLimit: Duration
     private let inputTimeout: Duration
     private let peerUID: @Sendable (Int32) -> uid_t?
+    /// True when this uid is a named local user granted read-only access.
+    private let readOnlyAccess: @Sendable (uid_t) -> Bool
+    /// True when at least one local user is granted read-only access, so the socket must be reachable.
+    private let sharesSocket: @Sendable () -> Bool
     private let handle: Handler
     private let queue = DispatchQueue(label: "dk.shape.Tartelet.control")
     private var listener: Int32 = -1
@@ -38,6 +44,8 @@ public final class ControlServer: @unchecked Sendable {
         answerLimit: Duration = .seconds(600),
         inputTimeout: Duration = .seconds(60),
         peerUID: @escaping @Sendable (Int32) -> uid_t? = ControlServer.peerUID,
+        readOnlyAccess: @escaping @Sendable (uid_t) -> Bool = { _ in false },
+        sharesSocket: @escaping @Sendable () -> Bool = { false },
         handle: @escaping Handler
     ) {
         self.socketPath = socketPath
@@ -47,6 +55,8 @@ public final class ControlServer: @unchecked Sendable {
         self.answerLimit = answerLimit
         self.inputTimeout = inputTimeout
         self.peerUID = peerUID
+        self.readOnlyAccess = readOnlyAccess
+        self.sharesSocket = sharesSocket
         self.handle = handle
     }
 
@@ -125,7 +135,12 @@ private extension ControlServer {
             close(fd)
             return .failed("\(socketPath) is longer than \(ControlSocket.maximumPathBytes) bytes")
         }
-        guard bound == 0, chmod(socketPath, 0o600) == 0, listen(fd, 16) == 0 else {
+        guard bound == 0, listen(fd, 16) == 0 else {
+            let reason = String(cString: strerror(errno))
+            close(fd)
+            return .failed(reason)
+        }
+        guard applyPermissions() else {
             let reason = String(cString: strerror(errno))
             close(fd)
             return .failed(reason)
@@ -153,7 +168,14 @@ private extension ControlServer {
         var on: Int32 = 1
         setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         UnixSocket.limitWrites(connection, to: replyTimeout)
-        guard peerUID(connection) == getuid() else {
+        applyPermissions()
+        let caller = peerUID(connection)
+        let access: Access
+        if caller == getuid() {
+            access = .owner
+        } else if let caller, readOnlyAccess(caller) {
+            access = .readOnly
+        } else {
             logger.error("Control socket refused a connection from another user")
             _ = UnixSocket.writeAll(
                 connection,
@@ -164,11 +186,13 @@ private extension ControlServer {
         }
         let deadline = ContinuousClock.now.advanced(by: requestTimeout)
         DispatchQueue.global(qos: .userInitiated).async { [self] in
-            serve(connection, until: deadline)
+            serve(connection, until: deadline, access: access)
         }
     }
 
-    func serve(_ connection: Int32, until deadline: ContinuousClock.Instant) {
+    func serve(_ connection: Int32, until deadline: ContinuousClock.Instant, access: Access) {
+        // A settings write can open or close the socket to other users; apply that before the next connect.
+        defer { applyPermissions() }
         let reply: (Data) -> Void = { data in
             _ = UnixSocket.writeAll(connection, data)
             close(connection)
@@ -194,12 +218,12 @@ private extension ControlServer {
                 ))
             }
             guard request.readsStandardInput else {
-                return respond(to: request, on: connection)
+                return respond(to: request, on: connection, access: access)
             }
             guard let withInput = input(behind: request, arrived: arrived, on: connection, reply: reply) else {
                 return
             }
-            respond(to: withInput, on: connection)
+            respond(to: withInput, on: connection, access: access)
         case .timedOut:
             reply(ControlJSON.failure(.usage, code: "usage", message: "No complete request arrived within \(requestTimeout.components.seconds) s"))
         case .tooLarge:
@@ -244,7 +268,18 @@ private extension ControlServer {
     /// Runs the handler and answers when it returns. A command that went away, because it timed out or was interrupted,
     /// closes its end of the socket; the handler's task is then cancelled, and a request still waiting for the main
     /// actor is dropped when it gets there, so nothing a command stopped waiting for happens later.
-    func respond(to request: ControlRequest, on connection: Int32) {
+    func respond(to request: ControlRequest, on connection: Int32, access: Access) {
+        if access == .readOnly, ControlCommands.match(request.argv)?.command.writes == true {
+            _ = UnixSocket.writeAll(
+                connection,
+                ControlJSON.failure(
+                    .forbidden, code: "readOnly",
+                    message: "This caller has read-only access to the control socket, so a write was refused and nothing was changed"
+                )
+            )
+            close(connection)
+            return
+        }
         var ends: [Int32] = [0, 0]
         guard pipe(&ends) == 0 else {
             _ = UnixSocket.writeAll(
@@ -284,6 +319,26 @@ private extension ControlServer {
         }
         close(connection)
     }
+
+    /// Owner-only while no user is granted; reachable, still checked by uid, once a grant is saved.
+    @discardableResult
+    func applyPermissions() -> Bool {
+        let shared = sharesSocket()
+        guard chmod(socketPath, shared ? 0o666 : 0o600) == 0 else {
+            return false
+        }
+        let folder = (socketPath as NSString).deletingLastPathComponent
+        var status = stat()
+        guard lstat(folder, &status) == 0, status.st_uid == getuid() else {
+            return true
+        }
+        return chmod(folder, shared ? 0o711 : 0o700) == 0
+    }
+}
+
+private enum Access {
+    case owner
+    case readOnly
 }
 
 private final class Answer: @unchecked Sendable {

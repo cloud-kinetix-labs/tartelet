@@ -144,6 +144,12 @@ enum Composers {
     @MainActor static let controlServer = ControlServer(
         socketPath: ControlSocket.path(bundleIdentifier: Bundle.main.bundleIdentifier ?? ControlSocket.defaultBundleIdentifier),
         logger: logger(subsystem: "ControlServer"),
+        readOnlyAccess: { uid in
+            ControlAccess.isGranted(uid, names: ControlAccess.savedNames())
+        },
+        sharesSocket: {
+            !ControlAccess.names(in: ControlAccess.savedNames()).isEmpty
+        },
         handle: { request in await controlService.handle(request) }
     )
 

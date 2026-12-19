@@ -1,3 +1,4 @@
+import ControlProtocol
 import Foundation
 import GitHubDomain
 import SettingsDomain
@@ -11,6 +12,7 @@ struct SettingsSnapshot: Equatable {
     var runnersServedElsewhere: Bool
     var highestStartPressure: MemoryPressure
     var cpuOvercommit: Int
+    var controlReadOnlyUsers: String
     var githubRunnerScope: GitHubRunnerScope
     var gitHubPrivateKeyName: String?
     var organization: String?
@@ -43,6 +45,7 @@ struct SettingsSnapshot: Equatable {
             "runnersServedElsewhere": .bool(runnersServedElsewhere),
             "highestStartPressure": .string(highestStartPressure.rawValue),
             "cpuOvercommit": .integer(cpuOvercommit),
+            "control.readOnlyUsers": .string(controlReadOnlyUsers),
             "githubRunnerScope": .string(githubRunnerScope.rawValue),
             "gitHub.privateKeyName": gitHubPrivateKeyName.map(SettingsJSON.string) ?? .null,
             "gitHub.organization": organization.map(SettingsJSON.string) ?? .null,
@@ -76,6 +79,7 @@ struct SettingsSnapshot: Equatable {
         runnersServedElsewhere = store.runnersServedElsewhere
         highestStartPressure = store.highestStartPressure
         cpuOvercommit = store.cpuOvercommit
+        controlReadOnlyUsers = store.controlReadOnlyUsers
         githubRunnerScope = store.githubRunnerScope
         gitHubPrivateKeyName = store.gitHubPrivateKeyName
         organization = gitHub.organizationName
@@ -184,6 +188,11 @@ extension SettingsSnapshot {
             highestStartPressure = pressure
         case "cpuOvercommit":
             cpuOvercommit = try Self.bounded(raw, key: key, range: 1 ... 4)
+        case "control.readOnlyUsers":
+            if let unknown = ControlAccess.unknownName(in: raw) {
+                throw SettingsCommandError.invalidValue(key, "\(key) names local users; \(unknown) is not a local user")
+            }
+            controlReadOnlyUsers = ControlAccess.stored(raw)
         default:
             return false
         }
@@ -333,6 +342,8 @@ private extension SettingsSnapshot {
             store.highestStartPressure = highestStartPressure
         case "cpuOvercommit":
             store.cpuOvercommit = cpuOvercommit
+        case "control.readOnlyUsers":
+            store.controlReadOnlyUsers = controlReadOnlyUsers
         default:
             return false
         }

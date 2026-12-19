@@ -82,7 +82,7 @@ public enum ControlExit: Int32, CaseIterable, Sendable {
         case .timedOut:
             "the app did not answer in time"
         case .forbidden:
-            "the socket belongs to another user"
+            "the socket belongs to another user, the caller has no grant, or a read-only caller asked for a write"
         case .unreachableHost:
             "the Mac named by --host could not be reached over ssh"
         }

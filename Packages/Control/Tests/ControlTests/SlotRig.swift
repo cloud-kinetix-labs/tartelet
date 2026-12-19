@@ -88,7 +88,16 @@ final class SlotRig {
     func startServer() {
         let world = world
         let logs = logs
-        let server = ControlServer(socketPath: socket, logger: logs) { request in
+        let suiteName = world.suiteName
+        let server = ControlServer(
+            socketPath: socket, logger: logs,
+            readOnlyAccess: { uid in
+                ControlAccess.isGranted(uid, names: ControlAccess.savedNames(suiteName: suiteName))
+            },
+            sharesSocket: {
+                !ControlAccess.names(in: ControlAccess.savedNames(suiteName: suiteName)).isEmpty
+            }
+        ) { request in
             await world.service.handle(request)
         }
         XCTAssertEqual(server.start(), .listening)

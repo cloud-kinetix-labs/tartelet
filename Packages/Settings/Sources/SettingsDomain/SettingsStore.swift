@@ -14,6 +14,8 @@ public protocol SettingsStore: AnyObject {
     var highestStartPressure: MemoryPressure { get set }
     /// Virtual CPUs that may be promised per physical core, from 1 to 4. One keeps every guest on its own core.
     var cpuOvercommit: Int { get set }
+    /// Local user names granted read-only access to the control socket, comma-separated. Empty grants nobody.
+    var controlReadOnlyUsers: String { get set }
     var gitHubPrivateKeyName: String? { get set }
     var gitHubRunnerDisableUpdates: Bool { get set }
     var gitHubRunnerLabels: String { get set }

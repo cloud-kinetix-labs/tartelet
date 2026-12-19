@@ -33,7 +33,8 @@ public extension ControlCommands {
             optionalArguments: ["KEY"],
             summary: "All non-secret settings, or one named setting.",
             details: "Reads the same store the Settings window edits. A secret is reported only as set or unset. "
-                + "An unknown key is refused.",
+                + "An unknown key is refused. `control.readOnlyUsers` is the comma-separated list of local users granted "
+                + "read-only access to the control socket.",
             result: settingsGetResult, errors: SettingsErrors.reads
         ),
         ControlCommand(
@@ -45,7 +46,9 @@ public extension ControlCommands {
             summary: "Change one or more settings, after the same checks the Settings window uses.",
             details: "Each KEY VALUE pair is one setting. The write is atomic: a refused or failed write leaves the previous "
                 + "settings intact. `--dry-run` runs the same validation and returns the diff without saving. "
-                + "Setting a value to what it already is succeeds and reports no change. Secrets are never written here.",
+                + "Setting a value to what it already is succeeds and reports no change. Secrets are never written here. "
+                + "`control.readOnlyUsers` takes comma-separated local user names; an empty value grants nobody. "
+                + "A granted caller may read and every write is refused with exit 77.",
             writes: true, result: settingsSetResult, errors: SettingsErrors.writes
         )
     ]

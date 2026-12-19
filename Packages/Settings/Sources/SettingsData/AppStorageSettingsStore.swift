@@ -16,6 +16,7 @@ public final class AppStorageSettingsStore: SettingsStore {
         static let runnersServedElsewhere = "runnersServedElsewhere"
         static let highestStartPressure = "highestStartPressure"
         static let cpuOvercommit = "cpuOvercommit"
+        static let controlReadOnlyUsers = "control.readOnlyUsers"
         static let gitHubPrivateKeyName = "gitHubPrivateKeyName"
         static let gitHubRunnerDisableUpdates = "gitHubRunnerDisableUpdates"
         static let gitHubRunnerLabels = "gitHubRunnerLabels"
@@ -137,6 +138,17 @@ public final class AppStorageSettingsStore: SettingsStore {
         set {
             withMutation(keyPath: \.cpuOvercommit) {
                 userDefaults.setValue(min(max(newValue, 1), 4), forKey: AppStorageKey.cpuOvercommit)
+            }
+        }
+    }
+    public var controlReadOnlyUsers: String {
+        get {
+            access(keyPath: \.controlReadOnlyUsers)
+            return userDefaults.string(forKey: AppStorageKey.controlReadOnlyUsers) ?? ""
+        }
+        set {
+            withMutation(keyPath: \.controlReadOnlyUsers) {
+                userDefaults.setValue(newValue, forKey: AppStorageKey.controlReadOnlyUsers)
             }
         }
     }

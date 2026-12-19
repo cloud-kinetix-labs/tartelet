@@ -10,13 +10,25 @@ enum ControlSchemas {
         ControlErrorCode("not-running", .notRunning, "The app is not running, or is too old to have a control socket."),
         ControlErrorCode("internal", .internalError, "The command or the app hit an internal error."),
         ControlErrorCode("timed-out", .timedOut, "The app did not answer in time."),
-        ControlErrorCode("forbidden", .forbidden, "The socket belongs to another user.")
+        ControlErrorCode("forbidden", .forbidden, "The socket belongs to another user, or the caller has no grant."),
+        ControlErrorCode(
+            "readOnly", .forbidden,
+            "The caller is granted read-only access and asked for a write. Nothing was changed."
+        )
     ]
+
+    static let readOnly = ControlErrorCode(
+        "readOnly", .forbidden,
+        "The caller is granted read-only access and asked for a write. Nothing was changed."
+    )
 
     static func documented(_ command: ControlCommand) -> ControlCommand {
         var listed = command
         listed.resultSchema = result(for: command.name)
         listed.errorSchema = error
+        if listed.writes, !listed.errors.contains(where: { $0.code == readOnly.code }) {
+            listed.errors.append(readOnly)
+        }
         return listed
     }
 
