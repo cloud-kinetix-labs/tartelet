@@ -135,7 +135,7 @@ public struct ControlInvocation: Equatable, Sendable {
     public var rest: [String] = []
 }
 
-/// The one table behind help, schema and parsing, compiled into both the command and the app.
+/// The one table behind help, schema, completion and parsing, compiled into both the command and the app.
 public enum ControlCommands {
     /// A key marked `?` is left out when it has no value.
     static let vmListResult = "{selectedLibrary, machines:[{name, library?, ownership:external|persistentCopy|launcher, state, stateDetail?, "
@@ -220,7 +220,15 @@ public enum ControlCommands {
         ),
         ControlCommand(["version"], summary: "This command's version and, when it runs, the app's.", answeredLocally: true),
         ControlCommand(["schema"], summary: "Every command, its flags and the exit codes, as JSON.", answeredLocally: true),
-        ControlCommand(["help"], summary: "This text; `help <command>` for one command.", answeredLocally: true)
+        ControlCommand(["help"], summary: "This text; `help <command>` for one command.", answeredLocally: true),
+        ControlCommand(
+            ["completion"],
+            arguments: ["SHELL"],
+            summary: "A completion script for zsh, bash or fish, generated from this command table.",
+            details: "Prints the script on stdout. Commands, subcommands and flags complete while the app is closed; "
+                + "manual VM, role, preset and --host names complete when they can be read.",
+            answeredLocally: true
+        )
     ] + pool + exec + vmManagement + slots + settings + auth
 
     /// The longest command whose words start `argv`, and the arguments after them.
@@ -335,6 +343,7 @@ public enum ControlCommands {
         ] + lines + [
             "",
             "Output: one JSON object on stdout with ok, exit, app, and result or error {code, message}.",
+            "completion prints a shell script instead of that object.",
             "",
             "Exit codes:"
         ] + exits + [

@@ -29,6 +29,9 @@ toolchain:
   - name: xcodegen
     # Not pinned: CI installs the current Homebrew xcodegen.
     version_command: xcodegen --version
+  - name: fish
+    # Not pinned: CI installs the current Homebrew fish for the completion harness.
+    version_command: fish --version
 
 steps:
   - name: parity
@@ -56,13 +59,15 @@ steps:
   - name: cli-harness
     run: scripts/cli-harness.sh "$CI_WORK/tartelet-build"
     timeout_minutes: 20
-    tools: [xcode, swift, xcodegen]
+    tools: [xcode, swift, xcodegen, fish]
 
 # Workflow `run:` steps that are deliberately not part of the list. `parity` fails on any other workflow command,
 # and on a declaration whose workflow step no longer exists.
 not_mirrored:
   - step: tests.yml › SignedAppBuild › Install XcodeGen
     reason: provisioning only; outside CI xcodegen must already be installed, and the toolchain check names it when missing
+  - step: tests.yml › SignedAppBuild › Install Fish
+    reason: provisioning only; outside CI fish must already be installed, and the toolchain check names it when missing
 
 # PR jobs that run on the self-hosted pool when their PR carries the `ci:local` label. PR workflows start on opened,
 # synchronize and reopened only, never on a label event, so an added or removed label takes effect on the next push,
