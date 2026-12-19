@@ -52,6 +52,8 @@ public struct GuestCommandError: LocalizedError, Equatable {
         case guestAgent
         case timedOut
         case tart
+        /// An ephemeral runner clone that belongs to a runner pool.
+        case poolGuest
     }
 
     public var code: Code

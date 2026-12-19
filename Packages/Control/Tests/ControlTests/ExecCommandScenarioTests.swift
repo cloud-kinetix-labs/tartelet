@@ -148,7 +148,8 @@ final class ExecCommandScenarioTests: XCTestCase {
         runs("ci-mac")
         rig.world.host.execResult = GuestCommandResult(exitCode: 7, stdout: "out", stderr: "err", stdoutTruncated: true)
         let reply = try await rig.run("vm", "exec", "ci-mac", "--", "false")
-        XCTAssertEqual(reply.exit, 7, "a command that ran is no failure of vm exec, whatever it exited with")
+        XCTAssertEqual(reply.exit, 0, "a command that ran is no failure of vm exec, whatever it exited with")
+        XCTAssertEqual(reply.result["exitCode"] as? Int, 7)
         XCTAssertEqual(reply.json["ok"] as? Bool, true)
         XCTAssertTrue(
             NSDictionary(dictionary: reply.result).isEqual(to: [

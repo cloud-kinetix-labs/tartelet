@@ -1,6 +1,6 @@
 import Foundation
 
-/// `tartelet vm exec`: a command run inside a manual VM through Tart's guest agent, asked of the app as every write is.
+/// `tartelet vm exec`: a command run inside a manual VM or slots role VM through Tart's guest agent, asked of the app as every write is.
 public extension ControlCommands {
     /// Seconds a command may run when `--timeout` is not given, and the most it may be given. The app gives up on any
     /// request after ten minutes, so the most leaves time for the command's input.
@@ -39,6 +39,10 @@ public extension ControlCommands {
                 + "Not the app failing to answer, which is also 75 and is said so in the message."
         )
         public static let tart = ControlErrorCode("tart", .refused, "Tart itself could not run the command, such as when it cannot be found.")
+        public static let poolGuest = ControlErrorCode(
+            "poolGuest", .refused,
+            "The name is an ephemeral runner guest that belongs to a runner pool. vm exec runs only in manual VMs and slots role VMs. No command was run."
+        )
         /// Raised by the app before any VM is asked, so without the app in the reply.
         public static let stdinTooLarge = ControlErrorCode(
             "stdinTooLarge", .refused, "The command's standard input is larger than 1 MiB, so it was not passed on."
@@ -60,7 +64,7 @@ public extension ControlCommands {
         )
 
         public static let all = [
-            notFound, ambiguous, notRunning, missing, libraryUnavailable, noRoute, guestAgent, timedOut, tart, stdinTooLarge,
+            notFound, ambiguous, notRunning, missing, libraryUnavailable, noRoute, guestAgent, timedOut, tart, poolGuest, stdinTooLarge,
             stdinTimeout, unknownHost, hostsFile, unreachableHost
         ]
 
@@ -85,11 +89,14 @@ public extension ControlCommands {
                 ControlFlag("--user", value: "USER", summary: "Run as this user in the VM, through sudo without a password prompt.", kind: .string),
                 ControlFlag("--host", value: "NAME", summary: "Ask the Mac named NAME in the hosts file, over ssh, instead of this one.", kind: .string)
             ],
-            summary: "Run a command inside a running manual VM and wait for its answer.",
+            summary: "Run a command inside a running manual VM or slots role VM and wait for its answer.",
             details: "The command runs in no shell, exactly as given after `--`; give `-- sh -c '…'` for one. A VM is found by name "
-                + "in any Tart library, and so is the Tart machine a launcher VM runs. Its standard input, when a pipe or a file, "
-                + "is passed through, up to 1 MiB; anything else, such as a terminal, is left alone. The reply ends with the command's own exit code and holds the first 1 MiB of each "
-                + "of its outputs. A program is found on the guest agent's PATH, not a login shell's: give full paths.",
+                + "in any Tart library, and so is the Tart machine a launcher VM or slots role runs. A stopped VM is refused and never started. "
+                + "An ephemeral runner guest that belongs to a runner pool is refused, and nothing runs. "
+                + "Its standard input, when a pipe or a file, is passed through, up to 1 MiB; anything else, such as a terminal, is left alone. "
+                + "When the guest command ran, the envelope exit is 0 and result.exitCode holds the guest's own exit code. "
+                + "The reply holds the first 1 MiB of each of its outputs. A program is found on the guest agent's PATH, not a login shell's: give full paths. "
+                + "Guest login credentials never appear in the reply.",
             writes: true, destructive: true, result: execResult, errors: ExecErrors.all, rest: "COMMAND"
         )
     ]
