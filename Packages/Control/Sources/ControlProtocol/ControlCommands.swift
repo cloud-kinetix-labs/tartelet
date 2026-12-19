@@ -347,6 +347,7 @@ public enum ControlCommands {
         return ([
             "tartelet asks the running Tartelet app, over a private socket, and never launches it.",
             "Only commands marked as writes in `schema` change anything.",
+            "control.readOnlyUsers grants named local users read-only access; their writes exit 77.",
             "",
             "Usage: tartelet <command> [flags]",
             "",
