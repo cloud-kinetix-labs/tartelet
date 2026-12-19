@@ -41,13 +41,26 @@ final class DaemonDelegate: NSObject, NSApplicationDelegate {
             }
             Composers.telemetryRecorder.start()
         }
-        Task { @MainActor in
-            await Composers.slotController.run(every: .seconds(15))
-        }
         Composers.keepAwake.start()
-        if Composers.settingsStore.startVirtualMachinesOnLaunch && !Composers.settingsStore.runnersServedElsewhere {
-            for pool in RunnerPool.allCases {
-                Composers.pools.start(pool, numberOfMachines: Composers.settingsStore[pool: pool, \.numberOfVirtualMachines])
+        try? LaunchAtLoginInstaller.apply(Composers.settingsStore.launchAtLogin)
+        beginObservingLaunchAtLogin()
+        let atLogin = CommandLine.arguments.contains("--login")
+        Composers.loginRestore.beginRun()
+        if atLogin {
+            // Restore pools before the slots loop ticks, so role VMs cannot take seats the restored pools need.
+            Task { @MainActor in
+                await Composers.loginRestore.restore()
+                await Composers.slotController.run(every: .seconds(15))
+            }
+        } else {
+            Task { @MainActor in
+                await Composers.slotController.run(every: .seconds(15))
+            }
+            if Composers.settingsStore.startVirtualMachinesOnLaunch && !Composers.settingsStore.runnersServedElsewhere {
+                for pool in RunnerPool.allCases {
+                    Composers.pools.start(pool, numberOfMachines: Composers.settingsStore[pool: pool, \.numberOfVirtualMachines])
+                }
+                Composers.loginRestore.recordStarted(RunnerPool.allCases.filter { Composers.pools.fleet($0).isStarted })
             }
         }
     }
@@ -61,6 +74,9 @@ final class DaemonDelegate: NSObject, NSApplicationDelegate {
             return
         }
         stopping = true
+        MainActor.assumeIsolated {
+            Composers.loginRestore.freeze()
+        }
         Task { @MainActor in
             for pool in RunnerPool.allCases where Composers.pools.fleet(pool).isStarted
                 && !Composers.pools.fleet(pool).isStopping {
@@ -74,8 +90,20 @@ final class DaemonDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func beginObservingLaunchAtLogin() {
+        withObservationTracking {
+            _ = Composers.settingsStore.launchAtLogin
+        } onChange: {
+            DispatchQueue.main.async {
+                try? LaunchAtLoginInstaller.apply(Composers.settingsStore.launchAtLogin)
+                self.beginObservingLaunchAtLogin()
+            }
+        }
+    }
+
     private func drainAndRelease() {
         MainActor.assumeIsolated {
+            Composers.loginRestore.freeze()
             Composers.telemetryRecorder.stop()
             Composers.keepAwake.release()
             Composers.controlServer.stop()

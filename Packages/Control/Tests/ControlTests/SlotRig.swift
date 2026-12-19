@@ -85,10 +85,11 @@ final class SlotRig {
     /// Captures control-server log lines so a test can assert a secret never reached them.
     let logs = CapturingLogger()
 
-    func startServer() {
+    func startServer(atLogin: Bool = false) {
         let world = world
         let logs = logs
         let suiteName = world.suiteName
+        world.loginRestore.beginRun()
         let server = ControlServer(
             socketPath: socket, logger: logs,
             readOnlyAccess: { uid in
@@ -107,6 +108,11 @@ final class SlotRig {
         self.server = server
         world.keepAwake.start()
         world.startTelemetry()
+        if atLogin {
+            Task { @MainActor in
+                await world.loginRestore.restore()
+            }
+        }
     }
 
     func stopServer() {
