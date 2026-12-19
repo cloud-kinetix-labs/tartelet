@@ -273,6 +273,11 @@ The `tartelet schema` listing of commands, flags, machine-readable result and er
 _Avoid_: API spec, OpenAPI
 _Not to be confused with_: **Generation**.
 
+**Audit Log**:
+The bounded record of control-socket writes, kept across app restarts. Each entry names the command, its non-secret arguments, the caller, the outcome, and the plan generation before and after a **Slots** write. `tartelet audit` reads it. Secret values are never stored.
+_Avoid_: job history, event stream
+_Not to be confused with_: **Job History**, which records fleet lifecycle and GitHub jobs.
+
 ## GitHub, SSH, and guest setup
 
 **GitHub App**:

@@ -15,6 +15,8 @@ public struct ControlRequest: Codable, Equatable, Sendable {
     public var readsStandardInput: Bool
     /// The standard input the app read after the line. It is never encoded: only the connection carries it.
     public var standardInput: Data
+    /// Who connected. Filled by the control server from the socket; never encoded on the request line.
+    public var caller: ControlCaller?
 
     public init(argv: [String], protocol: Int = Self.currentProtocol) {
         self.init(argv: argv, readsStandardInput: false, protocol: `protocol`)
@@ -25,6 +27,7 @@ public struct ControlRequest: Codable, Equatable, Sendable {
         self.argv = argv
         self.readsStandardInput = readsStandardInput
         standardInput = Data()
+        caller = nil
     }
 
     enum CodingKeys: String, CodingKey {
@@ -39,6 +42,7 @@ public struct ControlRequest: Codable, Equatable, Sendable {
         self.argv = try container.decode([String].self, forKey: .argv)
         readsStandardInput = try container.decodeIfPresent(Bool.self, forKey: .readsStandardInput) ?? false
         standardInput = Data()
+        caller = nil
     }
 
     /// A request that reads no input is encoded as it always was, so an older app reads it unchanged.
@@ -49,6 +53,19 @@ public struct ControlRequest: Codable, Equatable, Sendable {
         if readsStandardInput {
             try container.encode(true, forKey: .readsStandardInput)
         }
+    }
+}
+
+/// The process at the other end of the control socket.
+public struct ControlCaller: Equatable, Sendable {
+    public var pid: Int32
+    public var uid: UInt32
+    public var name: String
+
+    public init(pid: Int32, uid: UInt32, name: String) {
+        self.pid = pid
+        self.uid = uid
+        self.name = name
     }
 }
 

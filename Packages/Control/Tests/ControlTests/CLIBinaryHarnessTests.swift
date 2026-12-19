@@ -158,6 +158,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["history", "import"],
             ["allocation", "check"],
             ["allocation", "apply", "--dry-run"],
+            ["audit"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -174,7 +175,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
             ["auth", "status"], ["auth", "clear", "gitHub.appID"],
             ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
-            ["events", "--duration", "0"]
+            ["events", "--duration", "0"], ["audit"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -418,7 +419,7 @@ private enum CLISchemaContracts {
             XCTAssertEqual(command["streaming"] as? Bool, true, file: file, line: line)
             XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
         }
-        if ["logs export", "history import", "allocation check", "allocation apply"].contains(name) {
+        if ["logs export", "history import", "allocation check", "allocation apply", "audit"].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(
@@ -505,7 +506,9 @@ private enum CLIBinaryHarnessCatalog {
         (["auth", "status", "--nope"], "auth status"),
         (["auth", "clear", "linux.sshUsername"], "auth clear"),
         (["auth", "clear", "no-such-credential"], "auth clear"),
-        (["mcp", "serve", "--nope"], "mcp serve")
+        (["mcp", "serve", "--nope"], "mcp serve"),
+        (["audit"], "audit"),
+        (["audit", "--since", "not-a-time"], "audit")
     ]
 
     static let listedCommands: Set<String> = [
@@ -517,6 +520,7 @@ private enum CLIBinaryHarnessCatalog {
         "settings get", "settings set",
         "auth status", "auth set", "auth clear",
         "mcp serve",
-        "events", "logs export", "history import", "allocation check", "allocation apply"
+        "events", "logs export", "history import", "allocation check", "allocation apply",
+        "audit"
     ]
 }

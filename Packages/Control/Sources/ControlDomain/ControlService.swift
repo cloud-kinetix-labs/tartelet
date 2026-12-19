@@ -15,8 +15,8 @@ import VirtualMachineDomain
 /// `allocation apply`, which saves the reviewed pool counts.
 /// `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
 /// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
-/// add running guests from other libraries to the saved list. `images list`, `events`, `logs export` and
-/// `allocation check` read and save nothing.
+/// add running guests from other libraries to the saved list. `images list`, `events`, `logs export`,
+/// `allocation check` and `audit` read and save nothing. Every write, including a refused one, is recorded in the audit log.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -33,6 +33,7 @@ public final class ControlService<Store: SettingsStore> {
     private let isEditorStarted: @MainActor () -> Bool
     private let beforeSettingsWrite: (@MainActor (Int) throws -> Void)?
     public let eventLog: EventLog
+    public let auditLog: AuditLog
     private let logsDirectory: URL
 
     public init(
@@ -50,6 +51,7 @@ public final class ControlService<Store: SettingsStore> {
         isEditorStarted: @escaping @MainActor () -> Bool = { false },
         beforeSettingsWrite: (@MainActor (Int) throws -> Void)? = nil,
         eventLog: EventLog? = nil,
+        auditLog: AuditLog? = nil,
         logsDirectory: URL? = nil
     ) {
         self.app = app
@@ -66,21 +68,33 @@ public final class ControlService<Store: SettingsStore> {
         self.isEditorStarted = isEditorStarted
         self.beforeSettingsWrite = beforeSettingsWrite
         self.eventLog = eventLog ?? EventLog(directory: nil)
+        self.auditLog = auditLog ?? AuditLog(directory: nil)
         self.logsDirectory = logsDirectory ?? FileManager.default.temporaryDirectory.appending(path: "tartelet-logs")
     }
 
     public func handle(_ request: ControlRequest) async -> Data {
-        let invocation: ControlInvocation
+        let matched = ControlCommands.match(request.argv)?.command
+        let generationBefore = await planGeneration(for: matched)
+        let invocation: ControlInvocation?
+        let reply: Data
         do {
-            invocation = try ControlCommands.parse(request.argv)
+            let parsed = try ControlCommands.parse(request.argv)
+            invocation = parsed
+            await keepAwake?.refresh()
+            reply = await answer(parsed, request: request)
+            await keepAwake?.refresh()
         } catch let error as ControlUsageError {
-            return ControlJSON.failure(.usage, code: "usage", message: error.message, app: app)
+            invocation = nil
+            reply = ControlJSON.failure(.usage, code: "usage", message: error.message, app: app)
         } catch {
-            return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
+            invocation = nil
+            reply = ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
         }
-        await keepAwake?.refresh()
-        let reply = await answer(invocation, request: request)
-        await keepAwake?.refresh()
+        if let matched, matched.writes {
+            await recordWrite(
+                request: request, command: matched, invocation: invocation, reply: reply, generationBefore: generationBefore
+            )
+        }
         return reply
     }
 
@@ -130,6 +144,8 @@ public final class ControlService<Store: SettingsStore> {
             return reply(HistoryProjection(jobHistory))
         case ["history", "import"], ["logs", "export"], ["allocation", "check"], ["allocation", "apply"]:
             return await ops().handle(invocation)
+        case ["audit"]:
+            return AuditCommands(auditLog: auditLog, app: app).handle(invocation)
         case ["settings", "get"], ["settings", "set"]:
             let reply = SettingsCommands(
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
@@ -203,6 +219,35 @@ public final class ControlService<Store: SettingsStore> {
 private extension ControlService {
     func reply(_ result: some Encodable) -> Data {
         ControlJSON.line(ControlReply(app: app, result: result))
+    }
+
+    func planGeneration(for command: ControlCommand?) async -> Int? {
+        guard command?.writes == true, command?.words.first == "slots", let slots else {
+            return nil
+        }
+        return (try? await slots.observe())?.plan?.generation ?? 0
+    }
+
+    func recordWrite(
+        request: ControlRequest, command: ControlCommand, invocation: ControlInvocation?, reply: Data, generationBefore: Int?
+    ) async {
+        let object = (try? JSONSerialization.jsonObject(with: reply) as? [String: Any]) ?? [:]
+        let ok = object["ok"] as? Bool == true
+        let errorCode = ok ? nil : (object["error"] as? [String: Any])?["code"] as? String
+        let generationAfter = command.words.first == "slots" ? await planGeneration(for: command) : nil
+        let redactor = SecretRedactor(ssh: sshCredentialsStores, gitHub: gitHubCredentialsStore)
+        let entry = AuditEntry(
+            timestamp: Date(),
+            command: command.name,
+            arguments: AuditArguments.recorded(argv: request.argv, command: command, invocation: invocation, redactor: redactor),
+            caller: AuditCaller(request.caller),
+            outcome: ok ? "ok" : "refused",
+            errorCode: errorCode,
+            generationBefore: generationBefore,
+            generationAfter: generationAfter
+        )
+        let stored = auditLog.record(entry, redactor: redactor)
+        eventLog.emit(type: "audit", data: stored.eventData, redactor: redactor)
     }
 
     func ops() -> OpsCommands<Store> {
