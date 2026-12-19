@@ -128,6 +128,13 @@ public final class FakeManualHost: ManualMachineHost {
         execCommands.append(GuestExec(id: id, command: command))
         try Task.checkCancellation()
         if let execDelay {
+            if execDelay > command.timeout {
+                try await Task.sleep(for: command.timeout)
+                throw GuestCommandError(
+                    .timedOut,
+                    "The command outlasted --timeout. Tartelet stopped waiting; the command may still be running in the VM."
+                )
+            }
             try await Task.sleep(for: execDelay)
         }
         if let execFailure {
