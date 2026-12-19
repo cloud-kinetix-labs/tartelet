@@ -142,7 +142,7 @@ final class CLICompletionHarnessTests: XCTestCase {
 
     func testFishCompletionDoesNotOfferSubcommandsAtArgumentPositions() async throws {
         let harness = try offlineHarness()
-        let leakedVmWords = ["exec", "list", "start", "stop"]
+        let leakedVmWords = ["exec", "list", "prune", "start", "stop"]
         let leakedSlotsWords = ["add", "cancel", "drain", "remove", "roles", "set", "switch", "use"]
 
         let start = try await CLICompletionDriver.fishOffers(harness: harness, line: "tartelet vm start ")

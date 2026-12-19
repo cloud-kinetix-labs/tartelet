@@ -52,4 +52,33 @@ extension ControlSchemas {
         ],
         required: ["name", "start", "stop", "status", "cpus", "memoryGiB", "dryRun"]
     )
+
+    static let orphanedClone = ControlJSONSchema.object(
+        [
+            "name": .string(),
+            "pool": .string(enum: ["macOS", "linux"]),
+            "reason": .string()
+        ],
+        required: ["name", "pool", "reason"]
+    )
+
+    static let failedClone = ControlJSONSchema.object(
+        [
+            "name": .string(),
+            "pool": .string(enum: ["macOS", "linux"]),
+            "reason": .string(),
+            "message": .string()
+        ],
+        required: ["name", "pool", "reason", "message"]
+    )
+
+    static let vmPrune = ControlJSONSchema.object(
+        [
+            "dryRun": .bool(),
+            "orphans": .array(orphanedClone),
+            "deleted": .array(orphanedClone),
+            "failed": .array(failedClone)
+        ],
+        required: ["dryRun", "orphans", "deleted", "failed"]
+    )
 }

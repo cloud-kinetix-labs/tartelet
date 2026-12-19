@@ -8,8 +8,8 @@ import VirtualMachineDomain
 /// Runs each command through the objects the Settings window and the menu bar use, and answers in JSON.
 /// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do, `vm exec`, which
 /// runs a command inside a manual VM or slots role VM, `pool start` (the menu bar's Start), `pool drain` (the menu bar's Stop), `pool stop`
-/// (an immediate stop that deletes clones), `vm add`, `vm copy`, `vm remove`, `vm protect` and `vm launcher`, which
-/// change the same manual VM list the Settings window edits, `settings set`, which saves the Settings window's store,
+/// (an immediate stop that deletes clones), `vm add`, `vm copy`, `vm remove`, `vm protect`, `vm launcher` and `vm prune`, which
+/// change the same manual VM list the Settings window edits or delete leftover runner clones, `settings set`, which saves the Settings window's store,
 /// `auth set` and `auth clear`, which write the same Keychain stores the Settings window uses, the slots writes,
 /// which change only the Slots folder, `history import`, which reads GitHub into the local ledger, and
 /// `allocation apply`, which saves the reviewed pool counts.
@@ -138,9 +138,10 @@ public final class ControlService<Store: SettingsStore> {
             return await GuestCommands(
                 manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, sshProbe: sshProbe, app: app
             ).wait(invocation)
-        case ["vm", "add"], ["vm", "copy"], ["vm", "remove"], ["vm", "protect"], ["vm", "launcher"]:
-            return await VMCommands(manualMachines: manualMachines, settingsStore: settingsStore, slots: slots, app: app)
-                .handle(invocation)
+        case ["vm", "add"], ["vm", "copy"], ["vm", "remove"], ["vm", "protect"], ["vm", "launcher"], ["vm", "prune"]:
+            return await VMCommands(
+                manualMachines: manualMachines, settingsStore: settingsStore, pools: pools, slots: slots, app: app
+            ).handle(invocation)
         case ["history"]:
             jobHistory.refreshReport()
             return reply(HistoryProjection(jobHistory))
