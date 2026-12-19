@@ -226,7 +226,7 @@ private extension ControlServer {
         case .timedOut:
             reply(ControlJSON.failure(
                 .timedOut, code: "stdinTimeout",
-                message: "The command's standard input did not end within \(inputTimeout.components.seconds) s, so the request was not run"
+                message: "Standard input sent to the app did not end within \(inputTimeout.components.seconds) s, so the request was not run"
             ))
             return nil
         case .tooLarge:
