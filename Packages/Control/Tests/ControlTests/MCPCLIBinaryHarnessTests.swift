@@ -65,11 +65,7 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
         XCTAssertEqual(Set(listed), Set(expected.map(MCPTools.name(for:))), "one tool per control command that is not CLI-only")
         XCTAssertFalse(listed.contains("mcp_serve"), "mcp serve is the server, not a tool")
         XCTAssertFalse(listed.contains("completion"), "completion prints a script, not a tool")
-        XCTAssertFalse(listed.contains("events"), "events streams NDJSON and stays CLI-only")
-        XCTAssertTrue(listed.contains("logs_export"))
-        XCTAssertTrue(listed.contains("history_import"))
-        XCTAssertTrue(listed.contains("allocation_check"))
-        XCTAssertTrue(listed.contains("allocation_apply"))
+        MCPOpsTools.assertListed(listed)
 
         let byName = Dictionary(uniqueKeysWithValues: tools.compactMap { tool -> (String, [String: Any])? in
             guard let name = tool["name"] as? String else {
@@ -95,14 +91,7 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
         XCTAssertNotNil(properties["dryRun"], "write tools expose --dry-run")
         XCTAssertNotNil(properties["ifGeneration"], "slots writes expose --if-generation")
         XCTAssertNotNil(properties["pool"])
-
-        let logsExport = try XCTUnwrap(byName["logs_export"]?["inputSchema"] as? [String: Any])
-        let logProperties = try XCTUnwrap(logsExport["properties"] as? [String: Any])
-        XCTAssertEqual((logProperties["output"] as? [String: Any])?["type"] as? String, "string")
-        XCTAssertEqual((logProperties["bundle"] as? [String: Any])?["type"] as? String, "boolean")
-        let allocationApply = try XCTUnwrap(byName["allocation_apply"]?["inputSchema"] as? [String: Any])
-        let applyProperties = try XCTUnwrap(allocationApply["properties"] as? [String: Any])
-        XCTAssertEqual((applyProperties["dryRun"] as? [String: Any])?["type"] as? String, "boolean")
+        try MCPOpsTools.assertInputSchemas(byName)
     }
 
     func testReadOnlyToolReturnsTheSameResultAsTheCLI() async throws {
@@ -397,5 +386,25 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
                 }
             }
         }
+    }
+}
+
+private enum MCPOpsTools {
+    static func assertListed(_ listed: [String], file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(listed.contains("events"), "events streams NDJSON and stays CLI-only", file: file, line: line)
+        XCTAssertTrue(listed.contains("logs_export"), file: file, line: line)
+        XCTAssertTrue(listed.contains("history_import"), file: file, line: line)
+        XCTAssertTrue(listed.contains("allocation_check"), file: file, line: line)
+        XCTAssertTrue(listed.contains("allocation_apply"), file: file, line: line)
+    }
+
+    static func assertInputSchemas(_ byName: [String: [String: Any]], file: StaticString = #filePath, line: UInt = #line) throws {
+        let logsExport = try XCTUnwrap(byName["logs_export"]?["inputSchema"] as? [String: Any], file: file, line: line)
+        let logProperties = try XCTUnwrap(logsExport["properties"] as? [String: Any], file: file, line: line)
+        XCTAssertEqual((logProperties["output"] as? [String: Any])?["type"] as? String, "string", file: file, line: line)
+        XCTAssertEqual((logProperties["bundle"] as? [String: Any])?["type"] as? String, "boolean", file: file, line: line)
+        let allocationApply = try XCTUnwrap(byName["allocation_apply"]?["inputSchema"] as? [String: Any], file: file, line: line)
+        let applyProperties = try XCTUnwrap(allocationApply["properties"] as? [String: Any], file: file, line: line)
+        XCTAssertEqual((applyProperties["dryRun"] as? [String: Any])?["type"] as? String, "boolean", file: file, line: line)
     }
 }

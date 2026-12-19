@@ -95,55 +95,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         XCTAssertNotNil(errorProperties["generation"], "conflict errors carry the current generation")
 
         for command in commands {
-            let name = (command["words"] as? [String])?.joined(separator: " ") ?? "?"
-            if command["writes"] as? Bool == true, name.hasPrefix("slots") {
-                let flags = (command["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-                XCTAssertTrue(flags.contains("--if-generation"), "\(name) takes --if-generation")
-                let errors = command["errors"] as? [[String: Any]] ?? []
-                XCTAssertTrue(
-                    errors.contains { $0["code"] as? String == "generationConflict" && $0["exit"] as? Int == 1 },
-                    "\(name) documents the generation conflict"
-                )
-            }
-            XCTAssertNotNil(command["words"] as? [String], name)
-            XCTAssertNotNil(command["arguments"] as? [String], name)
-            XCTAssertNotNil(command["flags"] as? [[String: Any]], name)
-            let resultSchema = try XCTUnwrap(command["resultSchema"] as? [String: Any], "\(name) has a result schema")
-            if name == "completion" {
-                XCTAssertEqual(resultSchema["type"] as? String, "string", name)
-            } else {
-                XCTAssertEqual(resultSchema["type"] as? String, "object", name)
-            }
-            XCTAssertFalse(
-                (resultSchema["description"] as? String ?? "").contains("No result schema is documented"),
-                "\(name) has a complete result schema"
-            )
-            if name == "mcp serve" {
-                XCTAssertEqual(command["cliOnly"] as? Bool, true)
-                XCTAssertTrue(
-                    (resultSchema["description"] as? String ?? "").contains("does not return the CLI envelope"),
-                    "mcp serve documents that it has no CLI envelope"
-                )
-            }
-            if name == "completion" {
-                XCTAssertEqual(command["cliOnly"] as? Bool, true)
-                XCTAssertTrue(
-                    (resultSchema["description"] as? String ?? "").contains("not a JSON envelope"),
-                    "completion documents that success is the script, not a JSON envelope"
-                )
-            }
-            if name == "events" {
-                XCTAssertEqual(command["streaming"] as? Bool, true)
-                XCTAssertEqual(command["cliOnly"] as? Bool, true)
-            }
-            if ["logs export", "history import", "allocation check", "allocation apply"].contains(name) {
-                XCTAssertEqual(command["cliOnly"] as? Bool, false, name)
-                XCTAssertEqual(command["streaming"] as? Bool, false, name)
-                XCTAssertEqual(resultSchema["additionalProperties"] as? Bool, false, "\(name) result schema is closed")
-            }
-            let errorSchema = try XCTUnwrap(command["errorSchema"] as? [String: Any], "\(name) has an error schema")
-            XCTAssertEqual(errorSchema["type"] as? String, "object", name)
-            XCTAssertNotNil(command["errors"] as? [[String: Any]], name)
+            try CLISchemaContracts.assertListed(command)
         }
 
         let exits = try XCTUnwrap(reply.result["exits"] as? [[String: Any]])
@@ -405,6 +357,70 @@ final class CLIBinaryHarnessTests: XCTestCase {
             )
         ]
         try rig.report(applied: 0, running: 0)
+    }
+}
+
+private enum CLISchemaContracts {
+    static func assertListed(_ command: [String: Any], file: StaticString = #filePath, line: UInt = #line) throws {
+        let name = (command["words"] as? [String])?.joined(separator: " ") ?? "?"
+        if command["writes"] as? Bool == true, name.hasPrefix("slots") {
+            let flags = (command["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+            XCTAssertTrue(flags.contains("--if-generation"), "\(name) takes --if-generation", file: file, line: line)
+            let errors = command["errors"] as? [[String: Any]] ?? []
+            XCTAssertTrue(
+                errors.contains { $0["code"] as? String == "generationConflict" && $0["exit"] as? Int == 1 },
+                "\(name) documents the generation conflict",
+                file: file, line: line
+            )
+        }
+        XCTAssertNotNil(command["words"] as? [String], name, file: file, line: line)
+        XCTAssertNotNil(command["arguments"] as? [String], name, file: file, line: line)
+        XCTAssertNotNil(command["flags"] as? [[String: Any]], name, file: file, line: line)
+        let resultSchema = try XCTUnwrap(
+            command["resultSchema"] as? [String: Any], "\(name) has a result schema", file: file, line: line
+        )
+        if name == "completion" {
+            XCTAssertEqual(resultSchema["type"] as? String, "string", name, file: file, line: line)
+        } else {
+            XCTAssertEqual(resultSchema["type"] as? String, "object", name, file: file, line: line)
+        }
+        XCTAssertFalse(
+            (resultSchema["description"] as? String ?? "").contains("No result schema is documented"),
+            "\(name) has a complete result schema",
+            file: file, line: line
+        )
+        if name == "mcp serve" {
+            XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
+            XCTAssertTrue(
+                (resultSchema["description"] as? String ?? "").contains("does not return the CLI envelope"),
+                "mcp serve documents that it has no CLI envelope",
+                file: file, line: line
+            )
+        }
+        if name == "completion" {
+            XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
+            XCTAssertTrue(
+                (resultSchema["description"] as? String ?? "").contains("not a JSON envelope"),
+                "completion documents that success is the script, not a JSON envelope",
+                file: file, line: line
+            )
+        }
+        if name == "events" {
+            XCTAssertEqual(command["streaming"] as? Bool, true, file: file, line: line)
+            XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
+        }
+        if ["logs export", "history import", "allocation check", "allocation apply"].contains(name) {
+            XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
+            XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
+            XCTAssertEqual(
+                resultSchema["additionalProperties"] as? Bool, false, "\(name) result schema is closed", file: file, line: line
+            )
+        }
+        let errorSchema = try XCTUnwrap(
+            command["errorSchema"] as? [String: Any], "\(name) has an error schema", file: file, line: line
+        )
+        XCTAssertEqual(errorSchema["type"] as? String, "object", name, file: file, line: line)
+        XCTAssertNotNil(command["errors"] as? [[String: Any]], name, file: file, line: line)
     }
 }
 
