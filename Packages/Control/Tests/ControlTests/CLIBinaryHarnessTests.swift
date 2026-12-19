@@ -2,6 +2,8 @@ import ControlData
 import ControlProtocol
 import Darwin
 import Foundation
+import GitHubDomain
+import HistoryDomain
 import VirtualMachineData
 import VirtualMachineDomain
 import XCTest
@@ -161,6 +163,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["tasks"],
             ["tasks", "--all"],
             ["tasks", "status", "no-such-operation"],
+            ["analytics", "job", "1"],
+            ["analytics", "host"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -178,6 +182,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["auth", "status"], ["auth", "clear", "gitHub.appID"],
             ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
             ["tasks"], ["tasks", "--all"], ["tasks", "status", "no-such-operation"],
+            ["analytics", "job", "1"], ["analytics", "host"],
             ["events", "--duration", "0"]
         ] {
             let reply = try await harness.run(arguments)
@@ -283,15 +288,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             try await check(arguments, command: name)
         }
 
-        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
-        rig.world.host.running.append(ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac"))
-        rig.world.host.ipAddresses["ci-mac"] = "192.168.64.21"
-        try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], command: "vm exec")
-        try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], command: "vm exec")
-        try await check(["vm", "ip", "ci-mac"], command: "vm ip")
-        try await check(["vm", "ip", "no-such-vm"], command: "vm ip")
-        try await check(["vm", "wait", "ci-mac", "--timeout", "1"], command: "vm wait")
-        try await check(["vm", "wait", "no-such-vm", "--timeout", "1"], command: "vm wait")
+        try await checkGuestCommands(rig, check: check)
 
         let completion = try await harness.run(["completion", "zsh"])
         XCTAssertEqual(completion.exit, 0)
@@ -307,6 +304,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["allocation", "apply", "--dry-run"], command: "allocation apply")
         try await check(["allocation", "apply", "--nope"], command: "allocation apply")
         try await checkTaskCommands(self, harness: harness, byName: byName, envelope: envelope, sawSuccess: &sawSuccess, sawError: &sawError)
+        try await CLIAnalyticsSchema.check(rig, check: check)
 
         let authSet = try await harness.run(["auth", "set", "linux.sshUsername", "--stdin"], stdin: Data("runner\n".utf8))
         CLIEnvelope.assertValid(authSet)
@@ -386,6 +384,22 @@ final class CLIBinaryHarnessTests: XCTestCase {
 }
 
 @MainActor
+private func checkGuestCommands(
+    _ rig: SlotRig,
+    check: ([String], String, StaticString, UInt) async throws -> Void
+) async throws {
+    rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
+    rig.world.host.running.append(ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac"))
+    rig.world.host.ipAddresses["ci-mac"] = "192.168.64.21"
+    try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
+    try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
+    try await check(["vm", "ip", "ci-mac"], "vm ip", #filePath, #line)
+    try await check(["vm", "ip", "no-such-vm"], "vm ip", #filePath, #line)
+    try await check(["vm", "wait", "ci-mac", "--timeout", "1"], "vm wait", #filePath, #line)
+    try await check(["vm", "wait", "no-such-vm", "--timeout", "1"], "vm wait", #filePath, #line)
+}
+
+@MainActor
 private func checkTaskCommands(
     _ tests: CLIBinaryHarnessTests,
     harness: CLIBinaryHarness,
@@ -418,6 +432,36 @@ private func checkTaskCommands(
     let listed = try await tests.run(harness, ["tasks", "--all"])
     let id = (listed.result["operations"] as? [[String: Any]])?.compactMap { $0["id"] as? String }.first
     try await check(["tasks", "status", try XCTUnwrap(id, "a slots write reports an operation id")], command: "tasks status")
+}
+
+/// Seeds a stored job and one sample so `analytics job` can succeed against its schema.
+@MainActor
+private enum CLIAnalyticsSchema {
+    static func check(
+        _ rig: SlotRig,
+        check: ([String], String, StaticString, UInt) async throws -> Void
+    ) async throws {
+        try await check(["analytics", "host"], "analytics host", #filePath, #line)
+        try await check(["analytics", "host", "--since", "nope"], "analytics host", #filePath, #line)
+        try await check(["analytics", "job", "999999"], "analytics job", #filePath, #line)
+        rig.world.historyClient.tokenError = nil
+        let analyticsNow = Date()
+        rig.world.historyClient.jobs = [
+            GitHubWorkflowJob(
+                id: 76, runID: 76, runAttempt: 1, workflowName: "CI", status: "completed", conclusion: "success",
+                createdAt: analyticsNow.addingTimeInterval(-60), startedAt: analyticsNow.addingTimeInterval(-50),
+                completedAt: analyticsNow.addingTimeInterval(-5), labels: ["tartelet"], runnerName: "mac-template-1"
+            )
+        ]
+        try await check(["history", "import"], "history import", #filePath, #line)
+        await rig.world.telemetry.load()
+        rig.world.telemetry.record(JobTelemetrySample(
+            date: analyticsNow, host: "Example Mac", pool: .macOS, runner: "mac-template-1", jobID: 76,
+            cpuPercent: 18, memoryUsedBytes: 1 << 30, vcpus: 3, memoryBytes: 4 << 30
+        ))
+        try await check(["analytics", "job", "76"], "analytics job", #filePath, #line)
+        rig.world.historyClient.tokenError = GitHubJobHistoryError.permissionNotGranted
+    }
 }
 
 private enum CLISchemaContracts {
@@ -469,7 +513,7 @@ private enum CLISchemaContracts {
             XCTAssertEqual(command["streaming"] as? Bool, true, file: file, line: line)
             XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
         }
-        if ["logs export", "history import", "allocation check", "allocation apply", "tasks", "tasks status"].contains(name) {
+        if ["logs export", "history import", "allocation check", "allocation apply", "tasks", "tasks status", "analytics job", "analytics host"].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(
@@ -569,6 +613,7 @@ private enum CLIBinaryHarnessCatalog {
         "auth status", "auth set", "auth clear",
         "mcp serve",
         "events", "logs export", "history import", "allocation check", "allocation apply",
-        "tasks", "tasks status"
+        "tasks", "tasks status",
+        "analytics job", "analytics host"
     ]
 }

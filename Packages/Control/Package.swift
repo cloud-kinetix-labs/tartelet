@@ -48,6 +48,7 @@ let package = Package(
             "ControlDomain",
             "ControlProtocol",
             .product(name: "GitHubDomain", package: "GitHub"),
+            .product(name: "HistoryData", package: "History"),
             .product(name: "HistoryDomain", package: "History"),
             .product(name: "LoggingDomain", package: "Logging"),
             .product(name: "SettingsData", package: "Settings"),

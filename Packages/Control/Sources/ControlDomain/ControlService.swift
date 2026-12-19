@@ -16,7 +16,7 @@ import VirtualMachineDomain
 /// `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
 /// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export`,
-/// `allocation check` and `tasks` read and save nothing.
+/// `allocation check`, `analytics job`, `analytics host` and `tasks` read and save nothing.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -24,6 +24,7 @@ public final class ControlService<Store: SettingsStore> {
     private let pools: VirtualMachinePools
     private let manualMachines: ManualMachines
     private let jobHistory: JobHistory
+    private let telemetry: ResourceTelemetry
     private let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
     private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let gitHubCredentialsStore: GitHubCredentialsStore
@@ -42,6 +43,7 @@ public final class ControlService<Store: SettingsStore> {
         pools: VirtualMachinePools,
         manualMachines: ManualMachines,
         jobHistory: JobHistory,
+        telemetry: ResourceTelemetry,
         readCapacity: @escaping @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading,
         sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
         gitHubCredentialsStore: GitHubCredentialsStore,
@@ -58,6 +60,7 @@ public final class ControlService<Store: SettingsStore> {
         self.pools = pools
         self.manualMachines = manualMachines
         self.jobHistory = jobHistory
+        self.telemetry = telemetry
         self.readCapacity = readCapacity
         self.sshCredentialsStores = sshCredentialsStores
         self.gitHubCredentialsStore = gitHubCredentialsStore
@@ -134,6 +137,8 @@ public final class ControlService<Store: SettingsStore> {
             return await ops().handle(invocation)
         case ["tasks"], ["tasks", "status"]:
             return tasks(invocation)
+        case ["analytics", "job"], ["analytics", "host"]:
+            return await AnalyticsCommands(app: app, history: jobHistory, telemetry: telemetry).handle(invocation)
         case ["settings", "get"], ["settings", "set"]:
             let reply = SettingsCommands(
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
