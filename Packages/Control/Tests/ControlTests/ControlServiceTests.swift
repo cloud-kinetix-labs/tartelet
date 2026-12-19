@@ -151,7 +151,7 @@ final class ControlServiceTests: XCTestCase {
 
         for argv in [
             ["status"], ["capacity"], ["capacity", "--macos", "1"], ["history"], ["version"], ["settings", "get"],
-            ["events"], ["logs", "export"], ["allocation", "check"]
+            ["events"], ["logs", "export"], ["allocation", "check"], ["analytics", "host"], ["analytics", "job", "1"]
         ] {
             let data = await world.service.handle(ControlRequest(argv: argv))
             XCTAssertNotNil(try JSONSerialization.jsonObject(with: data), argv.joined(separator: " "))

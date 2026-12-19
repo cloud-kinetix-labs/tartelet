@@ -2,6 +2,7 @@ import ControlDomain
 import ControlProtocol
 import Foundation
 import GitHubDomain
+import HistoryData
 import HistoryDomain
 import LoggingDomain
 import SettingsData
@@ -113,6 +114,35 @@ final class MemoryHistoryStore: JobHistoryStore, @unchecked Sendable {
     }
 }
 
+final class MemoryTelemetryStore: TelemetryStore, @unchecked Sendable {
+    var ledger: TelemetryLedger?
+
+    func load() async throws -> TelemetryLedger? { ledger }
+    func save(_ ledger: TelemetryLedger) async throws {
+        self.ledger = ledger
+    }
+}
+
+/// Deterministic host and VM readings for the harness. Missing metrics stay nil.
+final class FakeResourceSampler: ResourceSampler, @unchecked Sendable {
+    var host = HostResourceReading(
+        utilizationPercent: 40, idlePercent: 60, cpuPercent: 40, memoryUsedBytes: 8 * gib, swapUsedBytes: gib,
+        diskReadBytes: 100, diskWriteBytes: 200, networkRxBytes: 300, networkTxBytes: 400
+    )
+    var vm = VMResourceReading(
+        cpuPercent: 25, memoryUsedBytes: 1 * gib, swapUsedBytes: 0, diskReadBytes: 10, diskWriteBytes: 20,
+        networkRxBytes: 30, networkTxBytes: 40, vcpus: 3, memoryBytes: 4 * gib
+    )
+
+    func readHost() async -> HostResourceReading { host }
+
+    func readVM(runner: String, pool: RunnerPool) async -> VMResourceReading {
+        _ = runner
+        _ = pool
+        return vm
+    }
+}
+
 /// Counts every GitHub call; reads must make none. Import tests replace the token error and jobs.
 final class CountingHistoryClient: GitHubJobHistoryClient, @unchecked Sendable {
     private(set) var calls = 0
@@ -180,8 +210,13 @@ final class World {
     let protectionStore = FakeProtectionStore()
     let manualMachines: ManualMachines
     let historyStore = MemoryHistoryStore()
+    let telemetryStore = MemoryTelemetryStore()
     let historyClient = CountingHistoryClient()
     let history: JobHistory
+    let telemetry: ResourceTelemetry
+    let sampler = FakeResourceSampler()
+    let historyDirectory: URL?
+    var telemetryInterval: TimeInterval = 0.05
     let opsFolder: URL
     let logsFolder: URL
     let eventLog: EventLog
@@ -226,6 +261,7 @@ final class World {
     )
     private(set) lazy var service = ControlService(
         app: app, settingsStore: settings, pools: pools, manualMachines: manualMachines, jobHistory: history,
+        telemetry: telemetry,
         readCapacity: { [admission] in try await admission.read(templates: $0) },
         sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, sshProbe: sshProbe, slots: slots, keepAwake: keepAwake,
         isEditorStarted: { [unowned self] in self.editorStarted },
@@ -234,11 +270,12 @@ final class World {
         logsDirectory: logsFolder
     )
 
-    init(opsFolder: URL? = nil, eventRetention: Int = ControlCommands.eventRetention) {
+    init(opsFolder: URL? = nil, eventRetention: Int = ControlCommands.eventRetention, historyDirectory: URL? = nil) {
         defaults = UserDefaults(suiteName: suiteName)!
         settings = AppStorageSettingsStore(userDefaults: defaults)
         admission = HostCapacityAdmission(snapshotProvider: capacityHost, logger: SilentLogger())
         ownsOpsFolder = opsFolder == nil
+        self.historyDirectory = historyDirectory
         self.opsFolder = opsFolder ?? FileManager.default.temporaryDirectory.appending(path: "ControlTests-ops-\(UUID().uuidString)")
         logsFolder = self.opsFolder.appending(path: "Logs")
         self.eventRetention = eventRetention
@@ -278,8 +315,14 @@ final class World {
             statusTimeout: .milliseconds(30), launcherSettle: .milliseconds(10)
         )
         let settingsForRouting = settings
+        let historyBacking: JobHistoryStore = historyDirectory.map { directory in
+            FileJobHistoryStore(fileURL: directory.appending(path: "job-history.json"))
+        } ?? historyStore
+        let telemetryBacking: TelemetryStore = historyDirectory.map { directory in
+            FileTelemetryStore(fileURL: directory.appending(path: "telemetry.json"))
+        } ?? telemetryStore
         history = JobHistory(
-            host: "Example Mac", store: historyStore, client: historyClient,
+            host: "Example Mac", store: historyBacking, client: historyClient,
             runnerScope: { .organization },
             routing: {
                 RunnerPool.allCases.map { pool in
@@ -293,10 +336,34 @@ final class World {
                 }
             }
         )
+        telemetry = ResourceTelemetry(host: "Example Mac", store: telemetryBacking)
         lifecycleSink.handler = { [weak self] event, pool in
             self?.history.record(event, pool: pool)
             self?.service.recordLifecycle(event, pool: pool)
         }
+    }
+
+    private(set) lazy var telemetryRecorder = TelemetryRecorder(
+        telemetry: telemetry,
+        history: history,
+        sampler: sampler,
+        interval: telemetryInterval,
+        runningRunners: { [weak self] in
+            guard let self else {
+                return []
+            }
+            return RunnerPool.allCases.flatMap { pool in
+                self.pools.fleet(pool).slotNamesInUse.sorted().map { (pool: pool, runner: $0) }
+            }
+        }
+    )
+
+    func startTelemetry() {
+        telemetryRecorder.start()
+    }
+
+    func stopTelemetry() {
+        telemetryRecorder.stop()
     }
 
     deinit {
