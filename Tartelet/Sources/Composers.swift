@@ -230,7 +230,8 @@ enum Composers {
         },
         isEditorStarted: { editor.isStarted },
         eventLog: eventLog,
-        logsDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Logs")
+        logsDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Logs"),
+        hooksDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Hooks")
     )
 
     static let gitHubCredentialsStore = KeychainGitHubCredentialsStore(

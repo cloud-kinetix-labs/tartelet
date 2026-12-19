@@ -285,7 +285,8 @@ final class World {
         isEditorStarted: { [unowned self] in self.editorStarted },
         beforeSettingsWrite: { [unowned self] index in try self.settingsWriteHook?(index) },
         eventLog: eventLog,
-        logsDirectory: logsFolder
+        logsDirectory: logsFolder,
+        hooksDirectory: self.opsFolder.appending(path: "Hooks")
     )
 
     init(opsFolder: URL? = nil, eventRetention: Int = ControlCommands.eventRetention, historyDirectory: URL? = nil) {

@@ -86,7 +86,11 @@ enum ControlSchemas {
         "analytics job": analyticsJob,
         "analytics host": analyticsHost,
         "analytics steps": analyticsSteps,
-        "analytics tests": analyticsTests
+        "analytics tests": analyticsTests,
+        "hooks list": hooksList,
+        "hooks set": hooksSet,
+        "hooks remove": hooksRemove,
+        "hooks test": hooksTest
     ]
 
     static let mcpServe = ControlJSONSchema.object(

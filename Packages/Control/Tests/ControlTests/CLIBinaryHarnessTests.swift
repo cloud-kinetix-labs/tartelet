@@ -166,6 +166,10 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["analytics", "host"],
             ["analytics", "steps"],
             ["analytics", "tests"],
+            ["hooks", "list"],
+            ["hooks", "set", "poolStarted", "true"],
+            ["hooks", "test", "poolStarted"],
+            ["hooks", "remove", "poolStarted"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -184,7 +188,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
             ["analytics", "job", "1"], ["analytics", "host"],
             ["analytics", "steps"], ["analytics", "tests"],
-            ["events", "--duration", "0"]
+            ["events", "--duration", "0"],
+            ["hooks", "list"], ["hooks", "set", "poolStarted", "true"], ["hooks", "remove", "poolStarted"],
+            ["hooks", "test", "poolStarted"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -566,7 +572,16 @@ private enum CLIBinaryHarnessCatalog {
         (["daemon", "start", "--nope"], "daemon start"),
         (["daemon", "stop"], "daemon stop"),
         (["daemon", "stop", "--nope"], "daemon stop"),
-        (["mcp", "serve", "--nope"], "mcp serve")
+        (["mcp", "serve", "--nope"], "mcp serve"),
+        (["hooks", "list"], "hooks list"),
+        (["hooks", "list", "--nope"], "hooks list"),
+        (["hooks", "set", "poolStarted", "true"], "hooks set"),
+        (["hooks", "set", "notAnEvent", "true"], "hooks set"),
+        (["hooks", "test", "poolStarted"], "hooks test"),
+        (["hooks", "list"], "hooks list"),
+        (["hooks", "remove", "poolStarted"], "hooks remove"),
+        (["hooks", "remove", "notAnEvent"], "hooks remove"),
+        (["hooks", "test", "poolStopped"], "hooks test")
     ]
 
     static let listedCommands: Set<String> = [
@@ -580,6 +595,7 @@ private enum CLIBinaryHarnessCatalog {
         "daemon start", "daemon stop",
         "mcp serve",
         "events", "logs export", "history import", "allocation check", "allocation apply",
-        "analytics job", "analytics host", "analytics steps", "analytics tests"
+        "analytics job", "analytics host", "analytics steps", "analytics tests",
+        "hooks list", "hooks set", "hooks remove", "hooks test"
     ]
 }

@@ -322,7 +322,8 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["allocation", "check"],
         ["analytics", "host"],
         ["analytics", "steps"],
-        ["analytics", "tests"]
+        ["analytics", "tests"],
+        ["hooks", "list"]
     ]
 
     static let writes: [[String]] = [
@@ -356,7 +357,10 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["history", "import"],
         ["allocation", "apply"],
         ["allocation", "apply", "--dry-run"],
-        ["daemon", "stop"]
+        ["daemon", "stop"],
+        ["hooks", "set", "poolStarted", "true"],
+        ["hooks", "remove", "poolStarted"],
+        ["hooks", "test", "poolStarted"]
     ]
 
     func prepareWorld(_ rig: SlotRig) async throws {

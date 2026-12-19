@@ -29,6 +29,8 @@ To start the headless daemon at login and restore pools and the slots plan, see 
 
 To read per-job and host resource samples, step timings, test summaries and wait decomposition, see [Analytics](docs/analytics.md).
 
+To run a saved host command when a pool, runner or `slots` event happens, see [Host lifecycle hooks](docs/hooks.md).
+
 ## 👨‍🔧 How does it work?
 
 ![Screenshot of Tartelet running two virtual machines](screenshot.jpg)

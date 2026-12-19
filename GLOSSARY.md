@@ -286,6 +286,11 @@ The `tartelet schema` listing of commands, flags, machine-readable result and er
 _Avoid_: API spec, OpenAPI
 _Not to be confused with_: **Generation**.
 
+**Hook**:
+A saved host command Tartelet runs when a documented lifecycle event happens, such as a **Runner Pool** starting or a `slots` generation settling. `tartelet hooks` lists, saves, removes and tests them. A hook runs for at most 30 seconds, and its failure never changes **Runner Pool** or **Slots** behaviour.
+_Avoid_: callback, webhook, plugin
+_Not to be confused with_: the guest **Pre-run script** and **Post-run script**.
+
 ## GitHub, SSH, and guest setup
 
 **GitHub App**:
