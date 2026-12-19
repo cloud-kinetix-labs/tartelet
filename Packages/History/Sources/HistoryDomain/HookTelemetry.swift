@@ -188,11 +188,11 @@ public enum HookAnalytics {
             misses: misses,
             hitRate: rate(hits, of: filtered.count),
             restoreSeconds: DurationPercentiles.of(restore),
-            restoreTotalSeconds: restore.reduce(0, +),
+            restoreTotalSeconds: finiteSum(restore),
             saveSeconds: DurationPercentiles.of(save),
-            saveTotalSeconds: save.reduce(0, +),
+            saveTotalSeconds: finiteSum(save),
             sizeBytes: DurationPercentiles.of(sizes),
-            sizeTotalBytes: filtered.map(\.sizeBytes).reduce(0, +),
+            sizeTotalBytes: saturatingSum(filtered.map(\.sizeBytes)),
             persistentReports: persistent.count,
             persistentHitRate: rate(persistentHits, of: persistent.count),
             slowSetup: slowSetup(reports: filtered, jobs: jobs)
@@ -232,9 +232,9 @@ public enum HookAnalytics {
         return SelectiveAnalyticsSummary(
             skippedJobs: skippedRows.sorted { ($0.repository, $0.jobID) < ($1.repository, $1.jobID) },
             reducedRuns: reducedRows.sorted { ($0.repository, $0.jobID) < ($1.repository, $1.jobID) },
-            testsRun: reduced.compactMap(\.testsRun).reduce(0, +),
-            testsSkipped: reduced.compactMap(\.testsSkipped).reduce(0, +),
-            estimatedSavedSeconds: saved.isEmpty ? nil : saved.reduce(0, +),
+            testsRun: saturatingSum(reduced.compactMap(\.testsRun)),
+            testsSkipped: saturatingSum(reduced.compactMap(\.testsSkipped)),
+            estimatedSavedSeconds: saved.isEmpty ? nil : finiteSum(saved),
             unknownRepositories: unknown
         )
     }
@@ -292,6 +292,18 @@ public struct SelectiveReducedRow: Equatable, Sendable {
 }
 
 private extension HookAnalytics {
+    static func saturatingSum(_ values: [Int]) -> Int {
+        values.reduce(0) { partial, value in
+            let (sum, overflow) = partial.addingReportingOverflow(value)
+            return overflow ? Int.max : sum
+        }
+    }
+
+    static func finiteSum(_ values: [Double]) -> Double {
+        let total = values.reduce(0, +)
+        return total.isFinite ? total : Double.greatestFiniteMagnitude
+    }
+
     static func rate(_ hits: Int, of total: Int) -> Double? {
         guard total > 0 else {
             return nil

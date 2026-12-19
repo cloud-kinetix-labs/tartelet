@@ -132,8 +132,9 @@ private extension AnalyticsCommands {
 
     func accept(_ parsed: ParsedHookReport) -> Data {
         let identity = identity(of: parsed)
-        let job = history.recordedJobs.first { $0.jobID == identity.jobID && $0.repository == identity.repository }
-        guard HookOptIn.accepts(repository: identity.repository, template: identity.template, job: job, store: settings) else {
+        let job = storedJob(for: identity)
+        guard jobMatches(identity, job: job),
+              HookOptIn.accepts(repository: identity.repository, template: identity.template, job: job, store: settings) else {
             return reply(HookReportProjection(
                 accepted: false, stored: false, reason: "hooksDisabled",
                 kind: identity.kind, repository: identity.repository, jobID: identity.jobID
@@ -156,13 +157,27 @@ private extension AnalyticsCommands {
                 HookInbox.remove(item.url)
             case let .success(parsed):
                 let identity = identity(of: parsed)
-                let job = history.recordedJobs.first { $0.jobID == identity.jobID && $0.repository == identity.repository }
-                if HookOptIn.accepts(repository: identity.repository, template: identity.template, job: job, store: settings) {
+                let job = storedJob(for: identity)
+                if jobMatches(identity, job: job),
+                   HookOptIn.accepts(repository: identity.repository, template: identity.template, job: job, store: settings) {
                     hooks.record(parsed)
                 }
                 HookInbox.remove(item.url)
             }
         }
+    }
+
+    func storedJob(for identity: HookIdentity) -> JobRecord? {
+        let sameID = history.recordedJobs.filter { $0.jobID == identity.jobID }
+        return sameID.first { $0.repository == identity.repository } ?? sameID.first
+    }
+
+    /// A stored job keeps a report from counting toward a different repository than the one that ran it.
+    func jobMatches(_ identity: HookIdentity, job: JobRecord?) -> Bool {
+        guard let job else {
+            return true
+        }
+        return job.repository == identity.repository
     }
 
     func identity(of parsed: ParsedHookReport) -> HookIdentity {

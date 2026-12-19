@@ -111,6 +111,10 @@ public enum HookReportParser {
     public static let maximumBytes = 64 * 1_024
     public static let maximumKeyLength = 512
     public static let maximumNameLength = 200
+    public static let maximumSizeBytes = 1 << 40
+    public static let maximumSeconds = 30 * 24 * 3_600.0
+    public static let maximumTests = 10_000_000
+    public static let maximumStep = 10_000
 
     static let secretKeys: Set<String> = [
         "token", "password", "secret", "authorization", "privatekey", "private_key",
@@ -164,13 +168,13 @@ private extension HookReportParser {
         guard let resultRaw = string(object["result"]), let result = CacheHookResult(rawValue: resultRaw) else {
             return .failure(.malformed("A cache report needs result hit, partial or miss."))
         }
-        guard let sizeBytes = integer(object["sizeBytes"]), sizeBytes >= 0 else {
+        guard let sizeBytes = integer(object["sizeBytes"]), sizeBytes >= 0, sizeBytes <= maximumSizeBytes else {
             return .failure(.malformed("A cache report needs sizeBytes as a whole number, 0 or more."))
         }
-        guard let restoreSeconds = number(object["restoreSeconds"]), restoreSeconds >= 0 else {
+        guard let restoreSeconds = seconds(object["restoreSeconds"]) else {
             return .failure(.malformed("A cache report needs restoreSeconds as a number, 0 or more."))
         }
-        guard let saveSeconds = number(object["saveSeconds"]), saveSeconds >= 0 else {
+        guard let saveSeconds = seconds(object["saveSeconds"]) else {
             return .failure(.malformed("A cache report needs saveSeconds as a number, 0 or more."))
         }
         guard let persistent = boolean(object["persistent"]) else {
@@ -202,8 +206,8 @@ private extension HookReportParser {
         var testsRun: Int?
         var testsSkipped: Int?
         if outcome == .reduced {
-            guard let run = integer(object["testsRun"]), run >= 0,
-                  let skipped = integer(object["testsSkipped"]), skipped >= 0 else {
+            guard let run = integer(object["testsRun"]), run >= 0, run <= maximumTests,
+                  let skipped = integer(object["testsSkipped"]), skipped >= 0, skipped <= maximumTests else {
                 return .failure(.malformed("A reduced test run needs testsRun and testsSkipped as whole numbers, 0 or more."))
             }
             testsRun = run
@@ -211,7 +215,7 @@ private extension HookReportParser {
         }
         var saved: Double?
         if object["estimatedSavedSeconds"] != nil {
-            guard let value = number(object["estimatedSavedSeconds"]), value >= 0 else {
+            guard let value = seconds(object["estimatedSavedSeconds"]) else {
                 return .failure(.malformed("estimatedSavedSeconds must be a number, 0 or more."))
             }
             saved = value
@@ -245,7 +249,7 @@ private extension HookReportParser {
         }
         var step: Int?
         if object["step"] != nil {
-            guard let value = integer(object["step"]), value >= 0 else {
+            guard let value = integer(object["step"]), value >= 0, value <= maximumStep else {
                 return nil
             }
             step = value
@@ -270,15 +274,32 @@ private extension HookReportParser {
         guard let number = jsonNumber(value) else {
             return nil
         }
-        let double = number.doubleValue
-        guard double.rounded() == double, double >= Double(Int.min), double <= Double(Int.max) else {
+        if CFNumberIsFloatType(number) {
+            let double = number.doubleValue
+            guard double.isFinite, double.rounded() == double else {
+                return nil
+            }
+            return Int(exactly: double)
+        }
+        var stored: Int64 = 0
+        guard CFNumberGetValue(number, .sInt64Type, &stored) else {
             return nil
         }
-        return Int(double)
+        return Int(exactly: stored)
     }
 
     static func number(_ value: Any?) -> Double? {
-        jsonNumber(value)?.doubleValue
+        guard let value = jsonNumber(value)?.doubleValue, value.isFinite else {
+            return nil
+        }
+        return value
+    }
+
+    static func seconds(_ value: Any?) -> Double? {
+        guard let value = number(value), value >= 0, value <= maximumSeconds else {
+            return nil
+        }
+        return value
     }
 
     static func boolean(_ value: Any?) -> Bool? {
