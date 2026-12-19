@@ -330,6 +330,7 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["vm", "start", "ci-mac"],
         ["vm", "stop", "ci-mac"],
         ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
+        ["vm", "copy-file", "ci-mac", "--to-guest", "/tmp/a", "/tmp/b"],
         ["vm", "add", "linux-1"],
         ["vm", "copy", "ci-mac", "--as", "desk-copy"],
         ["vm", "remove", "ci-mac"],

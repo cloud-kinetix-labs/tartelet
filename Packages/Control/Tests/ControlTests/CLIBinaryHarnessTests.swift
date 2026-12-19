@@ -125,6 +125,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["vm", "list"],
             ["vm", "start", "ci-mac"],
             ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
+            ["vm", "copy-file", "ci-mac", "--to-guest", "/tmp/a", "/tmp/b"],
             ["vm", "ip", "ci-mac"],
             ["vm", "wait", "ci-mac", "--timeout", "1"],
             ["vm", "stop", "ci-mac"],
@@ -175,6 +176,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         for arguments in [
             ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
             ["vm", "ip", "ci-mac"], ["vm", "wait", "ci-mac"], ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
+            ["vm", "copy-file", "ci-mac", "--to-guest", "/tmp/a", "/tmp/b"],
             ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
             ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"],
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
@@ -342,12 +344,17 @@ final class CLIBinaryHarnessTests: XCTestCase {
             "every command except help produced an error reply"
         )
 
+        try await assertStaleGenerationSchema(harness) { arguments, name in
+            try await check(arguments, command: name)
+        }
+    }
+
+    private func assertStaleGenerationSchema(
+        _ harness: CLIBinaryHarness, check: ([String], String) async throws -> Void
+    ) async throws {
         let current = try await run(harness, ["slots"])
         let generation = try XCTUnwrap((current.result["plan"] as? [String: Any])?["generation"] as? Int)
-        try await check(
-            ["slots", "set", "--pool", "1", "--if-generation", String(generation + 9)],
-            command: "slots set"
-        )
+        try await check(["slots", "set", "--pool", "1", "--if-generation", String(generation + 9)], "slots set")
         let conflict = try await run(harness, ["slots", "set", "--pool", "1", "--if-generation", String(generation + 9)])
         XCTAssertEqual(conflict.exit, 1)
         XCTAssertEqual(conflict.code, "generationConflict")
@@ -370,7 +377,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
     }
 }
 
-/// Running-guest commands so `vm exec`, `vm ip` and `vm wait` can succeed against their schemas.
+/// Running-guest commands so `vm exec`, `vm copy-file`, `vm ip` and `vm wait` can succeed against their schemas.
 @MainActor
 private enum CLIGuestSchema {
     static func check(
@@ -382,6 +389,13 @@ private enum CLIGuestSchema {
         rig.world.host.ipAddresses["ci-mac"] = "192.168.64.21"
         try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
         try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
+        let copySource = FileManager.default.temporaryDirectory.appending(path: "tt-schema-copy-\(UUID().uuidString.prefix(8)).txt")
+        try Data("schema-copy".utf8).write(to: copySource)
+        defer { try? FileManager.default.removeItem(at: copySource) }
+        try await check(
+            ["vm", "copy-file", "ci-mac", "--to-guest", copySource.path, "/tmp/schema-copy.txt"], "vm copy-file", #filePath, #line
+        )
+        try await check(["vm", "copy-file", "ci-mac"], "vm copy-file", #filePath, #line)
         try await check(["vm", "ip", "ci-mac"], "vm ip", #filePath, #line)
         try await check(["vm", "ip", "no-such-vm"], "vm ip", #filePath, #line)
         try await check(["vm", "wait", "ci-mac", "--timeout", "1"], "vm wait", #filePath, #line)
@@ -565,7 +579,7 @@ private enum CLIBinaryHarnessCatalog {
     static let listedCommands: Set<String> = [
         "status", "pool start", "pool stop", "pool drain", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
         "completion",
-        "vm exec", "vm ip", "vm wait", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher", "images list",
+        "vm exec", "vm copy-file", "vm ip", "vm wait", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher", "images list",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
         "settings get", "settings set",

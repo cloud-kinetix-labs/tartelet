@@ -60,6 +60,8 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     public var optionalArguments: [String]
     /// Names of a group that may repeat after the required and optional values, such as `KEY` `VALUE` on `settings set`.
     public var repeatingArguments: [String]
+    /// Names of values taken after the flags, such as `PATH` on `vm copy-file`.
+    public var trailingArguments: [String]
     public var flags: [ControlFlag]
     public var summary: String
     public var details: String?
@@ -94,6 +96,7 @@ public struct ControlCommand: Codable, Equatable, Sendable {
             words.append(arguments.isEmpty && optionalArguments.isEmpty ? "\(group) [\(group)]..." : "[\(group)]...")
         }
         words += flags.map(\.usage)
+        words += trailingArguments.map { "<\($0)>" }
         if let rest {
             words.append("-- <\(rest)>...")
         }
@@ -105,12 +108,13 @@ public struct ControlCommand: Codable, Equatable, Sendable {
         flags: [ControlFlag] = [], summary: String,
         details: String? = nil, writes: Bool = false, destructive: Bool = false, answeredLocally: Bool = false,
         cliOnly: Bool = false, streaming: Bool = false, result: String? = nil,
-        errors: [ControlErrorCode] = [], rest: String? = nil
+        errors: [ControlErrorCode] = [], rest: String? = nil, trailingArguments: [String] = []
     ) {
         self.words = words
         self.arguments = arguments
         self.optionalArguments = optionalArguments
         self.repeatingArguments = repeatingArguments
+        self.trailingArguments = trailingArguments
         self.flags = flags
         self.summary = summary
         self.details = details
@@ -241,8 +245,8 @@ public enum ControlCommands {
                 + "CLI-only: success prints the script, not the JSON envelope, so it is not an MCP tool.",
             answeredLocally: true, cliOnly: true
         )
-    ] + pool + exec + guest + vmManagement + slots + settings + auth + daemon + mcp + events + logs + historyImport + allocation
-        + analytics
+    ] + pool + exec + copyFile + guest + vmManagement + slots + settings + auth + daemon + mcp + events + logs + historyImport
+        + allocation + analytics
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -267,10 +271,15 @@ public enum ControlCommands {
         var remaining = arguments[...]
         let values = try positionalValues(for: command, remaining: &remaining)
         var invocation = ControlInvocation(command: command, counts: [:], arguments: values)
+        var trailing: [String] = []
         while let argument = remaining.popFirst() {
             if argument == "--", command.rest != nil {
                 invocation.rest = Array(remaining)
                 break
+            }
+            if !command.trailingArguments.isEmpty, !argument.hasPrefix("--") {
+                trailing.append(argument)
+                continue
             }
             guard let flag = command.flags.first(where: { $0.name == argument }) else {
                 if command.words == ["auth", "set"], !argument.hasPrefix("--") {
@@ -299,8 +308,24 @@ public enum ControlCommands {
                 invocation.strings[flag.name] = (flag.repeatable ? invocation.strings[flag.name] ?? [] : []) + [value]
             }
         }
+        if !command.trailingArguments.isEmpty {
+            guard trailing.count == command.trailingArguments.count else {
+                let missing = command.trailingArguments[min(trailing.count, command.trailingArguments.count - 1)]
+                throw ControlUsageError(message: "\(command.name) needs \(missing). Usage: tartelet \(command.usage)")
+            }
+            invocation.arguments += trailing
+        }
         if let rest = command.rest, invocation.rest.isEmpty {
             throw ControlUsageError(message: "\(command.name) needs `--` and a \(rest) after it. Usage: tartelet \(command.usage)")
+        }
+        if command.words == ["vm", "copy-file"] {
+            let toGuest = invocation.strings["--to-guest"]?.isEmpty == false
+            let fromGuest = invocation.strings["--from-guest"]?.isEmpty == false
+            if toGuest == fromGuest {
+                throw ControlUsageError(
+                    message: "vm copy-file needs exactly one of --to-guest or --from-guest. Usage: tartelet \(command.usage)"
+                )
+            }
         }
         return invocation
     }
@@ -365,6 +390,7 @@ public enum ControlCommands {
             "",
             "vm start and vm stop wait for the VM, up to a minute or two.",
             "vm exec waits for its command, up to --timeout S; when the guest command ran, the envelope exit is 0 and result.exitCode is the guest's.",
+            "vm copy-file copies a file or folder into or out of a running manual or role VM; an existing destination needs --overwrite.",
             "vm ip returns the running VM's address; --wait S stays until one appears.",
             "vm wait stays until the VM is running, and with --ssh until SSH answers.",
             "A slots write returns once the plan is saved; --wait S re-reads `slots` until it settles or S seconds pass.",
