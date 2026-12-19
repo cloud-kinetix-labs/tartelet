@@ -21,32 +21,52 @@ enum GuestCopyProcess {
         arguments: [String],
         environment: [String: String] = [:],
         stdinFile: URL? = nil,
-        stdoutFile: URL? = nil
+        stdoutFile: URL? = nil,
+        cancellable: Bool = true
     ) async throws -> Outcome {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                do {
-                    continuation.resume(
-                        returning: try runSync(
-                            executable: executable, arguments: arguments, environment: environment,
-                            stdinFile: stdinFile, stdoutFile: stdoutFile
-                        )
-                    )
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        let running = try RunningCopy(
+            executable: executable, arguments: arguments, environment: environment,
+            stdinFile: stdinFile, stdoutFile: stdoutFile
+        )
+        let watchdog = Task {
+            try await Task.sleep(for: Self.timeout)
+            running.endForTimeout()
         }
+        defer { watchdog.cancel() }
+        if cancellable {
+            try await withTaskCancellationHandler {
+                try await running.wait()
+            } onCancel: {
+                running.end()
+            }
+        } else {
+            try await running.wait()
+        }
+        if running.timedOut {
+            throw GuestCopyProcessError.timedOut
+        }
+        if cancellable, running.wasEnded {
+            throw CancellationError()
+        }
+        return running.outcome
     }
+}
 
-    private static func runSync(
-        executable: String,
-        arguments: [String],
-        environment: [String: String],
-        stdinFile: URL?,
-        stdoutFile: URL?
-    ) throws -> Outcome {
-        let process = Process()
+/// One copy process: its streams, whether its end was asked for, and the wait for that end.
+private final class RunningCopy: @unchecked Sendable {
+    private let process = Process()
+    private let ended = DispatchSemaphore(value: 0)
+    private let drained = DispatchGroup()
+    private let errBox = ErrorBox()
+    private let lock = NSLock()
+    private var askedToStop = false
+    private var timedOutFlag = false
+    private var stdinHandle: FileHandle?
+    private var stdoutHandle: FileHandle?
+
+    init(
+        executable: String, arguments: [String], environment: [String: String], stdinFile: URL?, stdoutFile: URL?
+    ) throws {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         if !environment.isEmpty {
@@ -54,8 +74,6 @@ enum GuestCopyProcess {
         }
         let stderr = Pipe()
         process.standardError = stderr
-        var stdinHandle: FileHandle?
-        var stdoutHandle: FileHandle?
         if let stdinFile {
             stdinHandle = try FileHandle(forReadingFrom: stdinFile)
             process.standardInput = stdinHandle
@@ -69,59 +87,68 @@ enum GuestCopyProcess {
         } else {
             process.standardOutput = FileHandle.nullDevice
         }
+        let ended = ended
+        process.terminationHandler = { _ in ended.signal() }
         do {
             try process.run()
         } catch {
+            process.terminationHandler = nil
             throw GuestCopyProcessError.couldNotRun(error.localizedDescription)
         }
-        let errBox = ErrorBox()
-        let drained = DispatchGroup()
         drained.enter()
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [errBox, drained] in
             errBox.data = stderr.fileHandleForReading.readDataToEndOfFile()
             drained.leave()
         }
-        let timedOut = TimeoutFlag()
-        let watchdog = DispatchWorkItem {
-            guard process.isRunning else {
-                return
-            }
-            timedOut.mark()
-            process.terminate()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
-                if process.isRunning {
-                    kill(process.processIdentifier, SIGKILL)
-                }
+    }
+
+    func wait() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .utility).async {
+                self.ended.wait()
+                self.drained.wait()
+                continuation.resume()
             }
         }
-        DispatchQueue.global(qos: .utility).asyncAfter(
-            deadline: .now() + .seconds(Int(timeout.components.seconds)), execute: watchdog
-        )
-        process.waitUntilExit()
-        watchdog.cancel()
-        drained.wait()
         try? stdinHandle?.close()
         try? stdoutHandle?.close()
-        if timedOut.marked {
-            throw GuestCopyProcessError.timedOut
+    }
+
+    func endForTimeout() {
+        lock.withLock { timedOutFlag = true }
+        end()
+    }
+
+    func end() {
+        let first = lock.withLock {
+            let was = !askedToStop
+            askedToStop = true
+            return was
         }
-        return Outcome(exitCode: process.terminationStatus, stderr: String(decoding: errBox.data, as: UTF8.self))
+        guard first, process.isRunning else {
+            return
+        }
+        process.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [process] in
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
+        }
+    }
+
+    var timedOut: Bool {
+        lock.withLock { timedOutFlag }
+    }
+
+    var wasEnded: Bool {
+        lock.withLock { askedToStop }
+    }
+
+    var outcome: GuestCopyProcess.Outcome {
+        GuestCopyProcess.Outcome(exitCode: process.terminationStatus, stderr: String(decoding: errBox.data, as: UTF8.self))
     }
 }
 
 private final class ErrorBox: @unchecked Sendable {
     var data = Data()
-}
-
-private final class TimeoutFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-
-    func mark() {
-        lock.withLock { value = true }
-    }
-
-    var marked: Bool {
-        lock.withLock { value }
-    }
 }

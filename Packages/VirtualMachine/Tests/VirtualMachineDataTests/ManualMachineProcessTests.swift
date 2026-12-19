@@ -348,6 +348,68 @@ extension ManualMachineProcessTests {
         XCTAssertEqual(try text(hostCopy.appending(path: "payload.tar")), "inner", "a file named payload.tar inside a folder survives too")
     }
 
+    /// A copy whose caller has left must stop the guest `tar` and leave an existing destination as it was.
+    func testACancelledCopyStopsTheGuestTarAndLeavesTheDestination() async throws {
+        let home = directory.appending(path: "home").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
+        let machines = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
+            selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
+        )
+        try await machines.createCopy(of: "base", named: "desk")
+        let desk = ManualMachineID(library: home, name: "desk")
+        let guest = directory.appending(path: "home/vms/desk")
+        try installGuestCommands(in: guest)
+        try await machines.start(desk)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let guestDisk = directory.appending(path: "guest-disk")
+        let hostFolder = directory.appending(path: "host-files")
+        for folder in [guestDisk, hostFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let guestFile = guestDisk.appending(path: "report.txt")
+        let hostFile = hostFolder.appending(path: "report.txt")
+        try Data("old guest content".utf8).write(to: guestFile)
+        try Data("new host content".utf8).write(to: hostFile)
+        try Data().write(to: guest.appending(path: "tar-hangs"))
+        let hanging = guest.appending(path: "tar-hanging")
+        defer {
+            if let text = try? String(contentsOf: hanging, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                kill(pid, SIGKILL)
+            }
+        }
+
+        let began = ContinuousClock.now
+        let copying = Task {
+            try await host.copy(desk, GuestCopyRequest(
+                direction: .toGuest, hostPath: hostFile.path(percentEncoded: false),
+                guestPath: guestFile.path(percentEncoded: false), overwrite: true
+            ))
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !FileManager.default.fileExists(atPath: hanging.path(percentEncoded: false)), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: hanging.path(percentEncoded: false)), "the guest tar started")
+        copying.cancel()
+        do {
+            _ = try await copying.value
+            XCTFail("a copy nobody waits for any more is ended")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("a cancelled copy reports that it was cancelled, not \(error)")
+        }
+        XCTAssertLessThan(began.duration(to: ContinuousClock.now), .seconds(8), "cancelling ends the guest tar instead of waiting it out")
+        XCTAssertEqual(try String(contentsOf: guestFile, encoding: .utf8), "old guest content", "the destination stays as it was")
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false)), ["report.txt"],
+            "no scratch is left beside the destination"
+        )
+        if let text = try? String(contentsOf: hanging, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            XCTAssertNotEqual(kill(pid, 0), 0, "the hanging guest tar is no longer running")
+        }
+    }
+
     /// `vm copy-file --overwrite` at the process boundary. The stand-in's guest runs the guest's real `tar`, `mv` and `rm`
     /// on a temporary folder that plays the guest's disk. A guest `tar` that fails, as when the VM stops or the disk fills,
     /// must leave a destination that already exists exactly as it was, in both directions.
@@ -587,6 +649,7 @@ int main(int argc, char **argv) {
         // What Tart says of a VM it cannot run a command in. A VM marked `guest-exec` then runs the command the way Tart's
         // guest agent does: no shell, the guest's `guest-bin` stubs as its PATH, and standard input only for `-i`.
         // `tar-fails` makes a guest `tar -xf` or `-cf` exit 1, as a stopped VM or a full disk would.
+        // `tar-hangs` makes that same `tar` wait and writes its pid to `tar-hanging`.
 // `agent-silent` and `agent-away` are an agent that cannot start the command and one that does not answer.
         static char guest[4096];
         int interactive = strcmp(argv[2], "-i") == 0;
@@ -606,6 +669,16 @@ int main(int argc, char **argv) {
             if (access(vm(name, "tar-fails"), F_OK) == 0) {
                 for (int i = a + 1; i < argc; i++) {
                     if (strcmp(argv[i], "-xf") == 0 || strcmp(argv[i], "-cf") == 0) { fputs("tar: simulated failure\n", stderr); return 1; }
+                }
+            }
+            if (access(vm(name, "tar-hangs"), F_OK) == 0) {
+                for (int i = a + 1; i < argc; i++) {
+                    if (strcmp(argv[i], "-xf") == 0 || strcmp(argv[i], "-cf") == 0) {
+                        FILE *hanging = fopen(vm(name, "tar-hanging"), "w");
+                        if (hanging) { fprintf(hanging, "%d\n", getpid()); fclose(hanging); }
+                        sleep(20);
+                        return 1;
+                    }
                 }
             }
             snprintf(guest, sizeof guest, "%s", vm(name, NULL));

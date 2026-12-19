@@ -12,7 +12,7 @@ tartelet events --type hookRan --last 20
 
 | Command | Writes | What it does |
 |---|---|---|
-| `hooks list` | no | Saved hooks, each with its event type, command, and last result |
+| `hooks list` | no | Saved hooks, each with its event type, command, and last result. A read-only caller sees the event and how the last run ended; the command and output are shown as `[not shown to read-only callers]` |
 | `hooks set EVENT COMMAND` | yes | Saves one command for a documented event type. An unknown type exits 2 |
 | `hooks remove EVENT` | yes | Removes that hook. Removing one that is not set succeeds with exit 0 |
 | `hooks test EVENT` | yes | Runs the saved command now and reports its exit code, output, duration and whether it timed out |

@@ -15,6 +15,8 @@ extension TartManualMachineHost {
             throw error
         } catch GuestCopyProcessError.timedOut {
             throw GuestCopyError(.copyFailed, "The copy with \(id.name) did not finish in time. Look in the VM before trying again.")
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw GuestCopyError(.tart, "Tart could not copy a file with \(id.name): \(error.localizedDescription)")
         }
@@ -53,12 +55,12 @@ private extension TartManualMachineHost {
                 previous: ((scratch as NSString).appendingPathComponent("previous") as NSString).appendingPathComponent(name),
                 overwrite: request.overwrite
             )
-            try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch])
+            try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch], cancellable: false)
         } catch let kept as PreviousKept {
             throw kept.error
         } catch {
-            if !(error is GuestCopyProcessError) {
-                try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch])
+            if error is CancellationError || !(error is GuestCopyProcessError) {
+                try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch], cancellable: false)
             }
             throw error
         }
@@ -86,7 +88,7 @@ private extension TartManualMachineHost {
                 throw error
             }
             do {
-                try await guestRun(id, ["/bin/mv", "--", previous, guest])
+                try await guestRun(id, ["/bin/mv", "--", previous, guest], cancellable: false)
             } catch {
                 throw PreviousKept(error: GuestCopyError(
                     .copyFailed, "The copy to \(guest) in \(id.name) failed, and the previous \(guest) could not be put back. It is at \(previous)."
@@ -187,13 +189,13 @@ private extension TartManualMachineHost {
         throw GuestCopyError(.guestAgent, "\(id.name) has no tar Tartelet can run, so nothing was copied.")
     }
 
-    func guestRun(_ id: ManualMachineID, _ arguments: [String]) async throws {
-        let result = try await guestExec(id, arguments)
+    func guestRun(_ id: ManualMachineID, _ arguments: [String], cancellable: Bool = true) async throws {
+        let result = try await guestExec(id, arguments, cancellable: cancellable)
         try throwIfGuestFailed(result, id: id, doing: arguments.joined(separator: " "))
     }
 
     func guestExec(
-        _ id: ManualMachineID, _ arguments: [String], stdinFile: URL? = nil, stdoutFile: URL? = nil
+        _ id: ManualMachineID, _ arguments: [String], stdinFile: URL? = nil, stdoutFile: URL? = nil, cancellable: Bool = true
     ) async throws -> GuestCopyProcess.Outcome {
         var tartArguments = ["exec"]
         if stdinFile != nil {
@@ -203,7 +205,7 @@ private extension TartManualMachineHost {
         tartArguments += arguments
         return try await GuestCopyProcess.run(
             executable: try locateTart(), arguments: tartArguments, environment: ["TART_HOME": id.library],
-            stdinFile: stdinFile, stdoutFile: stdoutFile
+            stdinFile: stdinFile, stdoutFile: stdoutFile, cancellable: cancellable
         )
     }
 

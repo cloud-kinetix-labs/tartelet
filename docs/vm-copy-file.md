@@ -52,7 +52,7 @@ The VM is found by the name `vm list` shows.
 | 1 | `noRoute` | The VM runs no Tart machine Tartelet can reach |
 | 1 | `missingSource` | The source path does not exist. Nothing was copied |
 | 1 | `destinationExists` | The destination already exists and `--overwrite` was not given. Nothing was changed |
-| 1 | `guestAgent`, `tart`, `copyFailed` | The guest could not be reached, Tart could not run, or the copy did not finish |
+| 1 | `guestAgent`, `tart`, `copyFailed` | The guest could not be reached, Tart could not run, or the copy did not finish. If the caller stops waiting, the copy's Tart and `tar` processes are ended and an unfinished destination is left as it was |
 | 2 | `usage`, `notFound`, `ambiguous` | Both or neither direction flag, a missing path, an unknown VM, or more than one VM of that name |
 | 69 | `not-running` | The app is not running |
 | 75 | `timed-out` | The app itself did not answer in time |
