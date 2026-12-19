@@ -2,12 +2,48 @@ import Darwin
 import Foundation
 
 /// Whether an ssh destination stays on this Mac or the local network.
+///
+/// The check asks `ssh -G`, which prints where ssh would connect once its configuration is applied, rather than
+/// reading the destination as the hosts file spells it. A name in `~/.ssh/config` is judged by its `HostName`, and a
+/// destination reached through `ProxyJump` or `ProxyCommand` is never local: the route past the first hop is unknown.
+/// Addresses in 100.64.0.0/10 (carrier-grade NAT and overlay networks) are not the local network either.
 enum LocalNetwork {
-    static func isLocalSSHDestination(_ destination: String) -> Bool {
-        let host = hostname(in: destination)
-        guard !host.isEmpty else {
+    static func isLocalSSHDestination(_ destination: String, ssh: String, deadline: TimeInterval = 10) async -> Bool {
+        let outcome = await BoundedProcess.run(ssh, ["-G", "--", destination], deadline: deadline)
+        guard outcome.exit == 0, !outcome.timedOut else {
             return false
         }
+        return isLocal(resolved: String(decoding: outcome.stdout, as: UTF8.self))
+    }
+
+    /// `config` is the `ssh -G` listing: one lowercase keyword and its value per line.
+    static func isLocal(resolved config: String) -> Bool {
+        var hostname: String?
+        for line in config.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else {
+                continue
+            }
+            let value = parts[1].trimmingCharacters(in: .whitespaces)
+            switch parts[0].lowercased() {
+            case "hostname":
+                hostname = value
+            case "proxyjump", "proxycommand":
+                if value.lowercased() != "none" {
+                    return false
+                }
+            default:
+                break
+            }
+        }
+        guard let hostname, !hostname.isEmpty else {
+            return false
+        }
+        return isLocalHost(hostname)
+    }
+
+    static func isLocalHost(_ host: String) -> Bool {
+        let host = host.lowercased()
         if host == "localhost" || host.hasSuffix(".local") || host.hasSuffix(".localhost") {
             return true
         }
@@ -17,22 +53,8 @@ enum LocalNetwork {
         return isLocalAddress(host)
     }
 
-    static func hostname(in destination: String) -> String {
-        let trimmed = destination.trimmingCharacters(in: .whitespacesAndNewlines)
-        let withoutUser = trimmed.split(separator: "@").last.map(String.init) ?? trimmed
-        if withoutUser.hasPrefix("["), let end = withoutUser.firstIndex(of: "]") {
-            return String(withoutUser[withoutUser.index(after: withoutUser.startIndex) ..< end])
-        }
-        if withoutUser.filter({ $0 == ":" }).count == 1, let colon = withoutUser.lastIndex(of: ":") {
-            let port = withoutUser[withoutUser.index(after: colon)...]
-            if !port.isEmpty, port.allSatisfy(\.isNumber) {
-                return String(withoutUser[..<colon])
-            }
-        }
-        return withoutUser
-    }
-
-    static func isLocalAddress(_ address: String) -> Bool {
+    static func isLocalAddress(_ scoped: String) -> Bool {
+        let address = scoped.split(separator: "%", maxSplits: 1).first.map(String.init) ?? scoped
         var ipv4 = in_addr()
         if address.withCString({ inet_pton(AF_INET, $0, &ipv4) }) == 1 {
             let value = UInt32(bigEndian: ipv4.s_addr)

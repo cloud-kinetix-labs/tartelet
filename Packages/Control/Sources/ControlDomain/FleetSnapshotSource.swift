@@ -71,7 +71,7 @@ public final class SSHFleetSnapshotSource: FleetSnapshotSource, @unchecked Senda
     }
 
     public func fetchSnapshot(from host: FleetHost) async -> FleetFetch {
-        guard LocalNetwork.isLocalSSHDestination(host.ssh) else {
+        guard await LocalNetwork.isLocalSSHDestination(host.ssh, ssh: sshExecutable()) else {
             return .nonLocal
         }
         let command = "\(host.tartelet) analytics snapshot"

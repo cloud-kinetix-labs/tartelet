@@ -191,4 +191,36 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
         XCTAssertEqual(reply.result["partial"] as? Bool, true)
         XCTAssertEqual(totals(reply)["jobCount"] as? Int, 1, "the host that answered still counts")
     }
+
+    func testWhereSSHActuallyConnectsDecidesWhetherAHostIsOnTheLocalNetwork() async throws {
+        let (rig, harness) = try await started()
+        let studio = try await FleetHarness.peer(name: "studio", host: "Studio Mac", jobs: [job(202, hour: 14)])
+        peers.append(studio)
+        let socket = studio.socket
+        scratch = try FleetHarness.configure(rig, entries: [
+            FleetEntry(name: "lab", ssh: "lab-mac", socket: socket, config: ["hostname 192.168.1.5"]),
+            FleetEntry(
+                name: "jumped", ssh: "jumped.local", socket: socket,
+                config: ["hostname jumped.local", "proxyjump gw.example.com"]
+            ),
+            FleetEntry(
+                name: "scripted", ssh: "scripted.local", socket: socket,
+                config: ["hostname scripted.local", "proxycommand nc %h %p"]
+            ),
+            FleetEntry(name: "elsewhere", ssh: "elsewhere.local", socket: socket, config: ["hostname 203.0.113.9"]),
+            FleetEntry(name: "overlay", ssh: "overlay", socket: socket, config: ["hostname 100.64.0.9"]),
+            FleetEntry(name: "silent", ssh: "silent", socket: socket, config: [])
+        ], scratch: scratch)
+
+        let reply = try await fleet(harness)
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        let hosts = FleetHarness.hostsByName(reply.result)
+        XCTAssertEqual(hosts["lab"]?["status"] as? String, "ok", "an ssh_config alias is judged by where it connects: \(reply.stdoutText)")
+        for name in ["jumped", "scripted", "elsewhere", "overlay", "silent"] {
+            XCTAssertEqual(hosts[name]?["status"] as? String, "nonLocal", "\(name): \(reply.stdoutText)")
+        }
+        let asks = FleetHarness.sshRuns(in: try XCTUnwrap(scratch)).filter { $0.contains("BatchMode") }
+        XCTAssertEqual(asks.count, 1, "only the local destination is contacted: \(asks.joined(separator: "\n"))")
+        XCTAssertTrue(asks.first?.contains("lab-mac") ?? false)
+    }
 }
