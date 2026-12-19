@@ -7,7 +7,7 @@
 ```sh
 tartelet vm exec qa-1 -- /usr/bin/uptime
 tartelet vm exec ci-2 -- sh -c 'cd work && make test'
-tartelet vm exec qa-1 --timeout 900 -- /opt/tools/self-test.sh --load
+tartelet vm exec qa-1 --timeout 500 -- /opt/tools/self-test.sh --load
 tartelet vm exec qa-1 --user admin -- id -un
 tartelet vm exec qa-1 --host studio -- /usr/bin/uptime
 printf '%s\n' "$(cat token.txt)" | tartelet vm exec qa-1 -- /opt/tools/import-token
