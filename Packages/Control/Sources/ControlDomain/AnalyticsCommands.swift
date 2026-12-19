@@ -134,27 +134,42 @@ private extension AnalyticsCommands {
         }
         await fleet.load()
         let local = currentSnapshot()
-        await fleet.importSnapshot(local, named: "local")
+        await fleet.importSnapshot(local, named: FleetLedger.thisMac)
         switch await fleetSource.configuredHosts() {
         case let .failure(.hostsFile(message)):
             return ControlJSON.failure(.usage, code: "hostsFile", message: message, app: app)
         case let .failure(other):
             return ControlJSON.failure(.internalError, code: "internal", message: "\(other)", app: app)
         case let .success(hosts):
-            await fleet.retainHosts(named: Set(hosts.map(\.name) + ["local"]))
-            for host in hosts {
-                switch await fleetSource.fetchSnapshot(from: host) {
-                case let .snapshot(snapshot):
-                    await fleet.importSnapshot(snapshot, named: host.name)
-                case .nonLocal:
-                    await fleet.markNonLocal(host.name)
-                case .unreachable, .hostsFile:
-                    await fleet.markUnreachable(host.name)
-                }
-            }
+            await importHosts(hosts, thisMac: local.host)
         }
         let report = FleetAnalytics.report(ledger: fleet.snapshot(), groupBy: groupBy, now: Date())
         return reply(FleetProjection(report))
+    }
+
+    /// Asks every listed Mac, then keeps exactly the listed ones. A listed name that answers as this Mac is dropped.
+    func importHosts(_ hosts: [FleetHost], thisMac: String) async {
+        var answers: [(host: FleetHost, fetch: FleetFetch)] = []
+        for host in hosts {
+            answers.append((host, await fleetSource.fetchSnapshot(from: host)))
+        }
+        let others = answers.filter { answer in
+            if case let .snapshot(snapshot) = answer.fetch {
+                return snapshot.host != thisMac
+            }
+            return true
+        }
+        await fleet.retainHosts(named: Set(others.map(\.host.name) + [FleetLedger.thisMac]))
+        for (host, fetch) in others {
+            switch fetch {
+            case let .snapshot(snapshot):
+                await fleet.importSnapshot(snapshot, named: host.name)
+            case .nonLocal:
+                await fleet.markNonLocal(host.name)
+            case .unreachable, .hostsFile:
+                await fleet.markUnreachable(host.name)
+            }
+        }
     }
 
     func reply(_ result: some Encodable) -> Data {

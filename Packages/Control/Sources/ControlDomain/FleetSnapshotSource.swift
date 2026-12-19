@@ -51,6 +51,11 @@ public final class SSHFleetSnapshotSource: FleetSnapshotSource, @unchecked Senda
         }
         do {
             let decoded = try JSONDecoder().decode(HostsFile.self, from: Data(contentsOf: url))
+            guard decoded.hosts[FleetLedger.thisMac] == nil else {
+                return .failure(.hostsFile(
+                    "The hosts file at \(url.path) names a Mac \"\(FleetLedger.thisMac)\", which is the name of this Mac in the fleet. Give it another name."
+                ))
+            }
             let hosts = decoded.hosts.keys.sorted().map { name in
                 let entry = decoded.hosts[name]!
                 return FleetHost(name: name, ssh: entry.ssh, tartelet: entry.tartelet ?? tarteletCommand)

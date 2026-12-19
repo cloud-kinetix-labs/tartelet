@@ -7,6 +7,9 @@ public protocol FleetStore: Sendable {
 
 /// Snapshots imported from this Mac and every configured host. Jobs are unique by repository and job ID.
 public struct FleetLedger: Codable, Equatable, Sendable {
+    /// The name this Mac's own snapshot is stored under, so no listed Mac may use it.
+    public static let thisMac = "local"
+
     public var hosts: [String: StoredHostSnapshot]
 
     public init(hosts: [String: StoredHostSnapshot] = [:]) {
@@ -61,8 +64,23 @@ public struct FleetLedger: Codable, Equatable, Sendable {
         }
     }
 
+    /// Combined hourly readings, one per host and hour. A Mac that two snapshots describe counts once, from the fuller one.
     public func hostHours() -> [SnapshotHostHour] {
-        hosts.values.flatMap { $0.snapshot?.hostHours ?? [] }
+        struct Slot: Hashable {
+            var host: String
+            var hourStart: Date
+        }
+        var chosen: [Slot: SnapshotHostHour] = [:]
+        for stored in hosts.values.sorted(by: { $0.name < $1.name }) {
+            for hour in stored.snapshot?.hostHours ?? [] {
+                let slot = Slot(host: hour.host, hourStart: hour.hourStart)
+                if let existing = chosen[slot], existing.sampleCount >= hour.sampleCount {
+                    continue
+                }
+                chosen[slot] = hour
+            }
+        }
+        return chosen.values.sorted { ($0.host, $0.hourStart) < ($1.host, $1.hourStart) }
     }
 
     fileprivate static func preferred(_ lhs: SnapshotJob, _ rhs: SnapshotJob) -> SnapshotJob {
