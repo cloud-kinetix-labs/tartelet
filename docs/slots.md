@@ -38,7 +38,7 @@ tartelet slots                          # the plan, what runs, and what is pendi
 | `slots cancel` | yes | The plan becomes what runs now. A VM already asked to shut down is left out |
 | `slots preset list` / `save NAME [--pool N] [--vm NAME]...` / `remove NAME` | list no, others yes | Presets. `save` with no flags saves the current plan |
 
-Every write takes `--dry-run`, which returns the would-be result and its steps and writes nothing. Plan writes also take `--wait S`. `tartelet schema` lists each command's result schema, error schema and error codes.
+Every write takes `--dry-run`, which returns the would-be result and its steps and writes nothing. Plan writes also take `--wait S`. Every write takes `--if-generation N`: the write goes ahead only if the plan in force is still generation N, the generation the caller last read. `0` means there is no plan yet. A mismatch exits `1` with `generationConflict` and the current generation; the plan is unchanged. Without the flag, writes behave as they always have. `tartelet schema` lists each command's result schema, error schema and error codes.
 
 ### Waiting and exit codes
 
@@ -49,9 +49,10 @@ A write returns as soon as the plan is saved. `--wait S` then re-reads `slots` e
 | 0 | | A read, an accepted write, a dry run that would be accepted, or a wait that ended settled |
 | 1 | `invalidSplit`, `roleInUse`, `notMacOS`, `notManaged`, `planPending`, `seatOutsidePlan`, `noPlan`, `notInPlan`, `alreadyInPlan` | The app refused the write |
 | 1 | `planChanged` | Another write saved a new plan while a `switch`, `drain` or `cancel` was prepared; nothing was changed |
+| 1 | `generationConflict` | `--if-generation N` was given and the plan is no longer generation N; `error.generation` is the generation now in force |
 | 1 | the first blocker's code, such as `stopRefused` | `--wait` ended while the plan was blocked |
 | 1 | `replaced` | `--wait` saw a newer write replace the plan |
-| 2 | `usage`, `notFound`, `ambiguous`, `reservedName`, `invalidName` | Usage error or unknown name. A negative number is a usage error. Roles are known by name, so two VMs of one name cannot both be roles |
+| 2 | `usage`, `notFound`, `ambiguous`, `reservedName`, `invalidName` | Usage error or unknown name. A negative number is a usage error, including a negative `--if-generation`. Roles are known by name, so two VMs of one name cannot both be roles |
 | 3 | `stillPending` | `--wait` ended while the plan was still being carried out |
 | 69 | `not-running` | The app is not running |
 | 70 | `planUnwritable`, `storeUnreadable` | A file in the Slots folder could not be written or read |

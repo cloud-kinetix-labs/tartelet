@@ -76,13 +76,17 @@ public final class SlotController {
     }
 
     /// Saves `split` as the next generation, or with `dryRun` only judges it. A newer write replaces a pending one.
-    public func apply(_ split: SlotSplit, dryRun: Bool) async throws -> SlotObservation {
-        try await write(observe(), split: split, dryRun: dryRun)
+    /// `ifGeneration` refuses the write unless the plan in force is still that generation.
+    public func apply(_ split: SlotSplit, dryRun: Bool, ifGeneration: Int? = nil) async throws -> SlotObservation {
+        let observation = try await observe()
+        try requireGeneration(ifGeneration)
+        return try write(observation, split: split, dryRun: dryRun, ifGeneration: ifGeneration)
     }
 
     /// Moves one seat from `from` to `to`: `pool`, `off` or a role.
-    public func move(from: String, to: String, dryRun: Bool) async throws -> SlotObservation {
+    public func move(from: String, to: String, dryRun: Bool, ifGeneration: Int? = nil) async throws -> SlotObservation {
         let observation = try await observe()
+        try requireGeneration(ifGeneration)
         var split = try currentSplit(observation)
         let roles = Set(observation.config.roles.map(\.name))
         for name in [from, to] where !Self.reservedNames.contains(name) && !roles.contains(name) {
@@ -115,33 +119,36 @@ public final class SlotController {
             }
             split.vms.append(to)
         }
-        return try write(observation, split: split, dryRun: dryRun, relative: true)
+        return try write(observation, split: split, dryRun: dryRun, relative: true, ifGeneration: ifGeneration)
     }
 
     /// Lowers the pool's seats by `count`, all of them when nil, to off. Running jobs finish; nothing new starts.
-    public func drain(_ count: Int?, dryRun: Bool) async throws -> SlotObservation {
+    public func drain(_ count: Int?, dryRun: Bool, ifGeneration: Int? = nil) async throws -> SlotObservation {
         let observation = try await observe()
+        try requireGeneration(ifGeneration)
         var split = try currentSplit(observation)
         let count = count ?? split.pool
         guard count <= split.pool else {
             throw SlotError(.invalidSplit, "The plan gives the pool \(split.pool) seat(s), so \(count) cannot be drained.")
         }
         split.pool -= count
-        return try write(observation, split: split, dryRun: dryRun, relative: true)
+        return try write(observation, split: split, dryRun: dryRun, relative: true, ifGeneration: ifGeneration)
     }
 
-    public func use(preset name: String, dryRun: Bool) async throws -> SlotObservation {
+    public func use(preset name: String, dryRun: Bool, ifGeneration: Int? = nil) async throws -> SlotObservation {
         let observation = try await observe()
+        try requireGeneration(ifGeneration)
         guard let preset = observation.config.presets.first(where: { $0.name == name }) else {
             throw SlotError(.notFound, "No preset is named \(name). `tartelet slots preset list` lists them.")
         }
-        return try write(observation, split: preset.split, dryRun: dryRun)
+        return try write(observation, split: preset.split, dryRun: dryRun, ifGeneration: ifGeneration)
     }
 
     /// Withdraws a pending switch: the plan becomes what runs now, as a new generation. A VM already asked to shut down
     /// is left out, because the request cannot be taken back. Nothing is written when the plan has settled.
-    public func cancel(dryRun: Bool) async throws -> SlotObservation {
+    public func cancel(dryRun: Bool, ifGeneration: Int? = nil) async throws -> SlotObservation {
         let observation = try await observe()
+        try requireGeneration(ifGeneration)
         guard let plan = observation.plan else {
             throw SlotError(.noPlan, "There is no plan to cancel.")
         }
@@ -152,12 +159,14 @@ public final class SlotController {
         let room = max(0, seats - observation.inventory.ownPoolSeats - vms.count)
         let pool = observation.assessment?.poolGuests ?? plan.externalPool.macOS
         return try write(
-            observation, split: SlotSplit(pool: min(pool, room), vms: vms), dryRun: dryRun, checkOutside: false, relative: true
+            observation, split: SlotSplit(pool: min(pool, room), vms: vms), dryRun: dryRun, checkOutside: false, relative: true,
+            ifGeneration: ifGeneration
         )
     }
 
-    public func addRole(_ name: String, assumeMacOS: Bool, dryRun: Bool) async throws -> SlotObservation {
+    public func addRole(_ name: String, assumeMacOS: Bool, dryRun: Bool, ifGeneration: Int? = nil) async throws -> SlotObservation {
         var observation = try await observe()
+        try requireGeneration(ifGeneration)
         guard !Self.reservedNames.contains(name) else {
             throw SlotError(.reservedName, "\(name) names the pool or an unused seat, so it cannot be a role.")
         }
@@ -196,8 +205,9 @@ public final class SlotController {
         return observation
     }
 
-    public func removeRole(_ name: String, dryRun: Bool) async throws -> SlotObservation {
+    public func removeRole(_ name: String, dryRun: Bool, ifGeneration: Int? = nil) async throws -> SlotObservation {
         var observation = try await observe()
+        try requireGeneration(ifGeneration)
         guard observation.config.roles.contains(where: { $0.name == name }) else {
             throw SlotError(.notFound, "No role is named \(name). `tartelet slots roles` lists them.")
         }
@@ -219,8 +229,9 @@ public final class SlotController {
     }
 
     /// Saves `split` under `name`, or the current plan when `split` is nil. A preset of that name is replaced.
-    public func savePreset(_ name: String, split: SlotSplit?, dryRun: Bool) async throws -> SlotObservation {
+    public func savePreset(_ name: String, split: SlotSplit?, dryRun: Bool, ifGeneration: Int? = nil) async throws -> SlotObservation {
         var observation = try await observe()
+        try requireGeneration(ifGeneration)
         if let problem = ManualMachineName.problem(name, existing: [], reserved: []) {
             throw SlotError(.invalidName, problem)
         }
@@ -234,8 +245,9 @@ public final class SlotController {
         return observation
     }
 
-    public func removePreset(_ name: String, dryRun: Bool) async throws -> SlotObservation {
+    public func removePreset(_ name: String, dryRun: Bool, ifGeneration: Int? = nil) async throws -> SlotObservation {
         var observation = try await observe()
+        try requireGeneration(ifGeneration)
         guard observation.config.presets.contains(where: { $0.name == name }) else {
             throw SlotError(.notFound, "No preset is named \(name). `tartelet slots preset list` lists them.")
         }
@@ -366,8 +378,10 @@ private extension SlotController {
 
     /// The generation comes from the folder as it is now, read with no suspension before the save, so two writes that
     /// overlap never share one. A `relative` write, derived from the plan it read, is refused when the plan changed since.
+    /// `ifGeneration` refuses the write unless that stored generation is still the one the caller last read.
     func write(
-        _ observation: SlotObservation, split: SlotSplit, dryRun: Bool, checkOutside: Bool = true, relative: Bool = false
+        _ observation: SlotObservation, split: SlotSplit, dryRun: Bool, checkOutside: Bool = true, relative: Bool = false,
+        ifGeneration: Int? = nil
     ) throws -> SlotObservation {
         try validate(split, observation, ownPoolSeats: observation.inventory.ownPoolSeats, checkOutside: checkOutside)
         let stored: SlotPlan?
@@ -378,6 +392,7 @@ private extension SlotController {
         } catch {
             throw SlotError(.storeUnreadable, "The slot files in \(store.directory) cannot be read (\(error.localizedDescription)). Nothing was changed.")
         }
+        try requireGeneration(ifGeneration, current: stored?.generation ?? 0)
         if relative, let current = stored?.generation, current != observation.plan?.generation {
             throw SlotError(.planChanged, "Another write saved generation \(current) while this one was prepared. Nothing was changed; run it again.")
         }
@@ -400,5 +415,31 @@ private extension SlotController {
         result.dryRun = dryRun
         result.assessment = assessment(of: result)
         return result
+    }
+
+    /// The plan generation in force: `plan.json`'s generation, or 0 when there is no plan yet.
+    func currentGeneration() throws -> Int {
+        do {
+            return try store.loadPlan()?.generation ?? 0
+        } catch {
+            throw SlotError(
+                .storeUnreadable,
+                "The slot files in \(store.directory) cannot be read (\(error.localizedDescription)). Nothing was changed."
+            )
+        }
+    }
+
+    func requireGeneration(_ expected: Int?, current stored: Int? = nil) throws {
+        guard let expected else {
+            return
+        }
+        let current = try stored ?? currentGeneration()
+        guard current == expected else {
+            throw SlotError(
+                .generationConflict,
+                "The plan is generation \(current), not \(expected). Nothing was changed; re-read `tartelet slots` and decide again.",
+                generation: current
+            )
+        }
     }
 }

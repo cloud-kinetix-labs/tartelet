@@ -11,6 +11,7 @@ struct SlotsCommands {
     func handle(_ invocation: ControlInvocation) async -> Data {
         let arguments = invocation.arguments
         let dryRun = invocation.switches.contains("--dry-run")
+        let ifGeneration = invocation.counts["--if-generation"]
         let vms = invocation.strings["--vm"] ?? []
         do {
             switch Array(invocation.command.words.dropFirst()) {
@@ -20,39 +21,53 @@ struct SlotsCommands {
                 return reply(SlotRolesProjection(try await controller.observe()))
             case ["role", "add"]:
                 let assumeMacOS = invocation.switches.contains("--macos")
-                return reply(SlotRolesProjection(try await controller.addRole(arguments[0], assumeMacOS: assumeMacOS, dryRun: dryRun)))
+                return reply(SlotRolesProjection(try await controller.addRole(
+                    arguments[0], assumeMacOS: assumeMacOS, dryRun: dryRun, ifGeneration: ifGeneration
+                )))
             case ["role", "remove"]:
-                return reply(SlotRolesProjection(try await controller.removeRole(arguments[0], dryRun: dryRun)))
+                return reply(SlotRolesProjection(try await controller.removeRole(arguments[0], dryRun: dryRun, ifGeneration: ifGeneration)))
             case ["set"]:
                 guard let pool = invocation.counts["--pool"] else {
                     return usage("slots set needs --pool N. Usage: tartelet \(invocation.command.usage)")
                 }
-                return reply(SlotsStatusProjection(try await controller.apply(SlotSplit(pool: pool, vms: vms), dryRun: dryRun)))
+                return reply(SlotsStatusProjection(try await controller.apply(
+                    SlotSplit(pool: pool, vms: vms), dryRun: dryRun, ifGeneration: ifGeneration
+                )))
             case ["switch"]:
                 guard arguments[0] != arguments[1] else {
                     return usage("FROM and TO are both \(arguments[0]); a switch moves a seat between two different holders.")
                 }
-                return reply(SlotsStatusProjection(try await controller.move(from: arguments[0], to: arguments[1], dryRun: dryRun)))
+                return reply(SlotsStatusProjection(try await controller.move(
+                    from: arguments[0], to: arguments[1], dryRun: dryRun, ifGeneration: ifGeneration
+                )))
             case ["drain"]:
-                return reply(SlotsStatusProjection(try await controller.drain(invocation.counts["--seats"], dryRun: dryRun)))
+                return reply(SlotsStatusProjection(try await controller.drain(
+                    invocation.counts["--seats"], dryRun: dryRun, ifGeneration: ifGeneration
+                )))
             case ["use"]:
-                return reply(SlotsStatusProjection(try await controller.use(preset: arguments[0], dryRun: dryRun)))
+                return reply(SlotsStatusProjection(try await controller.use(preset: arguments[0], dryRun: dryRun, ifGeneration: ifGeneration)))
             case ["cancel"]:
-                return reply(SlotsStatusProjection(try await controller.cancel(dryRun: dryRun)))
+                return reply(SlotsStatusProjection(try await controller.cancel(dryRun: dryRun, ifGeneration: ifGeneration)))
             case ["preset", "list"]:
                 return reply(SlotPresetsProjection(try await controller.observe()))
             case ["preset", "save"]:
                 let flagged = invocation.counts["--pool"] != nil || !vms.isEmpty
                 let split = flagged ? SlotSplit(pool: invocation.counts["--pool"] ?? 0, vms: vms) : nil
-                return reply(SlotPresetsProjection(try await controller.savePreset(arguments[0], split: split, dryRun: dryRun)))
+                return reply(SlotPresetsProjection(try await controller.savePreset(
+                    arguments[0], split: split, dryRun: dryRun, ifGeneration: ifGeneration
+                )))
             case ["preset", "remove"]:
-                return reply(SlotPresetsProjection(try await controller.removePreset(arguments[0], dryRun: dryRun)))
+                return reply(SlotPresetsProjection(try await controller.removePreset(
+                    arguments[0], dryRun: dryRun, ifGeneration: ifGeneration
+                )))
             default:
                 return usage("\(invocation.command.name) is not answered by this app")
             }
         } catch let error as SlotError {
             let code = error.code.rawValue
-            return ControlJSON.failure(ControlCommands.SlotErrors.exit(for: code), code: code, message: error.message, app: app)
+            return ControlJSON.failure(
+                ControlCommands.SlotErrors.exit(for: code), code: code, message: error.message, generation: error.generation, app: app
+            )
         } catch {
             return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
         }

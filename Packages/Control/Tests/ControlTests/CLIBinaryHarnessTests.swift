@@ -84,10 +84,27 @@ final class CLIBinaryHarnessTests: XCTestCase {
         XCTAssertEqual(byName["vm start"]?["arguments"] as? [String], ["NAME"])
         XCTAssertEqual(byName["vm stop"]?["arguments"] as? [String], ["NAME"])
         let setFlags = (byName["slots set"]?["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-        XCTAssertEqual(Set(setFlags), ["--pool", "--vm", "--dry-run", "--wait"])
+        XCTAssertEqual(Set(setFlags), ["--pool", "--vm", "--dry-run", "--wait", "--if-generation"])
+        let setErrors = (byName["slots set"]?["errors"] as? [[String: Any]] ?? [])
+        XCTAssertTrue(
+            setErrors.contains { $0["code"] as? String == "generationConflict" && $0["exit"] as? Int == 1 },
+            "slots set documents the generation conflict"
+        )
+        let setErrorSchema = try XCTUnwrap(byName["slots set"]?["errorSchema"] as? [String: Any])
+        let errorProperties = try XCTUnwrap(setErrorSchema["properties"] as? [String: Any])
+        XCTAssertNotNil(errorProperties["generation"], "conflict errors carry the current generation")
 
         for command in commands {
             let name = (command["words"] as? [String])?.joined(separator: " ") ?? "?"
+            if command["writes"] as? Bool == true, name.hasPrefix("slots") {
+                let flags = (command["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+                XCTAssertTrue(flags.contains("--if-generation"), "\(name) takes --if-generation")
+                let errors = command["errors"] as? [[String: Any]] ?? []
+                XCTAssertTrue(
+                    errors.contains { $0["code"] as? String == "generationConflict" && $0["exit"] as? Int == 1 },
+                    "\(name) documents the generation conflict"
+                )
+            }
             XCTAssertNotNil(command["words"] as? [String], name)
             XCTAssertNotNil(command["arguments"] as? [String], name)
             XCTAssertNotNil(command["flags"] as? [[String: Any]], name)
@@ -264,6 +281,17 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
         XCTAssertEqual(sawSuccess, Self.listedCommands, "every command produced a success reply")
         XCTAssertEqual(sawError, Self.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
+
+        let current = try await run(harness, ["slots"])
+        let generation = try XCTUnwrap((current.result["plan"] as? [String: Any])?["generation"] as? Int)
+        try await check(
+            ["slots", "set", "--pool", "1", "--if-generation", String(generation + 9)],
+            command: "slots set"
+        )
+        let conflict = try await run(harness, ["slots", "set", "--pool", "1", "--if-generation", String(generation + 9)])
+        XCTAssertEqual(conflict.exit, 1)
+        XCTAssertEqual(conflict.code, "generationConflict")
+        XCTAssertEqual(conflict.error?["generation"] as? Int, generation)
     }
 
     private static let schemaScenarios: [([String], String)] = [

@@ -103,7 +103,7 @@ scripts/ci/run --only slots-check
 The script currently requires:
 
 - `Packages/VirtualMachine` filter `SlotPlannerTests|FileSlotStoreTests` — at least 15 passed
-- `Packages/Control` filter `SlotCommandScenarioTests|SlotCarryOutScenarioTests|SlotOverlapTests|ControlFlagKindTests` — at least 27 passed
+- `Packages/Control` filter `SlotCommandScenarioTests|SlotCarryOutScenarioTests|SlotOverlapTests|ControlFlagKindTests` — at least 28 passed
 
 Signed Release app (`scripts/build-app.sh "$CI_WORK/tartelet-build"`):
 
@@ -369,7 +369,7 @@ A Tier 1 ad-hoc signed `Tartelet.app` does not prove Developer ID, notarization,
 |---|---|---|---|---|
 | parity, ci-tests, swiftlint | `scripts/ci/run --only parity,ci-tests,swiftlint` |  |  |  |
 | package-tests | `scripts/ci/run --only package-tests` |  |  |  |
-| slots-check | `scripts/ci/run --only slots-check` |  |  | passed counts vs 15 / 27 |
+| slots-check | `scripts/ci/run --only slots-check` |  |  | passed counts vs 15 / 28 |
 | signed-app-build | `scripts/ci/run --only signed-app-build` |  |  | app path, codesign, `tartelet help` |
 | cli-harness | `scripts/ci/run --only cli-harness` |  |  | shipped helper, envelope, schema contracts |
 | swiftgen drift | `swiftgen` + `git diff --exit-code` |  |  | skip if swiftgen missing |

@@ -58,7 +58,7 @@ final class ControlFlagKindTests: XCTestCase {
 
     func testUsageShowsEachKind() {
         let set = ControlCommands.all.first { $0.words == ["slots", "set"] }
-        XCTAssertEqual(set?.usage, "slots set [--pool N] [--vm NAME]... [--dry-run] [--wait S]")
+        XCTAssertEqual(set?.usage, "slots set [--pool N] [--vm NAME]... [--dry-run] [--wait S] [--if-generation N]")
         XCTAssertEqual(ControlCommands.all.first { $0.words == ["capacity"] }?.usage, "capacity [--macos N] [--linux N]")
         XCTAssertEqual(
             ControlCommands.all.first { $0.words == ["vm", "exec"] }?.usage,
