@@ -287,6 +287,8 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
         ["status"],
         ["capacity"],
         ["vm", "list"],
+        ["vm", "ip", "ci-mac"],
+        ["vm", "wait", "ci-mac", "--timeout", "1"],
         ["history"],
         ["images", "list"],
         ["slots"],
@@ -331,6 +333,12 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
         rig.world.configurePoolsReady()
         rig.world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
         rig.world.settings[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
+        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
+        let id = ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac")
+        if !rig.world.host.running.contains(id) {
+            rig.world.host.running.append(id)
+        }
+        rig.world.host.ipAddresses["ci-mac"] = "192.168.64.21"
         try rig.report(applied: 0, running: 0)
     }
 

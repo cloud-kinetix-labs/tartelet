@@ -8,7 +8,7 @@ public struct ControlClientResult: Equatable, Sendable {
     public var stderr: String
 }
 
-/// The `tartelet` command: answers help, schema, version and completion itself and forwards everything else to the app.
+/// The `tartelet` command: answers help, schema, version, completion and mcp serve itself and forwards everything else to the app.
 /// It never parses a command's flags, so a newer command can still talk to an older app. `vm exec` is where a transport
 /// is needed anyway: its standard input travels with the request, and `--host` runs the command on another Mac.
 public struct ControlClient: Sendable {
@@ -86,6 +86,11 @@ public struct ControlClient: Sendable {
             return output(ControlJSON.line(ControlReply(app: nil, result: ControlCommands.Schema())))
         case ["version"], ["--version"]:
             return versions()
+        case let words where words.starts(with: ["mcp", "serve"]):
+            return failure(
+                .usage, code: "usage",
+                message: "mcp serve takes no arguments and speaks MCP on stdin and stdout. Usage: tartelet mcp serve"
+            )
         default:
             if argv.first == "completion" {
                 return completion(argv)
@@ -141,6 +146,11 @@ private extension ControlClient {
                 // The app ends the command at --timeout; a minute more covers its start and the reply.
                 limit = max(timeout, .seconds(Int64((invocation.counts["--timeout"] ?? ControlCommands.defaultExecTimeout) + 60)))
                 input = standardInput
+            } else if invocation.command.words == ["vm", "ip"], let wait = invocation.counts["--wait"] {
+                limit = max(timeout, .seconds(Int64(wait + 60)))
+            } else if invocation.command.words == ["vm", "wait"] {
+                let wait = invocation.counts["--timeout"] ?? ControlCommands.defaultWaitTimeout
+                limit = max(timeout, .seconds(Int64(wait + 60)))
             } else if invocation.command.words == ["auth", "set"] {
                 if let resolved = authSecret(invocation) {
                     switch resolved {
@@ -165,6 +175,8 @@ private extension ControlClient {
     /// cancels nothing.
     func waiting(_ argv: [String]) -> ControlClientResult? {
         guard let index = argv.firstIndex(of: "--wait"),
+              let words = ControlCommands.match(argv)?.command.words,
+              words.first == "slots" || words.first == "pool",
               ControlCommands.match(argv)?.command.flags.contains(where: { $0.name == "--wait" }) == true else {
             return nil
         }

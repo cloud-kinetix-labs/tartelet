@@ -54,7 +54,7 @@ public extension ControlCommands {
             flags: [poolWait],
             summary: "Stop every runner pool now.",
             details: "Cancels replacement and deletes the clones this pool created. A pool already stopped is left as it is.",
-            writes: true, result: poolResult, errors: PoolErrors.stop
+            writes: true, destructive: true, result: poolResult, errors: PoolErrors.stop
         ),
         ControlCommand(
             ["pool", "drain"],
@@ -62,7 +62,7 @@ public extension ControlCommands {
             summary: "Stop taking new jobs and let running jobs finish.",
             details: "The same drain as the menu bar's Stop. Running jobs finish; no replacement starts. "
                 + "A pool already draining or stopped is left as it is. --wait stays until every pool has stopped.",
-            writes: true, result: poolResult, errors: PoolErrors.drain
+            writes: true, destructive: true, result: poolResult, errors: PoolErrors.drain
         )
     ]
 }

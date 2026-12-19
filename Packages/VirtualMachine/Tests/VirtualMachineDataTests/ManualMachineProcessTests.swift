@@ -241,6 +241,9 @@ final class ManualMachineProcessTests: XCTestCase {
         XCTAssertTrue(flooded.stdout.allSatisfy { $0 == "x" })
         await refusal(of: { try await exec(["/nowhere/no-such-program"]) }, is: .guestAgent, "a program the agent cannot start answers 125 with no output")
         XCTAssertEqual(machines.machine(desk)?.state, .running, "a command neither starts nor stops the guest")
+        try Data("192.168.64.21\n".utf8).write(to: guest.appending(path: "ip"))
+        let address = try await host.ipAddress(of: desk)
+        XCTAssertEqual(address, "192.168.64.21", "tart ip is read from the machine's own library")
 
         try Data().write(to: guest.appending(path: "agent-silent"))
         await refusal(of: { try await exec(["speak"]) }, is: .guestAgent)
@@ -473,6 +476,16 @@ int main(int argc, char **argv) {
     }
     if (strcmp(command, "get") == 0) {
         puts("{\"OS\":\"linux\",\"CPU\":2,\"Memory\":2048}");
+        return 0;
+    }
+    if (strcmp(command, "ip") == 0 && argc > 2) {
+        if (!is_running(argv[2])) { fprintf(stderr, "VM \"%s\" is not running\n", argv[2]); return 1; }
+        FILE *f = fopen(vm(argv[2], "ip"), "r");
+        if (!f) return 1;
+        char address[128] = {0};
+        if (!fgets(address, sizeof address, f)) { fclose(f); return 1; }
+        fclose(f);
+        fputs(address, stdout);
         return 0;
     }
     if (strcmp(command, "list") == 0) {

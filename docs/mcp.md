@@ -1,0 +1,31 @@
+# MCP server
+
+`tartelet mcp serve` starts a Model Context Protocol server on standard input and output. An agent talks to Tartelet as typed tools instead of shelling out.
+
+## What it serves
+
+Tools are generated from the same command table as `tartelet schema`. Each tool name is the command words joined by `_` (`vm list` is `vm_list`). The input schema lists that command's arguments and flags. Write tools take `dryRun` and `ifGeneration` when the CLI command does.
+
+A tool call runs the matching command: `schema`, `version`, and `help` are answered locally; every other tool goes over the control socket. The tool result is the same JSON envelope the CLI would print, including `exit`. When the app is not running, a socket-backed tool returns exit `69` and `not-running` as structured content.
+
+`mcp serve` itself is CLI-only: `schema` lists it, and it is not a tool. `completion` is also CLI-only: success prints a shell script, not the CLI envelope, and it is not a tool. A streaming command, if one is added later, is marked `streaming` and `cliOnly` in `schema` and stays off the tool list.
+
+## Annotations
+
+- Read-only tools set `readOnlyHint`.
+- Write tools clear `readOnlyHint` and leave `destructiveHint` false.
+- Destructive writes (`vm stop`, `vm exec`, `vm remove`, `auth clear`, `pool stop`, `pool drain`, `slots drain`, `slots role remove`, `slots preset remove`) set `destructiveHint`.
+
+## Secrets
+
+Tool results and errors carry the same replies as the CLI. Secrets are reported only as `set` or `unset`.
+
+`auth_set` takes `credential` plus `stdin` or `env`. The secret itself is never a tool argument. Standard input is the MCP transport, so pass `env` and set that variable on the `tartelet mcp serve` process.
+
+## Running it
+
+```sh
+tartelet mcp serve
+```
+
+The process reads JSON-RPC messages on stdin, one per line, and writes JSON-RPC on stdout. Logs go to stderr.
