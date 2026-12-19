@@ -196,7 +196,7 @@ public enum ControlCommands {
         ControlCommand(["version"], summary: "This command's version and, when it runs, the app's.", answeredLocally: true),
         ControlCommand(["schema"], summary: "Every command, its flags and the exit codes, as JSON.", answeredLocally: true),
         ControlCommand(["help"], summary: "This text; `help <command>` for one command.", answeredLocally: true)
-    ] + exec + slots
+    ] + pool + exec + slots
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -278,6 +278,7 @@ public enum ControlCommands {
             "vm start and vm stop wait for the VM, up to a minute or two.",
             "vm exec waits for its command, up to --timeout S; it ends with the command's own exit code.",
             "A slots write returns once the plan is saved; --wait S re-reads `slots` until it settles or S seconds pass.",
+            "pool start, pool stop and pool drain return once the change is asked for; --wait S stays until the requested state is reached.",
             "",
             "A read can wait on macOS: status reads the Keychain, and capacity and vm list run tart against each Tart library,",
             "which can raise a Files & Folders prompt. While such a prompt waits on a locked screen, the command ends with 75."
