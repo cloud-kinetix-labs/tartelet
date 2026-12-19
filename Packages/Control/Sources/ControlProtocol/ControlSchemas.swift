@@ -11,10 +11,7 @@ enum ControlSchemas {
         ControlErrorCode("internal", .internalError, "The command or the app hit an internal error."),
         ControlErrorCode("timed-out", .timedOut, "The app did not answer in time."),
         ControlErrorCode("forbidden", .forbidden, "The socket belongs to another user, or the caller has no grant."),
-        ControlErrorCode(
-            "readOnly", .forbidden,
-            "The caller is granted read-only access and asked for a write. Nothing was changed."
-        )
+        readOnly
     ]
 
     static let readOnly = ControlErrorCode(

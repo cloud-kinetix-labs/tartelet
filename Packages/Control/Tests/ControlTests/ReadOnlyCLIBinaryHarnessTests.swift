@@ -195,10 +195,7 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
 
         serve(rig, as: nobodyUID)
         let secrets = ["pa55-never-printed", "runner-never-printed", "424242", "never printed"]
-        for arguments in [
-            ["status"], ["settings", "get"], ["settings", "get", "gitHub.privateKey"], ["auth", "status"],
-            ["capacity"], ["history"]
-        ] {
+        for arguments in Self.reads + [["settings", "get", "gitHub.privateKey"]] {
             let reply = try await run(harness, arguments)
             XCTAssertEqual(reply.exit, 0, arguments.joined(separator: " ") + " " + reply.stdoutText)
             for secret in secrets {
@@ -310,11 +307,19 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
         ["vm", "add", "linux-1"],
         ["vm", "copy", "ci-mac", "--as", "desk-copy"],
         ["vm", "remove", "ci-mac"],
+        ["vm", "protect", "ci-mac"],
         ["vm", "protect", "ci-mac", "on"],
+        ["vm", "launcher", "qa-1"],
         ["vm", "launcher", "qa-1", "--cpus", "2"],
         ["slots", "role", "add", "linux-1"],
+        ["slots", "role", "remove", "qa-1"],
         ["slots", "set", "--pool", "1"],
+        ["slots", "switch", "pool", "qa-1"],
+        ["slots", "drain"],
+        ["slots", "use", "two-runners"],
+        ["slots", "cancel"],
         ["slots", "preset", "save", "one-runner", "--pool", "1"],
+        ["slots", "preset", "remove", "two-runners"],
         ["settings", "set", "cpuOvercommit", "3"],
         ["settings", "set", "control.readOnlyUsers", ""],
         ["auth", "set", "linux.sshPassword", "--env", "TARTELET_READ_ONLY_SECRET"],

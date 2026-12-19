@@ -274,7 +274,7 @@ private extension ControlServer {
                 connection,
                 ControlJSON.failure(
                     .forbidden, code: "readOnly",
-                    message: "This caller has read-only access to the control socket, so a write was refused and nothing was changed"
+                    message: "The caller is granted read-only access and asked for a write. Nothing was changed."
                 )
             )
             close(connection)
