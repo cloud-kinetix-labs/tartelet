@@ -40,6 +40,13 @@ enum HookProcess {
             if waited == pid {
                 break
             }
+            if waited < 0, errno != EINTR {
+                stop(pid: pid)
+                return Outcome(
+                    exit: 127, output: "The hook command's exit status could not be read.",
+                    durationMs: elapsedMs(since: started), timedOut: false
+                )
+            }
             if Date() >= deadline {
                 timedOut = true
                 stop(pid: pid)
