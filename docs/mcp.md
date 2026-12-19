@@ -14,11 +14,13 @@ A tool call runs the matching command: `schema`, `version`, and `help` are answe
 
 - Read-only tools set `readOnlyHint`.
 - Write tools clear `readOnlyHint` and leave `destructiveHint` false.
-- Destructive writes (`vm stop`, `vm exec`, `vm remove`, `pool stop`, `pool drain`, `slots drain`, `slots role remove`, `slots preset remove`) set `destructiveHint`.
+- Destructive writes (`vm stop`, `vm exec`, `vm remove`, `auth clear`, `pool stop`, `pool drain`, `slots drain`, `slots role remove`, `slots preset remove`) set `destructiveHint`.
 
 ## Secrets
 
 Tool results and errors carry the same replies as the CLI. Secrets are reported only as `set` or `unset`.
+
+`auth_set` takes `credential` plus `stdin` or `env`. The secret itself is never a tool argument. Standard input is the MCP transport, so pass `env` and set that variable on the `tartelet mcp serve` process.
 
 ## Running it
 

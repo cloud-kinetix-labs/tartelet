@@ -60,6 +60,9 @@ enum ControlSchemas {
         "slots preset remove": presets,
         "settings get": settingsGet,
         "settings set": settingsSet,
+        "auth status": authStatus,
+        "auth set": authChange,
+        "auth clear": authChange,
         "mcp serve": mcpServe
     ]
 

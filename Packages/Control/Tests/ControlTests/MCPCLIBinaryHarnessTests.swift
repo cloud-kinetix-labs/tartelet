@@ -220,6 +220,7 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
         XCTAssertEqual(byName["pool_stop"]?["annotations"].flatMap { ($0 as? [String: Any])?["destructiveHint"] as? Bool }, true)
         XCTAssertEqual(byName["pool_drain"]?["annotations"].flatMap { ($0 as? [String: Any])?["destructiveHint"] as? Bool }, true)
         XCTAssertEqual(byName["vm_remove"]?["annotations"].flatMap { ($0 as? [String: Any])?["destructiveHint"] as? Bool }, true)
+        XCTAssertEqual(byName["auth_clear"]?["annotations"].flatMap { ($0 as? [String: Any])?["destructiveHint"] as? Bool }, true)
     }
 
     func testSecretValuesNeverAppearInToolResultsOrErrors() async throws {
@@ -253,6 +254,41 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
         let gitHub = try XCTUnwrap(status.result["gitHub"] as? [String: Any])
         XCTAssertEqual(gitHub["appID"] as? String, "set")
         XCTAssertEqual(gitHub["privateKey"] as? String, "set")
+
+        let auth = try await Self.offMain { try session.mcp.call("auth_status") }
+        assertEnvelope(auth)
+        XCTAssertEqual(auth.exit, 0)
+        for secret in ["pa55-never-printed", "424242", "never printed"] {
+            XCTAssertFalse(auth.text.contains(secret), "auth status tool printed a secret")
+            XCTAssertFalse(auth.envelopeText.contains(secret), "auth status envelope printed a secret")
+        }
+    }
+
+    func testAuthSetReadsEnvAndNeverPrintsTheSecret() async throws {
+        let planted = "planted-mcp-secret-NEVER-PRINT"
+        let binary = try CLIBinaryHarness.requireBinary()
+        let rig = try await SlotRig()
+        rig.startServer()
+        self.rig = rig
+        let mcp = MCPBinaryHarness(binary: binary, socketPath: rig.socket)
+        mcp.extraEnvironment["TARTELET_MCP_AUTH_SECRET"] = planted
+        try await Self.offMain { try mcp.start() }
+        self.mcp = mcp
+
+        let set = try await Self.offMain {
+            try mcp.call("auth_set", arguments: ["credential": "linux.sshUsername", "env": "TARTELET_MCP_AUTH_SECRET"])
+        }
+        assertEnvelope(set)
+        XCTAssertEqual(set.exit, 0)
+        XCTAssertFalse(set.text.contains(planted), "auth set tool printed a secret")
+        XCTAssertFalse(set.envelopeText.contains(planted), "auth set envelope printed a secret")
+
+        let status = try await Self.offMain { try mcp.call("auth_status") }
+        assertEnvelope(status)
+        XCTAssertEqual(status.exit, 0)
+        XCTAssertFalse(status.text.contains(planted), "auth status tool printed a secret")
+        let credentials = try XCTUnwrap(status.result["credentials"] as? [String: [String: Any]])
+        XCTAssertEqual(credentials["linux.sshUsername"]?["state"] as? String, "set")
     }
 
     func testSchemaAndHelpDescribeMCPServe() async throws {

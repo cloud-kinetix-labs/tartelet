@@ -230,7 +230,7 @@ public enum ControlCommands {
         ControlCommand(["version"], summary: "This command's version and, when it runs, the app's.", answeredLocally: true),
         ControlCommand(["schema"], summary: "Every command, its flags and the exit codes, as JSON.", answeredLocally: true),
         ControlCommand(["help"], summary: "This text; `help <command>` for one command.", answeredLocally: true)
-    ] + pool + exec + vmManagement + slots + settings + mcp
+    ] + pool + exec + vmManagement + slots + settings + auth + mcp
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -241,7 +241,15 @@ public enum ControlCommands {
 
     public static func parse(_ argv: [String]) throws -> ControlInvocation {
         guard let (command, arguments) = match(argv) else {
-            let problem = argv.isEmpty ? "No command given" : "Unknown command: \(argv.joined(separator: " "))"
+            let problem: String
+            if argv.isEmpty {
+                problem = "No command given"
+            } else if argv.first == "auth" {
+                // Remaining words may be a secret pasted in the wrong place; never repeat them.
+                problem = "Unknown command: auth"
+            } else {
+                problem = "Unknown command: \(argv.joined(separator: " "))"
+            }
             throw ControlUsageError(message: "\(problem). Run `tartelet help` for the list.")
         }
         var remaining = arguments[...]
@@ -253,6 +261,12 @@ public enum ControlCommands {
                 break
             }
             guard let flag = command.flags.first(where: { $0.name == argument }) else {
+                if command.words == ["auth", "set"], !argument.hasPrefix("--") {
+                    throw ControlUsageError(
+                        message: "auth set does not take a secret on the command line. Use --stdin or --env NAME. "
+                            + "Usage: tartelet \(command.usage)"
+                    )
+                }
                 throw ControlUsageError(message: "\(command.name) does not take \(argument). Usage: tartelet \(command.usage)")
             }
             switch flag.kind {
@@ -339,6 +353,7 @@ public enum ControlCommands {
             "A slots write returns once the plan is saved; --wait S re-reads `slots` until it settles or S seconds pass.",
             "A slots write with --if-generation N goes ahead only while the plan is still generation N; a mismatch exits 1.",
             "pool start, pool stop and pool drain return once the change is asked for; --wait S stays until the requested state is reached.",
+            "auth set reads a secret from --stdin or --env NAME, never from a command-line argument.",
             "mcp serve speaks the Model Context Protocol on stdin and stdout; each tool is one control command.",
             "Streaming commands stay CLI-only in `schema` and are not MCP tools.",
             "",

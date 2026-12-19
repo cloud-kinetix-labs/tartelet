@@ -25,6 +25,7 @@ final class MCPBinaryHarness: @unchecked Sendable {
 
     let binary: URL
     var socketPath: String?
+    var extraEnvironment: [String: String] = [:]
     var timeout: TimeInterval = 30
 
     private var process: Process?
@@ -58,6 +59,9 @@ final class MCPBinaryHarness: @unchecked Sendable {
             env[ControlSocket.environmentKey] = socketPath
         } else {
             env.removeValue(forKey: ControlSocket.environmentKey)
+        }
+        for (key, value) in extraEnvironment {
+            env[key] = value
         }
         process.environment = env
 
