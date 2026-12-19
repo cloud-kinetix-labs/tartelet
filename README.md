@@ -25,6 +25,8 @@ To keep the Mac from idle sleep while pools or role VMs run, see [Keeping the Ma
 
 To run Tartelet without the menu-bar UI, see [Headless daemon mode](docs/daemon.md).
 
+To start the headless daemon at login and restore pools and the slots plan, see [Launching the headless daemon at login](docs/login-restore.md).
+
 To read per-job and host resource samples, step timings, test summaries and wait decomposition, see [Analytics](docs/analytics.md).
 
 ## 👨‍🔧 How does it work?

@@ -10,6 +10,7 @@ public struct MenuBarItem<SettingsStoreType: SettingsStore & Observable>: Scene 
     private let pools: VirtualMachinePools
     private let editor: VirtualMachineEditor
     private let configurationStates: [RunnerPool: ConfigurationState]
+    private let poolIntentChanged: (RunnerPool, Bool) -> Void
     private var virtualMachinesMenuTitle: String {
         let total = RunnerPool.allCases.reduce(0) { $0 + settingsStore[pool: $1, \.numberOfVirtualMachines] }
         return total == 1 ? L10n.Menu.VirtualMachines.singularis : L10n.Menu.VirtualMachines.pluralis
@@ -19,12 +20,14 @@ public struct MenuBarItem<SettingsStoreType: SettingsStore & Observable>: Scene 
         settingsStore: SettingsStoreType,
         pools: VirtualMachinePools,
         editor: VirtualMachineEditor,
-        configurationStates: [RunnerPool: ConfigurationState]
+        configurationStates: [RunnerPool: ConfigurationState],
+        poolIntentChanged: @escaping (RunnerPool, Bool) -> Void = { _, _ in }
     ) {
         self.settingsStore = settingsStore
         self.pools = pools
         self.editor = editor
         self.configurationStates = configurationStates
+        self.poolIntentChanged = poolIntentChanged
         self.isInserted = settingsStore.applicationUIMode.showInMenuBar
     }
 
@@ -97,8 +100,10 @@ private extension MenuBarItem {
             switch action {
             case let .startPool(pool):
                 pools.start(pool, numberOfMachines: settingsStore[pool: pool, \.numberOfVirtualMachines])
+                poolIntentChanged(pool, true)
             case let .stopPool(pool):
                 pools.stop(pool)
+                poolIntentChanged(pool, false)
             case .startEditor:
                 editor.start()
             }
