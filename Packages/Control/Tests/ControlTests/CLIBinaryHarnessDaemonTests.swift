@@ -38,6 +38,7 @@ final class CLIBinaryHarnessDaemonTests: XCTestCase {
         stopMenuBar()
         if let daemonPID, daemonPID > 0 {
             kill(daemonPID, SIGTERM)
+            kill(daemonPID, SIGKILL)
         }
         unlink(socketPath)
         restoreKeychains()
@@ -377,6 +378,7 @@ private extension CLIBinaryHarnessDaemonTests {
         [
             "CFFIXED_USER_HOME": home,
             "HOME": home,
+            "TARTELET_CONTROL_TIMEOUT": "5",
             ControlSocket.environmentKey: socketPath
         ]
     }
@@ -502,7 +504,8 @@ private extension CLIBinaryHarnessDaemonTests {
     }
 
     func waitUntilGone(_ harness: CLIBinaryHarness) async throws {
-        for _ in 0 ..< 100 {
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
             let reply = try await harness.run(["status"])
             if reply.exit == 69 {
                 return
@@ -513,7 +516,8 @@ private extension CLIBinaryHarnessDaemonTests {
     }
 
     func waitForStatus(_ harness: CLIBinaryHarness) async throws -> CLIBinaryHarness.Reply {
-        for _ in 0 ..< 150 {
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
             let reply = try await harness.run(["status"])
             if reply.exit == 0 {
                 CLIEnvelope.assertValid(reply)
@@ -550,7 +554,7 @@ private extension CLIBinaryHarnessDaemonTests {
         }
         if process.isRunning {
             process.terminate()
-            process.waitUntilExit()
+            waitUntilExitOrKill(process)
             XCTFail("the menu-bar app stayed running instead of refusing the occupied socket")
         } else {
             process.waitUntilExit()
@@ -578,9 +582,20 @@ private extension CLIBinaryHarnessDaemonTests {
         }
         if menuBar.isRunning {
             menuBar.terminate()
-            menuBar.waitUntilExit()
+            waitUntilExitOrKill(menuBar)
         }
         self.menuBar = nil
+    }
+
+    func waitUntilExitOrKill(_ process: Process) {
+        let deadline = Date().addingTimeInterval(5)
+        while process.isRunning, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        if process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
+        }
+        process.waitUntilExit()
     }
 
     func commandLine(of pid: pid_t) -> String {

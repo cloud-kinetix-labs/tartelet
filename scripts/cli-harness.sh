@@ -32,10 +32,12 @@ if ! command -v fish >/dev/null 2>&1; then
 fi
 
 log=$(mktemp -t cli-harness)
-trap 'rm -f "$log"' EXIT
+trap 'status=$?; if [ "$status" -ne 0 ] && [ -f "$log" ]; then echo "== CLI binary harness log (last 80 lines)"; tail -80 "$log"; fi; rm -f "$log"' EXIT
 echo "== CLI binary harness: $TARTELET_CLI"
-swift test --package-path Packages/Control --filter 'CLIBinaryHarnessTests|CLIBinaryHarnessSlotsGenerationTests|VMCRUDHarnessTests|VMGuestHarnessTests|SettingsCLIBinaryHarnessTests|CLIBinaryHarnessPoolTests|CLIBinaryHarnessImagesTests|AuthCLIBinaryHarnessTests|CLIBinaryHarnessKeepAwakeTests|CLICompletionHarnessTests|MCPCLIBinaryHarnessTests|CLIBinaryHarnessDaemonTests' >"$log" 2>&1 || rc=$?
-rc=${rc:-0}
+set +e
+swift test --package-path Packages/Control --filter 'CLIBinaryHarnessTests|CLIBinaryHarnessSlotsGenerationTests|VMCRUDHarnessTests|VMGuestHarnessTests|SettingsCLIBinaryHarnessTests|CLIBinaryHarnessPoolTests|CLIBinaryHarnessImagesTests|AuthCLIBinaryHarnessTests|CLIBinaryHarnessKeepAwakeTests|CLICompletionHarnessTests|MCPCLIBinaryHarnessTests|CLIBinaryHarnessDaemonTests' 2>&1 | tee "$log"
+rc=${PIPESTATUS[0]}
+set -e
 grep -E "^Test Case '.*' (passed|failed|skipped)" "$log" || true
 passed=$(grep -cE "^Test Case '.*' passed" "$log" || true)
 skipped=$(grep -cE "^Test Case '.*' skipped" "$log" || true)
