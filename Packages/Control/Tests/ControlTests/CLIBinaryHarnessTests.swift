@@ -193,6 +193,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["images", "list"],
             ["auth", "status"],
             ["auth", "clear", "linux.sshPassword"],
+            ["ssh-config", "--print"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -207,7 +208,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
             ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"],
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
-            ["auth", "status"], ["auth", "clear", "gitHub.appID"]
+            ["auth", "status"], ["auth", "clear", "gitHub.appID"],
+            ["ssh-config", "--print"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -449,7 +451,9 @@ private enum CLIBinaryHarnessCatalog {
         (["auth", "status", "--nope"], "auth status"),
         (["auth", "clear", "linux.sshUsername"], "auth clear"),
         (["auth", "clear", "no-such-credential"], "auth clear"),
-        (["mcp", "serve", "--nope"], "mcp serve")
+        (["mcp", "serve", "--nope"], "mcp serve"),
+        (["ssh-config"], "ssh-config"),
+        (["ssh-config", "--print", "--install"], "ssh-config")
     ]
 
     static let listedCommands: Set<String> = [
@@ -460,6 +464,7 @@ private enum CLIBinaryHarnessCatalog {
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
         "settings get", "settings set",
         "auth status", "auth set", "auth clear",
-        "mcp serve"
+        "mcp serve",
+        "ssh-config"
     ]
 }

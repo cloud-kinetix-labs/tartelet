@@ -240,7 +240,7 @@ public enum ControlCommands {
                 + "CLI-only: success prints the script, not the JSON envelope, so it is not an MCP tool.",
             answeredLocally: true, cliOnly: true
         )
-    ] + pool + exec + guest + vmManagement + slots + settings + auth + mcp
+    ] + pool + exec + guest + sshConfig + vmManagement + slots + settings + auth + mcp
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -363,6 +363,7 @@ public enum ControlCommands {
             "vm exec waits for its command, up to --timeout S; it ends with the command's own exit code.",
             "vm ip returns the running VM's address; --wait S stays until one appears.",
             "vm wait stays until the VM is running, and with --ssh until SSH answers.",
+            "ssh-config writes SSH names for manual and role VMs; --print writes nothing, --install adds one Include line.",
             "A slots write returns once the plan is saved; --wait S re-reads `slots` until it settles or S seconds pass.",
             "A slots write with --if-generation N goes ahead only while the plan is still generation N; a mismatch exits 1.",
             "pool start, pool stop and pool drain return once the change is asked for; --wait S stays until the requested state is reached.",

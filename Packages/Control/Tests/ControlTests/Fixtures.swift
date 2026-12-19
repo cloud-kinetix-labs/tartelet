@@ -160,6 +160,11 @@ final class World {
     let selectedLibrary = "/Users/runner/.tart"
     /// The Slots folder, a temporary one per world.
     let slotsFolder = FileManager.default.temporaryDirectory.appending(path: "ControlTests-slots-\(UUID().uuidString)")
+    /// Temporary SSH configuration files, so tests never touch the real `~/.ssh`.
+    let sshFolder = FileManager.default.temporaryDirectory.appending(path: "ControlTests-ssh-\(UUID().uuidString)")
+    var sshConfigGenerated: URL { sshFolder.appending(path: "ssh_config") }
+    var userSSHConfig: URL { sshFolder.appending(path: "ssh_user_config") }
+    var userSSHConfigBackup: URL { sshFolder.appending(path: "ssh_user_config.tartelet-backup") }
     /// What the host says about its macOS guests, and the seats Tartelet's own macOS pool takes.
     var macOSGuests: @MainActor () -> Int? = { 0 }
     var ownPoolSeats = 0
@@ -181,7 +186,9 @@ final class World {
     private(set) lazy var service = ControlService(
         app: app, settingsStore: settings, pools: pools, manualMachines: manualMachines, jobHistory: history,
         readCapacity: { [admission] in try await admission.read(templates: $0) },
-        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, sshProbe: sshProbe, slots: slots, keepAwake: keepAwake,
+        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, sshProbe: sshProbe,
+        sshConfig: SSHConfigFiles(generated: sshConfigGenerated, userConfig: userSSHConfig, backup: userSSHConfigBackup),
+        slots: slots, keepAwake: keepAwake,
         isEditorStarted: { [unowned self] in self.editorStarted },
         beforeSettingsWrite: { [unowned self] index in try self.settingsWriteHook?(index) }
     )
@@ -229,6 +236,7 @@ final class World {
         runners.finishAll()
         UserDefaults().removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(at: slotsFolder)
+        try? FileManager.default.removeItem(at: sshFolder)
     }
 
     func result(_ argv: String...) async throws -> [String: Any] {

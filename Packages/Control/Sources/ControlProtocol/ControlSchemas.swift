@@ -39,6 +39,7 @@ enum ControlSchemas {
         "vm exec": vmExec,
         "vm ip": vmIP,
         "vm wait": vmWait,
+        "ssh-config": sshConfig,
         "vm add": vmAdd,
         "vm copy": vmCopy,
         "vm remove": vmRemove,
