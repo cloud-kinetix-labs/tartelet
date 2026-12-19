@@ -98,10 +98,12 @@ final class SSHConfigCLIBinaryHarnessTests: XCTestCase {
         rig.world.ssh[.macOS]?.username = Self.plantedUsername
         rig.world.ssh[.macOS]?.password = Self.plantedPassword
 
+        let savesBefore = rig.world.manualStore.saves
         let reply = try await run(harness, ["ssh-config"])
         XCTAssertEqual(reply.exit, 0, reply.stdoutText)
         XCTAssertEqual(reply.result["path"] as? String, rig.world.sshConfigGenerated.path)
         XCTAssertEqual(reply.result["written"] as? Bool, true)
+        XCTAssertEqual(rig.world.manualStore.saves, savesBefore, "ssh-config does not save the manual VM list")
         let written = try contents(of: rig.world.sshConfigGenerated)
         XCTAssertTrue(written.contains("Host ci-mac"), written)
         XCTAssertTrue(written.contains("HostName 192.168.64.21"), written)
@@ -278,6 +280,21 @@ final class SSHConfigCLIBinaryHarnessTests: XCTestCase {
         let conflict = try await run(harness, ["ssh-config", "--print", "--install"])
         XCTAssertEqual(conflict.exit, 2, conflict.stdoutText)
         XCTAssertEqual(conflict.code, "usage")
+    }
+
+    func testWriteFailureIsStoreFailed() async throws {
+        let (rig, harness) = try await started()
+        try FileManager.default.createDirectory(at: rig.world.sshConfigGenerated, withIntermediateDirectories: true)
+
+        let schemaReply = try await run(harness, ["schema"])
+        let commands = try XCTUnwrap(schemaReply.result["commands"] as? [[String: Any]])
+        let command = try XCTUnwrap(commands.first { ($0["words"] as? [String]) == ["ssh-config"] })
+        let reply = try await run(harness, ["ssh-config"])
+        XCTAssertEqual(reply.exit, 70, reply.stdoutText)
+        XCTAssertEqual(reply.code, "storeFailed")
+        XCTAssertFalse(reply.ok)
+        let schema = try XCTUnwrap(command["errorSchema"] as? [String: Any])
+        ControlJSONSchemaCheck.assertValid(try XCTUnwrap(reply.json["error"]), schema: schema)
     }
 
     func testSSHConfigWithoutTheAppExitsSixtyNine() async throws {

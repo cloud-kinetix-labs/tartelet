@@ -27,15 +27,15 @@ struct SSHConfigCommands {
         do {
             try Task.checkCancellation()
             if printOnly {
-                let snapshot = try await snapshot(savingGone: false)
+                let snapshot = try await snapshot()
                 return reply(projection(snapshot, written: false, printed: true))
             }
             if uninstall {
-                let snapshot = try await snapshot(savingGone: false)
+                let snapshot = try await snapshot()
                 let removed = try uninstallInclude()
                 return reply(projection(snapshot, written: false, printed: false, uninstall: removed))
             }
-            let snapshot = try await snapshot(savingGone: true)
+            let snapshot = try await snapshot()
             try writeGenerated(snapshot.config)
             if install {
                 let installed = try installInclude()
@@ -64,7 +64,7 @@ struct SSHConfigCommands {
             return
         }
         do {
-            let snapshot = try await snapshot(savingGone: false)
+            let snapshot = try await snapshot()
             try writeGenerated(snapshot.config)
         } catch {
             return
@@ -90,9 +90,9 @@ private extension SSHConfigCommands {
         var uninstalled: Bool
     }
 
-    func snapshot(savingGone: Bool) async throws -> Snapshot {
+    func snapshot() async throws -> Snapshot {
         try Task.checkCancellation()
-        await manualMachines.refreshListed(savingGone: savingGone)
+        await manualMachines.refreshListed(savingGone: false)
         try Task.checkCancellation()
         if let problem = manualMachines.storeProblem {
             throw GuestAccessError(.tart, problem)

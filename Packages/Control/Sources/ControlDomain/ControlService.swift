@@ -79,7 +79,7 @@ public final class ControlService<Store: SettingsStore> {
         await keepAwake?.refresh()
         let reply = await answer(invocation, request: request)
         await keepAwake?.refresh()
-        if invocation.command.words == ["ssh-config"], invocation.switches.contains("--print") {
+        if invocation.command.words == ["ssh-config"] {
             return reply
         }
         if let sshConfig {
