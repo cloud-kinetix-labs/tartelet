@@ -2,7 +2,8 @@ import Foundation
 
 /// Read-only access to workflow job metadata for local history. Uses a token limited to reading
 /// Actions and metadata, so it can never do more than the installation already permits, and it never
-/// reads logs, steps or job output.
+/// reads logs or job output. Step names and timings come from the jobs listing; JUnit reports come
+/// from artifacts when a job uploaded one.
 public protocol GitHubJobHistoryClient {
     /// Fails with `GitHubJobHistoryError.permissionNotGranted` when the installation lacks Actions read access.
     func getHistoryAccessToken(runnerScope: GitHubRunnerScope) async throws -> GitHubAppAccessToken
@@ -18,13 +19,45 @@ public protocol GitHubJobHistoryClient {
         createdSince: Date,
         page: Int
     ) async throws -> GitHubPage<Int>
-    /// Jobs of every attempt of the run.
+    /// Jobs of every attempt of the run, including each job's name and steps.
     func getJobs(
         with token: GitHubAppAccessToken,
         repository: String,
         runID: Int,
         page: Int
     ) async throws -> GitHubPage<GitHubWorkflowJob>
+    /// Artifacts of one workflow run. Empty when the run uploaded none.
+    func getRunArtifacts(
+        with token: GitHubAppAccessToken,
+        repository: String,
+        runID: Int,
+        page: Int
+    ) async throws -> GitHubPage<GitHubRunArtifact>
+    /// The zip GitHub stores for one artifact. Never a log archive.
+    func downloadArtifact(
+        with token: GitHubAppAccessToken,
+        repository: String,
+        artifactID: Int
+    ) async throws -> Data
+}
+
+public extension GitHubJobHistoryClient {
+    func getRunArtifacts(
+        with token: GitHubAppAccessToken,
+        repository: String,
+        runID: Int,
+        page: Int
+    ) async throws -> GitHubPage<GitHubRunArtifact> {
+        GitHubPage(items: [], totalCount: 0)
+    }
+
+    func downloadArtifact(
+        with token: GitHubAppAccessToken,
+        repository: String,
+        artifactID: Int
+    ) async throws -> Data {
+        Data()
+    }
 }
 
 public struct GitHubPage<Item: Sendable>: Sendable {
@@ -58,11 +91,53 @@ public enum GitHubJobHistoryError: LocalizedError, Equatable {
     }
 }
 
+public struct GitHubWorkflowStep: Equatable, Sendable {
+    public let name: String
+    public let number: Int
+    public let status: String
+    public let conclusion: String?
+    public let startedAt: Date?
+    public let completedAt: Date?
+
+    public init(
+        name: String,
+        number: Int,
+        status: String,
+        conclusion: String?,
+        startedAt: Date?,
+        completedAt: Date?
+    ) {
+        self.name = name
+        self.number = number
+        self.status = status
+        self.conclusion = conclusion
+        self.startedAt = startedAt
+        self.completedAt = completedAt
+    }
+}
+
+public struct GitHubRunArtifact: Equatable, Sendable {
+    public let id: Int
+    public let name: String
+    public let sizeInBytes: Int
+    public let expired: Bool
+    public let createdAt: Date?
+
+    public init(id: Int, name: String, sizeInBytes: Int, expired: Bool, createdAt: Date?) {
+        self.id = id
+        self.name = name
+        self.sizeInBytes = sizeInBytes
+        self.expired = expired
+        self.createdAt = createdAt
+    }
+}
+
 public struct GitHubWorkflowJob: Equatable, Sendable {
     public let id: Int
     public let runID: Int
     public let runAttempt: Int
     public let workflowName: String?
+    public let name: String?
     public let status: String
     public let conclusion: String?
     public let createdAt: Date
@@ -70,6 +145,7 @@ public struct GitHubWorkflowJob: Equatable, Sendable {
     public let completedAt: Date?
     public let labels: [String]
     public let runnerName: String?
+    public let steps: [GitHubWorkflowStep]
 
     public init(
         id: Int,
@@ -82,12 +158,15 @@ public struct GitHubWorkflowJob: Equatable, Sendable {
         startedAt: Date?,
         completedAt: Date?,
         labels: [String],
-        runnerName: String?
+        runnerName: String?,
+        name: String? = nil,
+        steps: [GitHubWorkflowStep] = []
     ) {
         self.id = id
         self.runID = runID
         self.runAttempt = runAttempt
         self.workflowName = workflowName
+        self.name = name
         self.status = status
         self.conclusion = conclusion
         self.createdAt = createdAt
@@ -95,5 +174,6 @@ public struct GitHubWorkflowJob: Equatable, Sendable {
         self.completedAt = completedAt
         self.labels = labels
         self.runnerName = runnerName
+        self.steps = steps
     }
 }

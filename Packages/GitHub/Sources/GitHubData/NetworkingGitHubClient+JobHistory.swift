@@ -69,6 +69,51 @@ extension NetworkingGitHubClient: GitHubJobHistoryClient {
             try success.value.page()
         }
     }
+
+    public func getRunArtifacts(
+        with token: GitHubAppAccessToken,
+        repository: String,
+        runID: Int,
+        page: Int
+    ) async throws -> GitHubPage<GitHubRunArtifact> {
+        let request = historyRequest(
+            path: "/repos/\(repository)/actions/runs/\(runID)/artifacts",
+            query: pageQuery(page),
+            token: token
+        )
+        return try await loadHistory(IntermediateGitHubArtifacts.self, from: request, repository: repository).map { success in
+            success.value.page()
+        }
+    }
+
+    public func downloadArtifact(
+        with token: GitHubAppAccessToken,
+        repository: String,
+        artifactID: Int
+    ) async throws -> Data {
+        let request = historyRequest(
+            path: "/repos/\(repository)/actions/artifacts/\(artifactID)/zip",
+            query: [],
+            token: token
+        )
+        let response = await networkingService.data(from: request)
+        if case let .failure(parameters) = response {
+            let http = parameters.httpURLResponse
+            let isRateLimited = http?.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0"
+                || http?.value(forHTTPHeaderField: "retry-after") != nil
+            switch http?.statusCode {
+            case 403 where isRateLimited, 429:
+                throw GitHubJobHistoryError.rateLimited
+            case 403, 422:
+                throw GitHubJobHistoryError.permissionNotGranted
+            case 404:
+                throw GitHubJobHistoryError.repositoryNotFound(repository)
+            default:
+                break
+            }
+        }
+        return try response.map(\.value)
+    }
 }
 
 private extension NetworkingGitHubClient {

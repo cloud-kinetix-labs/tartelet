@@ -5,7 +5,7 @@ import VirtualMachineDomain
 import XCTest
 
 final class FileJobHistoryStoreTests: XCTestCase {
-    func testLedgerSurvivesARestartAndStoresOnlyTimingAndRoutingFields() async throws {
+    func testLedgerSurvivesARestartAndStoresTimingRoutingStepsAndNoLogs() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
         defer {
             try? FileManager.default.removeItem(at: directory)
@@ -26,7 +26,14 @@ final class FileJobHistoryStoreTests: XCTestCase {
             createdAt: now,
             startedAt: now.addingTimeInterval(60),
             completedAt: now.addingTimeInterval(600),
-            runnerName: "linux 1"
+            runnerName: "linux 1",
+            name: "unit",
+            steps: [
+                JobStepRecord(
+                    name: "Test", number: 1, status: "completed", conclusion: "success",
+                    startedAt: now.addingTimeInterval(60), completedAt: now.addingTimeInterval(120)
+                )
+            ]
         )])
         ledger.record(LifecycleRecord(
             date: now,
@@ -43,9 +50,32 @@ final class FileJobHistoryStoreTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any])
         let job = try XCTUnwrap((json["jobs"] as? [[String: Any]])?.first)
         XCTAssertEqual(Set(job.keys), [
-            "repository", "jobID", "runID", "runAttempt", "workflow", "pool", "ranHere",
-            "status", "conclusion", "createdAt", "startedAt", "completedAt", "runnerName"
+            "repository", "jobID", "runID", "runAttempt", "workflow", "name", "pool", "ranHere",
+            "status", "conclusion", "createdAt", "startedAt", "completedAt", "runnerName", "steps"
         ])
+        XCTAssertNil(job["tests"], "jobs without a JUnit artifact omit test data rather than storing a report")
+        XCTAssertNil(job["logs"])
+        XCTAssertNil(job["output"])
+    }
+
+    func testOlderLedgerWithoutJobNameStepsOrTestsStillLoads() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fileURL = directory.appending(component: "job-history.json")
+        let json = """
+        {"host":"test-host","recordingSince":"2031-05-06T12:00:00Z","jobs":[{
+          "repository":"example-org/app","jobID":1,"runID":2,"runAttempt":1,"workflow":"CI","pool":"linux",
+          "ranHere":true,"status":"completed","conclusion":"success","createdAt":"2031-05-06T12:00:00Z",
+          "startedAt":"2031-05-06T12:01:00Z","completedAt":"2031-05-06T12:11:00Z","runnerName":"linux 1"
+        }],"lifecycle":[],"coverage":{}}
+        """
+        try Data(json.utf8).write(to: fileURL)
+        let loaded = try await FileJobHistoryStore(fileURL: fileURL).load()
+        XCTAssertEqual(loaded?.jobs.first?.jobID, 1)
+        XCTAssertNil(loaded?.jobs.first?.name)
+        XCTAssertEqual(loaded?.jobs.first?.steps, [])
+        XCTAssertNil(loaded?.jobs.first?.tests)
     }
 
     func testMissingFileMeansANewInstallation() async throws {
