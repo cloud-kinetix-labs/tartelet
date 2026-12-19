@@ -28,6 +28,9 @@ enum ControlSchemas {
 
     private static let results: [String: ControlJSONSchema] = [
         "status": status,
+        "pool start": poolChange,
+        "pool stop": poolChange,
+        "pool drain": poolChange,
         "capacity": capacity,
         "vm list": vmList,
         "vm start": machineChange,
