@@ -153,7 +153,7 @@ final class ControlServiceTests: XCTestCase {
             ["status"], ["capacity"], ["capacity", "--macos", "1"], ["history"], ["version"], ["settings", "get"],
             ["events"], ["logs", "export"], ["allocation", "check"], ["analytics", "host"], ["analytics", "job", "1"],
             ["analytics", "steps"], ["analytics", "tests"],
-            ["tasks"], ["tasks", "--all"], ["audit"]
+            ["tasks"], ["tasks", "--all"], ["audit"], ["hooks", "list"]
         ] {
             let data = await world.service.handle(ControlRequest(argv: argv))
             XCTAssertNotNil(try JSONSerialization.jsonObject(with: data), argv.joined(separator: " "))

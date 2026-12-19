@@ -61,6 +61,12 @@ final class CLIBinaryHarnessAuditTests: XCTestCase {
         XCTAssertEqual(authStatus.exit, 0)
         let analytics = try await run(harness, ["analytics", "host"])
         XCTAssertEqual(analytics.exit, 0, analytics.stdoutText)
+        for arguments in [
+            ["analytics", "steps"], ["analytics", "tests"], ["tasks"], ["tasks", "--all"], ["hooks", "list"]
+        ] {
+            let reply = try await run(harness, arguments)
+            XCTAssertEqual(reply.exit, 0, arguments.joined(separator: " ") + " " + reply.stdoutText)
+        }
 
         let afterReads = try await run(harness, ["audit"])
         XCTAssertEqual(try entries(afterReads).count, baseline, "read-only commands are not recorded as writes")
@@ -104,9 +110,61 @@ final class CLIBinaryHarnessAuditTests: XCTestCase {
         XCTAssertNil(writes[0]["generationAfter"])
 
         let commands = recorded.compactMap { $0["command"] as? String }
-        for read in ["status", "settings get", "slots", "auth status", "analytics host", "audit"] {
+        for read in [
+            "status", "settings get", "slots", "auth status", "analytics host", "analytics steps", "analytics tests",
+            "tasks", "hooks list", "audit"
+        ] {
             XCTAssertFalse(commands.contains(read), "\(read) must not appear as a write")
         }
+        _ = rig
+    }
+
+    func testNewWriteCommandsAreRecordedAndTheirReadsAreNot() async throws {
+        let (rig, harness) = try await started()
+        try await prepareSlots(rig, harness)
+        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
+        let id = ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac")
+        if !rig.world.host.running.contains(id) {
+            rig.world.host.running.append(id)
+        }
+
+        let before = try await run(harness, ["audit"])
+        XCTAssertEqual(before.exit, 0, before.stdoutText)
+        let baseline = try entries(before).count
+
+        for arguments in [["tasks"], ["hooks", "list"], ["analytics", "steps"], ["analytics", "tests"]] {
+            let reply = try await run(harness, arguments)
+            XCTAssertEqual(reply.exit, 0, arguments.joined(separator: " ") + " " + reply.stdoutText)
+        }
+        let afterReads = try await run(harness, ["audit"])
+        XCTAssertEqual(try entries(afterReads).count, baseline, "tasks, hooks list and analytics reads are not recorded")
+
+        let prune = try await run(harness, ["vm", "prune", "--dry-run"])
+        XCTAssertEqual(prune.exit, 0, prune.stdoutText)
+        let restart = try await run(harness, ["slots", "role", "restart", "qa-1", "--on"])
+        XCTAssertEqual(restart.exit, 0, restart.stdoutText)
+        let hooksSet = try await run(harness, ["hooks", "set", "poolStarted", "true"])
+        XCTAssertEqual(hooksSet.exit, 0, hooksSet.stdoutText)
+        let hooksTest = try await run(harness, ["hooks", "test", "poolStarted"])
+        XCTAssertEqual(hooksTest.exit, 0, hooksTest.stdoutText)
+        let hooksRemove = try await run(harness, ["hooks", "remove", "poolStarted"])
+        XCTAssertEqual(hooksRemove.exit, 0, hooksRemove.stdoutText)
+
+        let scratch = FileManager.default.temporaryDirectory.appending(path: "tt-aud-copy-\(UUID().uuidString.prefix(8)).txt")
+        try Data("audit-copy\n".utf8).write(to: scratch)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let copied = try await run(
+            harness, ["vm", "copy-file", "ci-mac", "--to-guest", scratch.path, "/Users/admin/audit-copy.txt"]
+        )
+        XCTAssertEqual(copied.exit, 0, copied.stdoutText)
+
+        let audit = try await run(harness, ["audit"])
+        XCTAssertEqual(audit.exit, 0, audit.stdoutText)
+        let writes = Array(try entries(audit).suffix(from: baseline))
+        XCTAssertEqual(writes.map { $0["command"] as? String }, [
+            "vm prune", "slots role restart", "hooks set", "hooks test", "hooks remove", "vm copy-file"
+        ])
+        XCTAssertEqual(writes.map { $0["outcome"] as? String }, ["ok", "ok", "ok", "ok", "ok", "ok"])
         _ = rig
     }
 
@@ -280,6 +338,23 @@ final class CLIBinaryHarnessAuditTests: XCTestCase {
         let refused = try await run(harness, ["settings", "set", "cpuOvercommit", "2"])
         XCTAssertEqual(refused.exit, 77, refused.stdoutText)
         XCTAssertEqual(refused.code, "readOnly")
+        for arguments in [
+            ["vm", "prune", "--dry-run"],
+            ["slots", "role", "restart", "qa-1", "--on"],
+            ["hooks", "set", "poolStarted", "true"],
+            ["hooks", "remove", "poolStarted"],
+            ["hooks", "test", "poolStarted"],
+            ["vm", "copy-file", "ci-mac", "--to-guest", "/tmp/a", "/tmp/b"],
+            ["ssh-config", "--print"]
+        ] {
+            let write = try await run(harness, arguments)
+            XCTAssertEqual(write.exit, 77, arguments.joined(separator: " ") + " " + write.stdoutText)
+            XCTAssertEqual(write.code, "readOnly", arguments.joined(separator: " "))
+        }
+        for arguments in [["tasks"], ["hooks", "list"], ["audit"], ["analytics", "steps"], ["analytics", "tests"]] {
+            let read = try await run(harness, arguments)
+            XCTAssertEqual(read.exit, 0, arguments.joined(separator: " ") + " " + read.stdoutText)
+        }
 
         server.stop()
         unlink(rig.socket)
@@ -292,6 +367,19 @@ final class CLIBinaryHarnessAuditTests: XCTestCase {
         let caller = try XCTUnwrap(refusedWrite["caller"] as? [String: Any])
         XCTAssertEqual(caller["uid"] as? Int, Int(nobody))
         XCTAssertEqual(caller["name"] as? String, "tartelet")
+        for command in [
+            "vm prune", "slots role restart", "hooks set", "hooks remove", "hooks test", "vm copy-file", "ssh-config"
+        ] {
+            let entry = try XCTUnwrap(
+                recorded.last { $0["command"] as? String == command && $0["outcome"] as? String == "refused" },
+                command
+            )
+            XCTAssertEqual(entry["errorCode"] as? String, "readOnly", command)
+        }
+        let commands = recorded.compactMap { $0["command"] as? String }
+        for read in ["tasks", "hooks list", "audit", "analytics steps", "analytics tests"] {
+            XCTAssertFalse(commands.contains(read), "\(read) must not appear as a write")
+        }
     }
 
     func testAuditExits69WhenTheAppIsClosedAndSchemaDescribesIt() async throws {

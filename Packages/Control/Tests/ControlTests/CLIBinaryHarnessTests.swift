@@ -548,7 +548,8 @@ private enum CLISchemaContracts {
         if [
             "logs export", "history import", "allocation check", "allocation apply",
             "tasks", "tasks status",
-            "analytics job", "analytics host", "analytics steps", "analytics tests", "audit"
+            "analytics job", "analytics host", "analytics steps", "analytics tests", "audit",
+            "hooks list", "hooks set", "hooks remove", "hooks test", "vm copy-file"
         ].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
