@@ -240,7 +240,7 @@ public enum ControlCommands {
                 + "CLI-only: success prints the script, not the JSON envelope, so it is not an MCP tool.",
             answeredLocally: true, cliOnly: true
         )
-    ] + pool + exec + guest + vmManagement + slots + settings + auth + mcp
+    ] + pool + exec + guest + vmManagement + slots + settings + auth + mcp + events + logs + historyImport + allocation
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -367,6 +367,7 @@ public enum ControlCommands {
             "A slots write with --if-generation N goes ahead only while the plan is still generation N; a mismatch exits 1.",
             "pool start, pool stop and pool drain return once the change is asked for; --wait S stays until the requested state is reached.",
             "auth set reads a secret from --stdin or --env NAME, never from a command-line argument.",
+            "events writes NDJSON, one JSON object per line, not the usual envelope; it exits 0 when the stream ends.",
             "mcp serve speaks the Model Context Protocol on stdin and stdout; each tool is one control command.",
             "Streaming commands stay CLI-only in `schema` and are not MCP tools.",
             "",
