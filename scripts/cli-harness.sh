@@ -5,7 +5,7 @@
 # CLIBinaryHarnessSlotsGenerationTests, VMCRUDHarnessTests, VMGuestHarnessTests, VMExecHarnessTests, SettingsCLIBinaryHarnessTests, CLIBinaryHarnessPoolTests,
 # CLIBinaryHarnessImagesTests, AuthCLIBinaryHarnessTests, CLIBinaryHarnessKeepAwakeTests, CLICompletionHarnessTests,
 # MCPCLIBinaryHarnessTests, CLIBinaryHarnessOpsTests, CLIBinaryHarnessAnalyticsTests, CLIBinaryHarnessStepAnalyticsTests,
-# CLIBinaryHarnessFleetTests, ReadOnlyCLIBinaryHarnessTests, CLIBinaryHarnessDaemonTests, and CLIBinaryHarnessLoginRestoreTests: the real helper as a subprocess,
+# CLIBinaryHarnessFleetTests, CLIBinaryHarnessFleetHostsTests, ReadOnlyCLIBinaryHarnessTests, CLIBinaryHarnessDaemonTests, and CLIBinaryHarnessLoginRestoreTests: the real helper as a subprocess,
 # the control socket named by TARTELET_CONTROL_SOCKET, and a ControlServer with fakes in place of Tart, VMs and the Keychain.
 # Daemon tests start the real headless process. Login-restore tests also start Tartelet.app with --daemon --login.
 # Needs no Tart guest. Later tickets reuse this script and CLIBinaryHarness.
@@ -37,7 +37,7 @@ log=$(mktemp -t cli-harness)
 trap 'status=$?; if [ "$status" -ne 0 ] && [ -f "$log" ]; then echo "== CLI binary harness log (last 80 lines)"; tail -80 "$log"; fi; rm -f "$log"' EXIT
 echo "== CLI binary harness: $TARTELET_CLI"
 set +e
-swift test --package-path Packages/Control --filter 'CLIBinaryHarnessTests|CLIBinaryHarnessSlotsGenerationTests|VMCRUDHarnessTests|VMGuestHarnessTests|VMExecHarnessTests|SettingsCLIBinaryHarnessTests|CLIBinaryHarnessPoolTests|CLIBinaryHarnessImagesTests|AuthCLIBinaryHarnessTests|CLIBinaryHarnessKeepAwakeTests|CLICompletionHarnessTests|MCPCLIBinaryHarnessTests|CLIBinaryHarnessOpsTests|CLIBinaryHarnessAnalyticsTests|CLIBinaryHarnessStepAnalyticsTests|CLIBinaryHarnessFleetTests|ReadOnlyCLIBinaryHarnessTests|CLIBinaryHarnessDaemonTests|CLIBinaryHarnessLoginRestoreTests' 2>&1 | tee "$log"
+swift test --package-path Packages/Control --filter 'CLIBinaryHarnessTests|CLIBinaryHarnessSlotsGenerationTests|VMCRUDHarnessTests|VMGuestHarnessTests|VMExecHarnessTests|SettingsCLIBinaryHarnessTests|CLIBinaryHarnessPoolTests|CLIBinaryHarnessImagesTests|AuthCLIBinaryHarnessTests|CLIBinaryHarnessKeepAwakeTests|CLICompletionHarnessTests|MCPCLIBinaryHarnessTests|CLIBinaryHarnessOpsTests|CLIBinaryHarnessAnalyticsTests|CLIBinaryHarnessStepAnalyticsTests|CLIBinaryHarnessFleetTests|CLIBinaryHarnessFleetHostsTests|ReadOnlyCLIBinaryHarnessTests|CLIBinaryHarnessDaemonTests|CLIBinaryHarnessLoginRestoreTests' 2>&1 | tee "$log"
 rc=${PIPESTATUS[0]}
 set -e
 grep -E "^Test Case '.*' (passed|failed|skipped)" "$log" || true
@@ -53,8 +53,8 @@ if [ "$skipped" -ne 0 ]; then
   echo "FAILED: CLI binary harness skipped $skipped tests; TARTELET_CLI must be set"
   exit 1
 fi
-if [ "$passed" -lt 136 ]; then
-  echo "FAILED: CLI binary harness ran $passed tests, expected at least 136"
+if [ "$passed" -lt 147 ]; then
+  echo "FAILED: CLI binary harness ran $passed tests, expected at least 147"
   exit 1
 fi
 echo "ok: $passed tests passed"

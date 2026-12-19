@@ -13,7 +13,7 @@ enum LocalNetwork {
         guard outcome.exit == 0, !outcome.timedOut else {
             return false
         }
-        return isLocal(resolved: String(decoding: outcome.stdout, as: UTF8.self))
+        return isLocal(resolved: String(bytes: outcome.stdout, encoding: .utf8) ?? "")
     }
 
     /// `config` is the `ssh -G` listing: one lowercase keyword and its value per line.

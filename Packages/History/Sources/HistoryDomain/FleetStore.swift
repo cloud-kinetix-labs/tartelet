@@ -34,6 +34,7 @@ public struct FleetLedger: Codable, Equatable, Sendable {
     public mutating func markUnreachable(_ name: String) {
         if var stored = hosts[name] {
             stored.reachable = false
+            stored.nonLocal = false
             hosts[name] = stored
         } else {
             hosts[name] = StoredHostSnapshot(name: name, snapshot: nil, lastSnapshotAt: nil, reachable: false, importedAt: nil)
@@ -231,7 +232,7 @@ public enum FleetAnalytics {
         if stored.nonLocal {
             return "nonLocal"
         }
-        let stale = stored.lastSnapshotAt.map { now.timeIntervalSince($0) > staleAfter } ?? false
+        let stale = (stored.importedAt ?? stored.lastSnapshotAt).map { now.timeIntervalSince($0) > staleAfter } ?? false
         switch (stored.reachable, stale, stored.snapshot == nil) {
         case (false, true, _):
             return "unreachableAndStale"
@@ -267,6 +268,12 @@ public enum FleetAnalytics {
                 buckets[key, default: []].append(job)
             }
         }
+        if Set(keys).isSubset(of: ["host", "hour"]) {
+            for row in hours {
+                let key = GroupKey(host: keys.contains("host") ? row.host : nil, hour: keys.contains("hour") ? row.hour : nil)
+                buckets[key] = buckets[key] ?? []
+            }
+        }
         return buckets.keys.sorted().map { key in
             let rows = buckets[key] ?? []
             let hourRows: [SnapshotHostHour]
@@ -275,7 +282,7 @@ public enum FleetAnalytics {
             } else if let host = key.host {
                 hourRows = hours.filter { $0.host == host }
             } else {
-                hourRows = hours
+                hourRows = []
             }
             return Group(
                 repo: key.repo,

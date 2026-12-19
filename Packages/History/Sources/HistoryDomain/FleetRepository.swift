@@ -69,6 +69,9 @@ public final class FleetRepository {
             if let last = stored.lastSnapshotAt {
                 next.lastSnapshotAt = last.addingTimeInterval(-interval)
             }
+            if let imported = stored.importedAt {
+                next.importedAt = imported.addingTimeInterval(-interval)
+            }
             ledger.hosts[name] = next
         }
         await persist()

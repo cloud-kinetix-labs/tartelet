@@ -307,8 +307,9 @@ extension ControlSchemas {
             "groupBy": .array(.string()),
             "hosts": .array(fleetHost),
             "totals": fleetTotals,
-            "groups": .array(fleetGroup)
+            "groups": .array(fleetGroup),
+            "storageProblem": nullableString
         ],
-        required: ["partial", "staleAfterSeconds", "groupBy", "hosts", "totals", "groups"]
+        required: ["partial", "staleAfterSeconds", "groupBy", "hosts", "totals", "groups", "storageProblem"]
     )
 }

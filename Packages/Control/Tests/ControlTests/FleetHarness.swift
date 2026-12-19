@@ -28,6 +28,8 @@ struct FleetEntry {
         case hang(seconds: Int)
         /// Answers only after every entry that meets has started, so hosts asked one after another never finish.
         case meet
+        /// Answers with an export time long past, as a peer whose clock is wrong.
+        case skewed
     }
 
     var name: String
@@ -73,6 +75,15 @@ enum FleetHarness {
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let day = calendar.startOfDay(for: Date())
         return calendar.date(byAdding: .hour, value: hour, to: day)!.addingTimeInterval(Double(minute) * 60)
+    }
+
+    static func job(_ id: Int, hour: Int, name: String = "build") -> PeerJob {
+        let created = utcHour(hour, minute: 0)
+        return PeerJob(
+            id: id, repository: "example-org/app", workflow: "CI", name: name, labels: ["tartelet"],
+            runner: "mac-template-1", created: created, started: created.addingTimeInterval(10),
+            completed: created.addingTimeInterval(40)
+        )
     }
 
     static func configure(
@@ -163,26 +174,7 @@ enum FleetHarness {
         "started-" + destination.map { $0.isLetter || $0.isNumber ? String($0) : "_" }.joined()
     }
 
-    private static func fakeSSH(_ entries: [FleetEntry]) -> String {
-        let resolved = entries.compactMap { entry in
-            entry.config.map { lines in
-                "  \(quoted(entry.ssh))) printf '%s\\n' \(lines.map(quoted).joined(separator: " ")) ;;"
-            }
-        }.joined(separator: "\n")
-        let runs = entries.map { entry -> String in
-            switch entry.behavior {
-            case .answer:
-                return "  \(quoted(entry.ssh))) socket=\(quoted(entry.socket ?? "")) ;;"
-            case let .hang(seconds):
-                return "  \(quoted(entry.ssh))) sleep \(seconds); exit 0 ;;"
-            case .meet:
-                return "  \(quoted(entry.ssh))) socket=\(quoted(entry.socket ?? "")); meet=1 ;;"
-            }
-        }.joined(separator: "\n")
-        let meeting = entries.compactMap { entry -> String? in
-            if case .meet = entry.behavior { quoted(marker(entry.ssh)) } else { nil }
-        }.joined(separator: " ")
-        return """
+    private static let script = """
         #!/bin/bash
         dir="$(cd "$(dirname "$0")" && pwd)"
         printf '%s\\n' "$*" >> "$dir/ssh.log"
@@ -200,21 +192,22 @@ enum FleetHarness {
         done
         if [ -n "$resolve" ]; then
           case "$dest" in
-        \(resolved)
+        @RESOLVED@
           *) echo "hostname ${dest#*@}" ;;
           esac
           exit 0
         fi
         socket=""
         meet=""
+        skewed=""
         case "$dest" in
-        \(runs)
+        @RUNS@
         esac
         if [ -n "$meet" ]; then
           touch "$dir/started-${dest//[^A-Za-z0-9]/_}"
           for _ in $(seq 1 50); do
             ready=1
-            for name in \(meeting); do
+            for name in @MEETING@; do
               [ -e "$dir/$name" ] || ready=""
             done
             [ -n "$ready" ] && break
@@ -230,7 +223,37 @@ enum FleetHarness {
           exit 255
         fi
         export TARTELET_CONTROL_SOCKET="$socket"
+        if [ -n "$skewed" ]; then
+          eval "$cmd" | sed -E 's/"exportedAt":"[^"]*"/"exportedAt":"2020-01-01T00:00:00Z"/'
+          exit 0
+        fi
         eval "exec $cmd"
         """
+
+    private static func fakeSSH(_ entries: [FleetEntry]) -> String {
+        let resolved = entries.compactMap { entry in
+            entry.config.map { lines in
+                "  \(quoted(entry.ssh))) printf '%s\\n' \(lines.map(quoted).joined(separator: " ")) ;;"
+            }
+        }.joined(separator: "\n")
+        let runs = entries.map { entry -> String in
+            switch entry.behavior {
+            case .answer:
+                return "  \(quoted(entry.ssh))) socket=\(quoted(entry.socket ?? "")) ;;"
+            case let .hang(seconds):
+                return "  \(quoted(entry.ssh))) sleep \(seconds); exit 0 ;;"
+            case .meet:
+                return "  \(quoted(entry.ssh))) socket=\(quoted(entry.socket ?? "")); meet=1 ;;"
+            case .skewed:
+                return "  \(quoted(entry.ssh))) socket=\(quoted(entry.socket ?? "")); skewed=1 ;;"
+            }
+        }.joined(separator: "\n")
+        let meeting = entries.compactMap { entry -> String? in
+            if case .meet = entry.behavior { quoted(marker(entry.ssh)) } else { nil }
+        }.joined(separator: " ")
+        return script
+            .replacingOccurrences(of: "@RESOLVED@", with: resolved)
+            .replacingOccurrences(of: "@RUNS@", with: runs)
+            .replacingOccurrences(of: "@MEETING@", with: meeting)
     }
 }

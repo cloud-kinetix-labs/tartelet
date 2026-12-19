@@ -14,6 +14,21 @@ import XCTest
 
 let gib: UInt64 = 1 << 30
 
+/// A fleet store in memory whose saves can be made to fail.
+final class FlakyFleetStore: FleetStore, @unchecked Sendable {
+    var ledger: FleetLedger?
+    var saveFails = false
+
+    func load() async throws -> FleetLedger? { ledger }
+
+    func save(_ ledger: FleetLedger) async throws {
+        if saveFails {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        self.ledger = ledger
+    }
+}
+
 final class URLBox: @unchecked Sendable {
     var url: URL
     init(_ url: URL) { self.url = url }
@@ -239,7 +254,7 @@ final class World {
     let historyClient = CountingHistoryClient()
     let history: JobHistory
     let telemetry: ResourceTelemetry
-    let fleetStore = MemoryFleetStore()
+    let fleetStore = FlakyFleetStore()
     let fleet: FleetRepository
     let fleetSource: SSHFleetSnapshotSource
     var fleetHostsURL: URL {

@@ -8,7 +8,6 @@ import XCTest
 @MainActor
 final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
     private var rig: SlotRig?
-    private var harness: CLIBinaryHarness?
     private var peers: [ServedPeer] = []
     private var scratch: URL?
 
@@ -16,7 +15,6 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
         rig?.world.stopPools()
         rig?.stopServer()
         rig = nil
-        harness = nil
         for peer in peers {
             peer.stop()
         }
@@ -41,7 +39,6 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
         ))
         self.rig = rig
         let harness = CLIBinaryHarness(binary: binary, socketPath: rig.socket)
-        self.harness = harness
         return (rig, harness)
     }
 
@@ -51,15 +48,6 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
         let reply = try await harness.run(["analytics", "fleet"] + extra)
         CLIEnvelope.assertValid(reply, file: file, line: line)
         return reply
-    }
-
-    private func job(_ id: Int, hour: Int, name: String = "build") -> PeerJob {
-        let created = FleetHarness.utcHour(hour, minute: 0)
-        return PeerJob(
-            id: id, repository: "example-org/app", workflow: "CI", name: name, labels: ["tartelet"],
-            runner: "mac-template-1", created: created, started: created.addingTimeInterval(10),
-            completed: created.addingTimeInterval(40)
-        )
     }
 
     private func totals(_ reply: CLIBinaryHarness.Reply) -> [String: Any] {
@@ -72,8 +60,8 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
 
     func testAHostRemovedFromTheHostsFileLeavesTheFleet() async throws {
         let (rig, harness) = try await started()
-        try await FleetHarness.seedLocalJob(rig, job(101, hour: 10))
-        let studio = try await FleetHarness.peer(name: "studio", host: "Studio Mac", jobs: [job(202, hour: 14)])
+        try await FleetHarness.seedLocalJob(rig, FleetHarness.job(101, hour: 10))
+        let studio = try await FleetHarness.peer(name: "studio", host: "Studio Mac", jobs: [FleetHarness.job(202, hour: 14)])
         peers.append(studio)
         scratch = try FleetHarness.configure(rig, hosts: ["studio": studio], scratch: scratch)
 
@@ -96,7 +84,7 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
     func testAMacReachedUnderTwoNamesCountsOnce() async throws {
         let (rig, harness) = try await started()
         let studio = try await FleetHarness.peer(
-            name: "studio", host: "Studio Mac", jobs: [job(202, hour: 14)],
+            name: "studio", host: "Studio Mac", jobs: [FleetHarness.job(202, hour: 14)],
             hostSampleAt: FleetHarness.utcHour(10, minute: 1), startsTelemetry: false
         )
         peers.append(studio)
@@ -118,7 +106,7 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
 
     func testThisMacListedInTheHostsFileIsNotAFleetHostOfItsOwn() async throws {
         let (rig, harness) = try await started()
-        try await FleetHarness.seedLocalJob(rig, job(101, hour: 10))
+        try await FleetHarness.seedLocalJob(rig, FleetHarness.job(101, hour: 10))
 
         let alone = try await fleet(harness)
         let idle = try idleSeconds(alone)
@@ -136,7 +124,7 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
 
     func testAHostNamedLocalIsRefusedBecauseThatNameIsThisMac() async throws {
         let (rig, harness) = try await started()
-        let studio = try await FleetHarness.peer(name: "studio", host: "Studio Mac", jobs: [job(202, hour: 14)])
+        let studio = try await FleetHarness.peer(name: "studio", host: "Studio Mac", jobs: [FleetHarness.job(202, hour: 14)])
         peers.append(studio)
         scratch = try FleetHarness.configure(rig, hosts: ["local": studio], scratch: scratch)
 
@@ -148,8 +136,8 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
 
     func testHostsAreAskedTogetherAndEachAskCarriesKeepaliveFlags() async throws {
         let (rig, harness) = try await started()
-        let first = try await FleetHarness.peer(name: "first", host: "First Mac", jobs: [job(201, hour: 11)])
-        let second = try await FleetHarness.peer(name: "second", host: "Second Mac", jobs: [job(202, hour: 12)])
+        let first = try await FleetHarness.peer(name: "first", host: "First Mac", jobs: [FleetHarness.job(201, hour: 11)])
+        let second = try await FleetHarness.peer(name: "second", host: "Second Mac", jobs: [FleetHarness.job(202, hour: 12)])
         peers += [first, second]
         scratch = try FleetHarness.configure(rig, entries: [
             FleetEntry(name: "first", ssh: "fleet-first@127.0.0.1", socket: first.socket, behavior: .meet),
@@ -172,7 +160,7 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
     func testAHostThatNeverAnswersIsReportedUnreachableAtItsDeadline() async throws {
         let (rig, harness) = try await started()
         rig.world.fleetSource.deadline = 2
-        let studio = try await FleetHarness.peer(name: "studio", host: "Studio Mac", jobs: [job(202, hour: 14)])
+        let studio = try await FleetHarness.peer(name: "studio", host: "Studio Mac", jobs: [FleetHarness.job(202, hour: 14)])
         peers.append(studio)
         scratch = try FleetHarness.configure(rig, entries: [
             FleetEntry(name: "studio", ssh: "fleet-studio@127.0.0.1", socket: studio.socket),
@@ -194,7 +182,7 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
 
     func testWhereSSHActuallyConnectsDecidesWhetherAHostIsOnTheLocalNetwork() async throws {
         let (rig, harness) = try await started()
-        let studio = try await FleetHarness.peer(name: "studio", host: "Studio Mac", jobs: [job(202, hour: 14)])
+        let studio = try await FleetHarness.peer(name: "studio", host: "Studio Mac", jobs: [FleetHarness.job(202, hour: 14)])
         peers.append(studio)
         let socket = studio.socket
         scratch = try FleetHarness.configure(rig, entries: [
@@ -222,5 +210,85 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
         let asks = FleetHarness.sshRuns(in: try XCTUnwrap(scratch)).filter { $0.contains("BatchMode") }
         XCTAssertEqual(asks.count, 1, "only the local destination is contacted: \(asks.joined(separator: "\n"))")
         XCTAssertTrue(asks.first?.contains("lab-mac") ?? false)
+    }
+
+    func testAHostCorrectedAfterBeingRefusedIsReportedForWhatItNowIs() async throws {
+        let (rig, harness) = try await started()
+        scratch = try FleetHarness.configure(rig, entries: [FleetEntry(name: "lab", ssh: "8.8.8.8")], scratch: scratch)
+        let refused = try await fleet(harness)
+        XCTAssertEqual(FleetHarness.hostsByName(refused.result)["lab"]?["status"] as? String, "nonLocal", refused.stdoutText)
+
+        scratch = try FleetHarness.configure(
+            rig, entries: [FleetEntry(name: "lab", ssh: "fleet-lab@127.0.0.1")], scratch: scratch
+        )
+        let corrected = try await fleet(harness)
+        XCTAssertEqual(
+            FleetHarness.hostsByName(corrected.result)["lab"]?["status"] as? String, "unreachable",
+            "the Mac is down, no longer outside the network: \(corrected.stdoutText)"
+        )
+    }
+
+    func testAPeerWhoseClockIsWrongIsNotStaleRightAfterAGoodFetch() async throws {
+        let (rig, harness) = try await started()
+        let studio = try await FleetHarness.peer(name: "studio", host: "Studio Mac", jobs: [FleetHarness.job(202, hour: 14)])
+        peers.append(studio)
+        scratch = try FleetHarness.configure(rig, entries: [
+            FleetEntry(name: "studio", ssh: "fleet-studio@127.0.0.1", socket: studio.socket, behavior: .skewed)
+        ], scratch: scratch)
+
+        let reply = try await fleet(harness)
+        XCTAssertEqual(FleetHarness.hostsByName(reply.result)["studio"]?["status"] as? String, "ok", reply.stdoutText)
+        XCTAssertEqual(reply.result["partial"] as? Bool, false)
+    }
+
+    func testGroupsListEveryHostAndHourWithCapacityAndUtilizationOnlyWhereItIsKnown() async throws {
+        let (rig, harness) = try await started()
+        let studio = try await FleetHarness.peer(
+            name: "studio", host: "Studio Mac", jobs: [FleetHarness.job(202, hour: 14)],
+            hostSampleAt: FleetHarness.utcHour(3, minute: 5), startsTelemetry: false
+        )
+        peers.append(studio)
+        scratch = try FleetHarness.configure(rig, hosts: ["studio": studio], scratch: scratch)
+
+        func groups(_ key: String) async throws -> [[String: Any]] {
+            let reply = try await fleet(harness, ["--group-by", key])
+            XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+            return reply.result["groups"] as? [[String: Any]] ?? []
+        }
+        func idle(_ group: [String: Any]?) -> Double? {
+            (group?["idleSeconds"] as? NSNumber)?.doubleValue
+        }
+
+        let byHost = try await groups("host")
+        let idleMac = byHost.first { $0["host"] as? String == "Example Mac" }
+        XCTAssertEqual(idleMac?["demand"] as? Int, 0, "a Mac that ran nothing still has a row")
+        XCTAssertNotNil(idle(idleMac))
+
+        let byHour = try await groups("hour")
+        let quiet = byHour.first { $0["hour"] as? Int == 3 }
+        XCTAssertEqual(quiet?["demand"] as? Int, 0, "an hour with capacity and no demand still has a row")
+        XCTAssertEqual(idle(quiet), 5)
+        XCTAssertEqual(byHour.first { $0["hour"] as? Int == 14 }?["demand"] as? Int, 1)
+
+        let byRepo = try await groups("repo")
+        XCTAssertFalse(byRepo.isEmpty)
+        for group in byRepo {
+            XCTAssertNil(idle(group), "idle time of the whole fleet is not this repository's: \(group)")
+            XCTAssertTrue((group["utilization"] as? [String: Any] ?? [:]).values.allSatisfy { $0 is NSNull }, "\(group)")
+        }
+    }
+
+    func testAFailedSaveOfTheFleetStoreIsReportedInTheReply() async throws {
+        let (rig, harness) = try await started()
+        rig.world.fleetStore.saveFails = true
+        let reply = try await fleet(harness)
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        XCTAssertTrue(
+            (reply.result["storageProblem"] as? String ?? "").contains("could not be saved"), reply.stdoutText
+        )
+
+        rig.world.fleetStore.saveFails = false
+        let recovered = try await fleet(harness)
+        XCTAssertTrue(recovered.result["storageProblem"] is NSNull, recovered.stdoutText)
     }
 }

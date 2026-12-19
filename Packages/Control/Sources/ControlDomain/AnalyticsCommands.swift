@@ -144,7 +144,7 @@ private extension AnalyticsCommands {
             await importHosts(hosts, thisMac: local.host)
         }
         let report = FleetAnalytics.report(ledger: fleet.snapshot(), groupBy: groupBy, now: Date())
-        return reply(FleetProjection(report))
+        return reply(FleetProjection(report, storageProblem: fleet.storageProblem))
     }
 
     /// Asks every listed Mac at once, then keeps exactly the listed ones. A listed name that answers as this Mac is dropped.
@@ -602,8 +602,10 @@ struct FleetProjection: Encodable {
     var hosts: [Host]
     var totals: Totals
     var groups: [Group]
+    var storageProblem: JSONMetric<String>
 
-    init(_ report: FleetAnalytics.Report) {
+    init(_ report: FleetAnalytics.Report, storageProblem: String?) {
+        self.storageProblem = JSONMetric(value: storageProblem)
         partial = report.partial
         staleAfterSeconds = report.staleAfterSeconds
         groupBy = report.groupBy

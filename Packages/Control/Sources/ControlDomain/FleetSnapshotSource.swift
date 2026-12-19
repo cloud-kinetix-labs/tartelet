@@ -86,13 +86,13 @@ public final class SSHFleetSnapshotSource: FleetSnapshotSource, @unchecked Senda
         if outcome.timedOut {
             return .unreachable("no answer within \(Int(deadline)) seconds")
         }
-        let lastLine = String(decoding: outcome.stdout, as: UTF8.self).split(separator: "\n").last
+        let lastLine = String(bytes: outcome.stdout, encoding: .utf8)?.split(separator: "\n").last
         guard let line = lastLine,
               let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
               object["ok"] as? Bool == true,
               let result = object["result"]
         else {
-            let said = String(decoding: outcome.stderr, as: UTF8.self).split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
+            let said = String(bytes: outcome.stderr, encoding: .utf8)?.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
             return .unreachable(said.isEmpty ? "ssh exit \(outcome.exit)" : said)
         }
         do {

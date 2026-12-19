@@ -125,13 +125,17 @@ public extension ControlCommands {
                 + "and duration, utilization, idle time and job counts. `--group-by` may name repo, workflow, job-name, "
                 + "runner-label, host and hour; hour grouping shows demand and queue wait by time of day. "
                 + "Each host's last snapshot time and coverage are listed. Host status is ok, unreachable, stale, "
-                + "unreachableAndStale or nonLocal. Partial fleet data is labelled partial. A snapshot older than 1 hour is stale. "
+                + "unreachableAndStale or nonLocal. Partial fleet data is labelled partial. A snapshot imported more than 1 hour ago is stale. "
+                + "A name in the hosts file that is this Mac, or whose ssh goes through a proxy or outside the local network, is not "
+                + "contacted for data. A Mac that does not answer within 30 seconds is unreachable. "
+                + "Groups that name neither host nor hour leave utilization and idle time null. "
+                + "storageProblem says when the fleet store could not be read or saved, else null. "
                 + "Uses no external hosted service and includes no secrets.",
             writes: true,
             result: "{partial, staleAfterSeconds, groupBy, hosts:[{name, host?, status, lastSnapshotAt?, coverage?}], "
                 + "totals:{jobCount, queueWait, duration, utilization, idleSeconds?, cpu, peakMemoryBytes?}, "
                 + "groups:[{repo?, workflow?, jobName?, runnerLabel?, host?, hour?, jobCount, demand, queueWait, duration, "
-                + "utilization, idleSeconds?}]}",
+                + "utilization, idleSeconds?}], storageProblem?}",
             errors: [AnalyticsErrors.invalidGroupBy, AnalyticsErrors.hostsFile]
         )
     ]
