@@ -158,7 +158,10 @@ public enum ControlCommands {
             summary: "Settings, both pools and their readiness.",
             details: "Readiness is the menu bar's check, which reads the Keychain. Secrets are reported only as set or unset. "
                 + "`keepAwakeHold` is true while Tartelet is keeping the Mac from idle sleep. "
-                + "`answeringProcess` is `daemon` or `menuBar`, naming the process that owns the control socket."
+                + "`answeringProcess` is `daemon` or `menuBar`, naming the process that owns the control socket. "
+                + "`launchAtLogin` is true when the headless daemon starts at login. "
+                + "`restoredPools` and `restoredPlan` are true when this run restored runner pools and the slots plan "
+                + "after a login-time start. `restoreBlocked` names anything that restore could not carry out."
         ),
         ControlCommand(
             ["capacity"],

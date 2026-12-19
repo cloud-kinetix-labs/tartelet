@@ -8,6 +8,7 @@ extension ControlSchemas {
             "tartHome": .string(),
             "selectedLibrary": .string(),
             "startPoolsAtLaunch": .bool(),
+            "launchAtLogin": .bool(description: "True when the headless daemon starts at login."),
             "highestStartPressure": .string(),
             "cpuOvercommit": .integer(),
             "keepAwakeHold": .bool(description: "True while Tartelet is keeping the Mac from idle sleep."),
@@ -15,12 +16,24 @@ extension ControlSchemas {
                 description: "Whether the headless daemon or the menu-bar app answered.",
                 enum: ["daemon", "menuBar"]
             ),
+            "restoredPools": .bool(description: "True when this run restored runner pools after a login-time start."),
+            "restoredPlan": .bool(description: "True when this run kept the saved slots plan in force after a login-time start."),
+            "restoreBlocked": .array(
+                .object(
+                    [
+                        "target": .string(),
+                        "reasons": .array(.string())
+                    ],
+                    required: ["target", "reasons"]
+                ),
+                description: "Pools or the slots plan a login restore could not carry out, with reasons."
+            ),
             "pools": .dictionary(pool),
             "gitHub": gitHub
         ],
         required: [
-            "selectedLibrary", "startPoolsAtLaunch", "highestStartPressure", "cpuOvercommit", "keepAwakeHold",
-            "answeringProcess", "pools", "gitHub"
+            "selectedLibrary", "startPoolsAtLaunch", "launchAtLogin", "highestStartPressure", "cpuOvercommit", "keepAwakeHold",
+            "answeringProcess", "restoredPools", "restoredPlan", "restoreBlocked", "pools", "gitHub"
         ]
     )
 

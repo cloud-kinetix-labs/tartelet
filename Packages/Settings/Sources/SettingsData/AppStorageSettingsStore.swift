@@ -13,6 +13,7 @@ public final class AppStorageSettingsStore: SettingsStore {
         // The previous release only offers one or two Macs, so a disabled Mac pool is kept apart from the count it reads.
         static let macOSPoolDisabled = "macOS.disabled"
         static let startVirtualMachinesOnLaunch = "startVirtualMachinesOnLaunch"
+        static let launchAtLogin = "launchAtLogin"
         static let keepAwake = "keepAwake"
         static let runnersServedElsewhere = "runnersServedElsewhere"
         static let highestStartPressure = "highestStartPressure"
@@ -104,6 +105,17 @@ public final class AppStorageSettingsStore: SettingsStore {
         set {
             withMutation(keyPath: \.startVirtualMachinesOnLaunch) {
                 userDefaults.setValue(newValue, forKey: AppStorageKey.startVirtualMachinesOnLaunch)
+            }
+        }
+    }
+    public var launchAtLogin: Bool {
+        get {
+            access(keyPath: \.launchAtLogin)
+            return userDefaults.bool(forKey: AppStorageKey.launchAtLogin)
+        }
+        set {
+            withMutation(keyPath: \.launchAtLogin) {
+                userDefaults.setValue(newValue, forKey: AppStorageKey.launchAtLogin)
             }
         }
     }

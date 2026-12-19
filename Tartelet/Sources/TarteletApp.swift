@@ -24,7 +24,9 @@ struct TarteletApp: App {
                     githubCredentialsStore: Composers.gitHubCredentialsStore
                 ))
             })
-        )
+        ) { pool, started in
+            Composers.loginRestore.record(pool: pool, started: started)
+        }
         SettingsScene(
             settingsStore: Composers.settingsStore,
             gitHubCredentialsStore: Composers.gitHubCredentialsStore,
