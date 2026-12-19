@@ -270,8 +270,10 @@ extension ControlClient {
             resolved[index + 1] = Self.absoluteHostPath(resolved[index + 1])
         }
         if invocation.strings["--from-guest"] != nil, let path = invocation.arguments.last {
-            if let index = resolved.lastIndex(of: path) {
-                resolved[index] = Self.absoluteHostPath(path)
+            // The host path is the positional one: when it reads the same as the guest path, the flag's value comes later.
+            let host = resolved.indices.last { $0 > 0 && resolved[$0] == path && resolved[$0 - 1] != "--from-guest" }
+            if let host {
+                resolved[host] = Self.absoluteHostPath(path)
             }
         }
         return resolved

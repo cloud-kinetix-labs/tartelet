@@ -201,7 +201,7 @@ private extension OpsCommands {
     func waitForHistoryImport(seconds: Int) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while operations.historyImportSummary == nil {
-            if ContinuousClock.now >= deadline {
+            if ContinuousClock.now >= deadline || Task.isCancelled {
                 return false
             }
             try? await Task.sleep(for: .milliseconds(20))

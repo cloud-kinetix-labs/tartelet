@@ -160,7 +160,9 @@ public extension ControlCommands {
             summary: "List or delete ephemeral runner clones Tartelet created and no longer owns.",
             details: "A leftover clone is a Tart machine in the selected library named `<template>-<n>` for a saved pool template, "
                 + "when no running or starting runner owns it. Templates, manual VMs, slots role VMs, launcher VMs, persistent copies, "
-                + "protected VMs, machines Tartelet did not create, and clones of a running or starting runner are never listed or deleted. "
+                + "protected VMs, machines whose name is not `<template>-<n>`, and clones that Tart reports running or a runner owns are "
+                + "never listed or deleted. Tartelet knows its clones by that name alone, so keep a machine you made by hand "
+                + "under such a name with `vm protect`. "
                 + "`--dry-run` lists each orphan with its name, pool and reason, and deletes nothing. "
                 + "A later `vm prune` deletes exactly those clones and reports what was deleted. "
                 + "When a delete fails the error names that clone and lists any clones that were deleted. "

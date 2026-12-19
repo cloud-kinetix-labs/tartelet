@@ -121,6 +121,23 @@ final class VMCopyFileHarnessTests: XCTestCase {
         XCTAssertTrue(rig.world.host.launched.isEmpty)
     }
 
+    func testARelativeHostPathIsResolvedEvenWhenTheGuestPathIsTheSameText() async throws {
+        let (rig, harness, scratch) = try await started()
+        markRunning(rig, "ci-mac")
+        rig.world.host.seedGuestFile(machine: "ci-mac", path: "out.txt", data: Data("relative".utf8))
+        let previous = FileManager.default.currentDirectoryPath
+        XCTAssertTrue(FileManager.default.changeCurrentDirectoryPath(scratch.path))
+        defer { FileManager.default.changeCurrentDirectoryPath(previous) }
+
+        let reply = try await run(harness, ["vm", "copy-file", "ci-mac", "out.txt", "--from-guest", "out.txt"])
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        let destination = try XCTUnwrap(reply.result["destination"] as? String)
+        XCTAssertTrue(
+            destination.hasPrefix("/") && destination.hasSuffix("/\(scratch.lastPathComponent)/out.txt"),
+            "the host path became the caller's, not the guest's: \(destination)"
+        )
+    }
+
     func testCopyFileWorksOnASlotsRoleVMIncludingALauncherRole() async throws {
         let (rig, harness, scratch) = try await started()
         try await rig.standardSetup()
