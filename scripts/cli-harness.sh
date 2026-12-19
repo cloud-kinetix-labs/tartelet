@@ -1,9 +1,10 @@
 #!/bin/bash
 # End-to-end harness for the shipped `tartelet` binary.
 #
-# Builds Tartelet.app when TARTELET_CLI is unset, then runs CLIBinaryHarnessTests: the real helper as a
-# subprocess, the control socket named by TARTELET_CONTROL_SOCKET, and a ControlServer with fakes in place of
-# Tart, VMs and the Keychain. Needs no Tart guest. Later tickets reuse this script and CLIBinaryHarness.
+# Builds Tartelet.app when TARTELET_CLI is unset, then runs CLIBinaryHarnessTests,
+# CLIBinaryHarnessSlotsGenerationTests and VMCRUDHarnessTests: the real helper as a subprocess, the control socket
+# named by TARTELET_CONTROL_SOCKET, and a ControlServer with fakes in place of Tart, VMs and the Keychain. Needs no
+# Tart guest. Later tickets reuse this script and CLIBinaryHarness.
 #
 # Usage: scripts/cli-harness.sh [derived-data-dir]
 set -euo pipefail
@@ -26,7 +27,7 @@ export TARTELET_CLI
 log=$(mktemp -t cli-harness)
 trap 'rm -f "$log"' EXIT
 echo "== CLI binary harness: $TARTELET_CLI"
-swift test --package-path Packages/Control --filter 'CLIBinaryHarnessTests|VMCRUDHarnessTests' >"$log" 2>&1 || rc=$?
+swift test --package-path Packages/Control --filter 'CLIBinaryHarnessTests|CLIBinaryHarnessSlotsGenerationTests|VMCRUDHarnessTests' >"$log" 2>&1 || rc=$?
 rc=${rc:-0}
 grep -E "^Test Case '.*' (passed|failed|skipped)" "$log" || true
 passed=$(grep -cE "^Test Case '.*' passed" "$log" || true)
@@ -34,15 +35,15 @@ skipped=$(grep -cE "^Test Case '.*' skipped" "$log" || true)
 if [ "$rc" -ne 0 ] || grep -qE "^Test Case '.*' failed" "$log"; then
   grep -E ": error: " "$log" || true
   tail -40 "$log"
-  echo "FAILED: CLIBinaryHarnessTests (swift test exited $rc)"
+  echo "FAILED: CLI binary harness (swift test exited $rc)"
   exit 1
 fi
 if [ "$skipped" -ne 0 ]; then
-  echo "FAILED: CLI harness tests skipped $skipped tests; TARTELET_CLI must be set"
+  echo "FAILED: CLI binary harness skipped $skipped tests; TARTELET_CLI must be set"
   exit 1
 fi
-if [ "$passed" -lt 12 ]; then
-  echo "FAILED: CLI harness ran $passed tests, expected at least 12"
+if [ "$passed" -lt 16 ]; then
+  echo "FAILED: CLI binary harness ran $passed tests, expected at least 16"
   exit 1
 fi
 echo "ok: $passed tests passed"

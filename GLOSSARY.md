@@ -140,7 +140,7 @@ The seat split in force, stored in `Slots/plan.json`. It names how many seats th
 _Avoid_: schedule, config, desired state (as the noun)
 
 **Generation**:
-The monotonic revision of a **Plan**. Each slots write saves a new generation. The **External Pool** reports the generation it has applied. The app carries a generation out only until it settles.
+The monotonic revision of a **Plan**. Each plan write saves a new generation. `--if-generation N` lets a write go ahead only while that generation is still in force. The **External Pool** reports the generation it has applied. The app carries a generation out only until it settles.
 _Avoid_: Lease, version, revision, epoch
 _Not to be confused with_: **Schema**, which versions a JSON file format. This repository has no Lease type. A capacity hold is a **Reservation**.
 
