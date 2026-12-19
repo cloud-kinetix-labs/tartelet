@@ -16,7 +16,8 @@ import VirtualMachineDomain
 /// `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
 /// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export` and
-/// `allocation check`, `analytics job`, `analytics host`, `analytics steps` and `analytics tests` read and save nothing.
+/// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests` and `analytics snapshot` read and save nothing.
+/// `analytics fleet` imports local-network snapshots into the fleet store.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -25,6 +26,8 @@ public final class ControlService<Store: SettingsStore> {
     private let manualMachines: ManualMachines
     private let jobHistory: JobHistory
     private let telemetry: ResourceTelemetry
+    private let fleet: FleetRepository
+    private let fleetSource: FleetSnapshotSource
     private let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
     private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let gitHubCredentialsStore: GitHubCredentialsStore
@@ -47,6 +50,8 @@ public final class ControlService<Store: SettingsStore> {
         manualMachines: ManualMachines,
         jobHistory: JobHistory,
         telemetry: ResourceTelemetry,
+        fleet: FleetRepository? = nil,
+        fleetSource: FleetSnapshotSource = LocalOnlyFleetSource(),
         readCapacity: @escaping @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading,
         sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
         gitHubCredentialsStore: GitHubCredentialsStore,
@@ -68,6 +73,8 @@ public final class ControlService<Store: SettingsStore> {
         self.manualMachines = manualMachines
         self.jobHistory = jobHistory
         self.telemetry = telemetry
+        self.fleet = fleet ?? FleetRepository(store: MemoryFleetStore())
+        self.fleetSource = fleetSource
         self.readCapacity = readCapacity
         self.sshCredentialsStores = sshCredentialsStores
         self.gitHubCredentialsStore = gitHubCredentialsStore
@@ -146,31 +153,13 @@ public final class ControlService<Store: SettingsStore> {
             return reply(HistoryProjection(jobHistory))
         case ["history", "import"], ["logs", "export"], ["allocation", "check"], ["allocation", "apply"]:
             return await ops().handle(invocation)
-        case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"]:
-            return await AnalyticsCommands(app: app, history: jobHistory, telemetry: telemetry).handle(invocation)
-        case ["settings", "get"], ["settings", "set"]:
-            let reply = SettingsCommands(
-                store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
-                isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
+        case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"],
+             ["analytics", "snapshot"], ["analytics", "fleet"]:
+            return await AnalyticsCommands(
+                app: app, history: jobHistory, telemetry: telemetry, fleet: fleet, fleetSource: fleetSource
             ).handle(invocation)
-            if invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
-               let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
-               (object["result"] as? [String: Any])?["changed"] as? Bool == true {
-                emit("settingsChanged", data: ["keys": invocation.arguments.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }.joined(separator: ",")])
-                if invocation.arguments.contains("launchAtLogin") {
-                    do {
-                        try applyLaunchAtLogin?(settingsStore.launchAtLogin)
-                    } catch {
-                        settingsStore.launchAtLogin.toggle()
-                        return ControlJSON.failure(
-                            .internalError, code: "writeFailed",
-                            message: "The settings write did not finish; the previous settings were restored.",
-                            app: app
-                        )
-                    }
-                }
-            }
-            return reply
+        case ["settings", "get"], ["settings", "set"]:
+            return settings(invocation)
         case ["auth", "status"], ["auth", "set"], ["auth", "clear"]:
             return AuthCommands(
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
@@ -199,6 +188,31 @@ public final class ControlService<Store: SettingsStore> {
         default:
             return ControlJSON.failure(.usage, code: "usage", message: "\(command.name) is not answered by this app", app: app)
         }
+    }
+
+    private func settings(_ invocation: ControlInvocation) -> Data {
+        let reply = SettingsCommands(
+            store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
+            isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
+        ).handle(invocation)
+        if invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
+           let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
+           (object["result"] as? [String: Any])?["changed"] as? Bool == true {
+            emit("settingsChanged", data: ["keys": invocation.arguments.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }.joined(separator: ",")])
+            if invocation.arguments.contains("launchAtLogin") {
+                do {
+                    try applyLaunchAtLogin?(settingsStore.launchAtLogin)
+                } catch {
+                    settingsStore.launchAtLogin.toggle()
+                    return ControlJSON.failure(
+                        .internalError, code: "writeFailed",
+                        message: "The settings write did not finish; the previous settings were restored.",
+                        app: app
+                    )
+                }
+            }
+        }
+        return reply
     }
 
     /// The fleets' own limits, which the Settings window also offers as each count's maximum.

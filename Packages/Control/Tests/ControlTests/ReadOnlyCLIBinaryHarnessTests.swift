@@ -322,7 +322,8 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["allocation", "check"],
         ["analytics", "host"],
         ["analytics", "steps"],
-        ["analytics", "tests"]
+        ["analytics", "tests"],
+        ["analytics", "snapshot"]
     ]
 
     static let writes: [[String]] = [
@@ -356,7 +357,8 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["history", "import"],
         ["allocation", "apply"],
         ["allocation", "apply", "--dry-run"],
-        ["daemon", "stop"]
+        ["daemon", "stop"],
+        ["analytics", "fleet"]
     ]
 
     func prepareWorld(_ rig: SlotRig) async throws {
@@ -374,6 +376,7 @@ private extension ReadOnlyCLIBinaryHarnessTests {
 
     /// History durations are measured to the moment of the read, so two reads a second apart differ only there.
     /// Log export includes whatever the server has written since the previous read.
+    /// A snapshot is stamped with the moment it was exported.
     func comparable(_ result: [String: Any], command: String) -> [String: Any] {
         if command == "history" {
             return strippingLiveDurations(result) as? [String: Any] ?? result
@@ -382,6 +385,11 @@ private extension ReadOnlyCLIBinaryHarnessTests {
             var stripped = result
             stripped["logs"] = ""
             stripped["bytes"] = 0
+            return stripped
+        }
+        if command == "analytics snapshot" {
+            var stripped = result
+            stripped["exportedAt"] = ""
             return stripped
         }
         return result

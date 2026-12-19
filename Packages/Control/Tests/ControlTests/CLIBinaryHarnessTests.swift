@@ -422,6 +422,10 @@ private enum CLIAnalyticsSchema {
         try await check(["analytics", "steps", "--since", "nope"], "analytics steps", #filePath, #line)
         try await check(["analytics", "tests"], "analytics tests", #filePath, #line)
         try await check(["analytics", "tests", "--since", "nope"], "analytics tests", #filePath, #line)
+        try await check(["analytics", "snapshot"], "analytics snapshot", #filePath, #line)
+        try await check(["analytics", "snapshot", "--nope"], "analytics snapshot", #filePath, #line)
+        try await check(["analytics", "fleet"], "analytics fleet", #filePath, #line)
+        try await check(["analytics", "fleet", "--group-by", "planet"], "analytics fleet", #filePath, #line)
         rig.world.historyClient.tokenError = GitHubJobHistoryError.permissionNotGranted
     }
 }
@@ -475,7 +479,7 @@ private enum CLISchemaContracts {
             XCTAssertEqual(command["streaming"] as? Bool, true, file: file, line: line)
             XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
         }
-        if ["logs export", "history import", "allocation check", "allocation apply", "analytics job", "analytics host", "analytics steps", "analytics tests"].contains(name) {
+        if ["logs export", "history import", "allocation check", "allocation apply", "analytics job", "analytics host", "analytics steps", "analytics tests", "analytics snapshot", "analytics fleet"].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(
@@ -580,6 +584,7 @@ private enum CLIBinaryHarnessCatalog {
         "daemon start", "daemon stop",
         "mcp serve",
         "events", "logs export", "history import", "allocation check", "allocation apply",
-        "analytics job", "analytics host", "analytics steps", "analytics tests"
+        "analytics job", "analytics host", "analytics steps", "analytics tests",
+        "analytics snapshot", "analytics fleet"
     ]
 }

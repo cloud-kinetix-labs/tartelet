@@ -192,4 +192,124 @@ extension ControlSchemas {
             "utilization", "idleSeconds", "queueDepth", "series"
         ]
     )
+
+    static let snapshotCoverage = ControlJSONSchema.object(
+        [
+            "from": ControlJSONSchema(type: .union(["string", "null"])),
+            "to": ControlJSONSchema(type: .union(["string", "null"])),
+            "jobCount": .integer(minimum: 0),
+            "hostSampleCount": .integer(minimum: 0)
+        ],
+        required: ["from", "to", "jobCount", "hostSampleCount"]
+    )
+
+    static let snapshotJob = ControlJSONSchema.object(
+        [
+            "host": .string(),
+            "repository": .string(),
+            "jobID": .integer(minimum: 0),
+            "workflow": nullableString,
+            "jobName": nullableString,
+            "runnerLabels": .array(.string()),
+            "runnerName": nullableString,
+            "pool": nullableString,
+            "ranHere": .bool(),
+            "createdAt": .string(),
+            "startedAt": ControlJSONSchema(type: .union(["string", "null"])),
+            "completedAt": ControlJSONSchema(type: .union(["string", "null"])),
+            "queueWaitSeconds": nullableNumber,
+            "durationSeconds": nullableNumber,
+            "cpu": percentiles,
+            "cpuPercents": .array(.number()),
+            "peakMemoryBytes": nullableInteger,
+            "diskReadBytes": nullableInteger,
+            "diskWriteBytes": nullableInteger,
+            "networkRxBytes": nullableInteger,
+            "networkTxBytes": nullableInteger
+        ],
+        required: [
+            "host", "repository", "jobID", "workflow", "jobName", "runnerLabels", "runnerName", "pool", "ranHere",
+            "createdAt", "startedAt", "completedAt", "queueWaitSeconds", "durationSeconds", "cpu", "cpuPercents",
+            "peakMemoryBytes", "diskReadBytes", "diskWriteBytes", "networkRxBytes", "networkTxBytes"
+        ]
+    )
+
+    static let snapshotHour = ControlJSONSchema.object(
+        [
+            "host": .string(),
+            "hourStart": .string(),
+            "hour": .integer(minimum: 0),
+            "utilization": nullableNumber,
+            "idleSeconds": nullableNumber,
+            "sampleCount": .integer(minimum: 0)
+        ],
+        required: ["host", "hourStart", "hour", "utilization", "idleSeconds", "sampleCount"]
+    )
+
+    static let analyticsSnapshot = ControlJSONSchema.object(
+        [
+            "schema": .integer(minimum: 1),
+            "host": .string(),
+            "exportedAt": .string(),
+            "coverage": snapshotCoverage,
+            "jobs": .array(snapshotJob),
+            "hostHours": .array(snapshotHour)
+        ],
+        required: ["schema", "host", "exportedAt", "coverage", "jobs", "hostHours"]
+    )
+
+    static let fleetHost = ControlJSONSchema.object(
+        [
+            "name": .string(),
+            "host": nullableString,
+            "status": .string(),
+            "lastSnapshotAt": ControlJSONSchema(type: .union(["string", "null"])),
+            "coverage": snapshotCoverage
+        ],
+        required: ["name", "host", "status", "lastSnapshotAt"]
+    )
+
+    static let fleetTotals = ControlJSONSchema.object(
+        [
+            "jobCount": .integer(minimum: 0),
+            "queueWait": percentiles,
+            "duration": percentiles,
+            "utilization": percentiles,
+            "idleSeconds": nullableNumber,
+            "cpu": percentiles,
+            "peakMemoryBytes": nullableInteger
+        ],
+        required: ["jobCount", "queueWait", "duration", "utilization", "idleSeconds", "cpu", "peakMemoryBytes"]
+    )
+
+    static let fleetGroup = ControlJSONSchema.object(
+        [
+            "repo": .string(),
+            "workflow": .string(),
+            "jobName": .string(),
+            "runnerLabel": .string(),
+            "host": .string(),
+            "hour": .integer(minimum: 0),
+            "jobCount": .integer(minimum: 0),
+            "demand": .integer(minimum: 0),
+            "queueWait": percentiles,
+            "duration": percentiles,
+            "utilization": percentiles,
+            "idleSeconds": nullableNumber
+        ],
+        required: ["jobCount", "demand", "queueWait", "duration", "utilization", "idleSeconds"]
+    )
+
+    static let analyticsFleet = ControlJSONSchema.object(
+        [
+            "partial": .bool(),
+            "staleAfterSeconds": .number(),
+            "groupBy": .array(.string()),
+            "hosts": .array(fleetHost),
+            "totals": fleetTotals,
+            "groups": .array(fleetGroup),
+            "storageProblem": nullableString
+        ],
+        required: ["partial", "staleAfterSeconds", "groupBy", "hosts", "totals", "groups", "storageProblem"]
+    )
 }

@@ -93,6 +93,22 @@ enum Composers {
         )
     )
 
+    /// Snapshots imported from this Mac and the other Macs named in the local hosts file.
+    @MainActor static let fleetRepository = FleetRepository(
+        store: FileFleetStore(
+            fileURL: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "History/fleet.json")
+        )
+    )
+
+    static let fleetSnapshotSource = SSHFleetSnapshotSource(
+        hostsFile: {
+            if let override = ProcessInfo.processInfo.environment["TARTELET_HOSTS_FILE"], !override.isEmpty {
+                return URL(fileURLWithPath: override)
+            }
+            return FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/tartelet/hosts.json")
+        }
+    )
+
     @MainActor static let resourceSampler = HostResourceSampler(snapshots: hostSnapshots)
 
     @MainActor static let telemetryRecorder = TelemetryRecorder(
@@ -214,6 +230,8 @@ enum Composers {
         manualMachines: manualMachines,
         jobHistory: jobHistory,
         telemetry: resourceTelemetry,
+        fleet: fleetRepository,
+        fleetSource: fleetSnapshotSource,
         readCapacity: { try await admission.read(templates: $0) },
         sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
         gitHubCredentialsStore: gitHubCredentialsStore,

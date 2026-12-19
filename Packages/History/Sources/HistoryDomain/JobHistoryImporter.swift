@@ -175,6 +175,7 @@ private extension JobHistoryImporter {
                 completedAt: job.completedAt,
                 runnerName: job.runnerName,
                 name: job.name,
+                labels: job.labels,
                 steps: job.steps,
                 tests: tests
             )
@@ -286,6 +287,7 @@ private extension JobRecord {
             completedAt: job.completedAt,
             runnerName: job.runnerName,
             name: job.name,
+            labels: job.labels,
             steps: job.steps.map { step in
                 JobStepRecord(
                     name: step.name,
