@@ -156,6 +156,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["images", "list"],
             ["auth", "status"],
             ["auth", "clear", "linux.sshPassword"],
+            ["daemon", "start"],
+            ["daemon", "stop"],
             ["logs", "export"],
             ["history", "import"],
             ["allocation", "check"],
@@ -179,7 +181,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
             ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"],
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
-            ["auth", "status"], ["auth", "clear", "gitHub.appID"],
+            ["auth", "status"], ["auth", "clear", "gitHub.appID"], ["daemon", "stop"],
             ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
             ["tasks"], ["tasks", "--all"], ["tasks", "status", "no-such-operation"],
             ["analytics", "job", "1"], ["analytics", "host"],
@@ -288,7 +290,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             try await check(arguments, command: name)
         }
 
-        try await checkGuestCommands(rig, check: check)
+        try await CLIGuestSchema.check(rig, check: check)
 
         let completion = try await harness.run(["completion", "zsh"])
         XCTAssertEqual(completion.exit, 0)
@@ -315,6 +317,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ControlJSONSchemaCheck.assertValid(try XCTUnwrap(authSet.json["result"]), schema: schema)
         }
         try await check(["auth", "set", "linux.sshUsername"], command: "auth set")
+        try await check(["mcp", "serve", "--nope"], command: "mcp serve")
 
         let imported = try await harness.run(["history", "import"])
         CLIEnvelope.assertValid(imported)
@@ -336,8 +339,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
         ControlJSONSchemaCheck.assertValid(badEvents.json["error"] as Any, schema: try XCTUnwrap(byName["events"]?["errorSchema"] as? [String: Any]))
 
         XCTAssertEqual(
-            sawSuccess, CLIBinaryHarnessCatalog.listedCommands.subtracting(["mcp serve"]),
-            "every command except mcp serve produced a success reply"
+            sawSuccess, CLIBinaryHarnessCatalog.listedCommands.subtracting(["daemon start", "daemon stop", "mcp serve"]),
+            "every command except the daemon lifecycle and mcp serve produced a success reply against this server"
         )
         XCTAssertEqual(
             sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]),
@@ -384,22 +387,6 @@ final class CLIBinaryHarnessTests: XCTestCase {
 }
 
 @MainActor
-private func checkGuestCommands(
-    _ rig: SlotRig,
-    check: ([String], String, StaticString, UInt) async throws -> Void
-) async throws {
-    rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
-    rig.world.host.running.append(ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac"))
-    rig.world.host.ipAddresses["ci-mac"] = "192.168.64.21"
-    try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
-    try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
-    try await check(["vm", "ip", "ci-mac"], "vm ip", #filePath, #line)
-    try await check(["vm", "ip", "no-such-vm"], "vm ip", #filePath, #line)
-    try await check(["vm", "wait", "ci-mac", "--timeout", "1"], "vm wait", #filePath, #line)
-    try await check(["vm", "wait", "no-such-vm", "--timeout", "1"], "vm wait", #filePath, #line)
-}
-
-@MainActor
 private func checkTaskCommands(
     _ tests: CLIBinaryHarnessTests,
     harness: CLIBinaryHarness,
@@ -432,6 +419,25 @@ private func checkTaskCommands(
     let listed = try await tests.run(harness, ["tasks", "--all"])
     let id = (listed.result["operations"] as? [[String: Any]])?.compactMap { $0["id"] as? String }.first
     try await check(["tasks", "status", try XCTUnwrap(id, "a slots write reports an operation id")], command: "tasks status")
+}
+
+/// Running-guest commands so `vm exec`, `vm ip` and `vm wait` can succeed against their schemas.
+@MainActor
+private enum CLIGuestSchema {
+    static func check(
+        _ rig: SlotRig,
+        check: ([String], String, StaticString, UInt) async throws -> Void
+    ) async throws {
+        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
+        rig.world.host.running.append(ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac"))
+        rig.world.host.ipAddresses["ci-mac"] = "192.168.64.21"
+        try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
+        try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
+        try await check(["vm", "ip", "ci-mac"], "vm ip", #filePath, #line)
+        try await check(["vm", "ip", "no-such-vm"], "vm ip", #filePath, #line)
+        try await check(["vm", "wait", "ci-mac", "--timeout", "1"], "vm wait", #filePath, #line)
+        try await check(["vm", "wait", "no-such-vm", "--timeout", "1"], "vm wait", #filePath, #line)
+    }
 }
 
 /// Seeds a stored job and one sample so `analytics job` can succeed against its schema.
@@ -600,6 +606,10 @@ private enum CLIBinaryHarnessCatalog {
         (["auth", "status", "--nope"], "auth status"),
         (["auth", "clear", "linux.sshUsername"], "auth clear"),
         (["auth", "clear", "no-such-credential"], "auth clear"),
+        (["daemon", "start"], "daemon start"),
+        (["daemon", "start", "--nope"], "daemon start"),
+        (["daemon", "stop"], "daemon stop"),
+        (["daemon", "stop", "--nope"], "daemon stop"),
         (["mcp", "serve", "--nope"], "mcp serve")
     ]
 
@@ -611,6 +621,7 @@ private enum CLIBinaryHarnessCatalog {
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
         "settings get", "settings set",
         "auth status", "auth set", "auth clear",
+        "daemon start", "daemon stop",
         "mcp serve",
         "events", "logs export", "history import", "allocation check", "allocation apply",
         "tasks", "tasks status",

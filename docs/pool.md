@@ -1,6 +1,6 @@
 # Starting, stopping and draining runner pools with `tartelet pool`
 
-`tartelet pool start`, `pool stop` and `pool drain` run the same pool lifecycle as the menu bar, over the control socket. They never launch the app.
+`tartelet pool start`, `pool stop` and `pool drain` run the same pool lifecycle as the menu bar, over the control socket. They never launch the menu-bar app. The headless daemon answers them the same way; see [Headless daemon mode](daemon.md).
 
 ```sh
 tartelet pool start

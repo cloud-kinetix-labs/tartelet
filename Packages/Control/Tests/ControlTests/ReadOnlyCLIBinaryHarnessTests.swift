@@ -355,7 +355,8 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["auth", "clear", "linux.sshPassword"],
         ["history", "import"],
         ["allocation", "apply"],
-        ["allocation", "apply", "--dry-run"]
+        ["allocation", "apply", "--dry-run"],
+        ["daemon", "stop"]
     ]
 
     func prepareWorld(_ rig: SlotRig) async throws {

@@ -128,6 +128,13 @@ struct CLIBinaryHarness {
         }
         if process.isRunning {
             process.terminate()
+            let killDeadline = Date().addingTimeInterval(2)
+            while process.isRunning, Date() < killDeadline {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
             process.waitUntilExit()
             XCTFail("tartelet \(arguments.joined(separator: " ")) did not exit within \(timeout) s")
         } else {

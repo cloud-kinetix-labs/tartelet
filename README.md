@@ -23,6 +23,8 @@ To run jobs on Ubuntu ARM64 guests, see [Running Jobs on a Linux Virtual Machine
 
 To keep the Mac from idle sleep while pools or role VMs run, see [Keeping the Mac awake while runner pools run](docs/keep-awake.md).
 
+To run Tartelet without the menu-bar UI, see [Headless daemon mode](docs/daemon.md).
+
 To read per-job and host resource samples, see [Resource telemetry](docs/analytics.md).
 
 ## 👨‍🔧 How does it work?

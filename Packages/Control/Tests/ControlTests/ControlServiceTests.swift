@@ -207,7 +207,7 @@ final class ControlServiceTests: XCTestCase {
             "vm exec", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher",
             "slots role add", "slots role remove", "slots set", "slots switch", "slots drain", "slots use",
             "slots cancel", "slots preset save", "slots preset remove", "settings set",
-            "auth set", "auth clear",
+            "auth set", "auth clear", "daemon start", "daemon stop",
             "history import", "allocation apply"
         ])
     }
