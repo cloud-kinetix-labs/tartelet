@@ -168,11 +168,15 @@ public enum ManualMachineError: LocalizedError, Equatable {
     /// A start or shutdown of this machine is already running, so a second one would act twice.
     case inProgress(String)
     case clipboardCannotBeDisabled
+    /// Tart is not installed, or no candidate binary answers.
+    case tartMissing
 
     public var errorDescription: String? {
         switch self {
         case .libraryUnavailable:
             "The Tart library is not available"
+        case .tartMissing:
+            "Tart could not be found"
         case let .invalidName(reason), let .unqualifiedSource(reason), let .unavailable(reason), let .refused(reason),
              let .startFailed(reason), let .stopFailed(reason), let .commandTimedOut(reason), let .inProgress(reason):
             reason
