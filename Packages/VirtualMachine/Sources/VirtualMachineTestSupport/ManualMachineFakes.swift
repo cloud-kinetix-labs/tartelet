@@ -250,6 +250,28 @@ public final class FakeLauncherHost: LauncherHost {
     }
 }
 
+public final class FakeProtectionStore: ManualMachineProtectionStore, @unchecked Sendable {
+    public var saved: Set<String>
+    public var loadFailure: String?
+    public private(set) var saves = 0
+
+    public init(saved: Set<String> = []) {
+        self.saved = saved
+    }
+
+    public func load() throws -> Set<String> {
+        if let loadFailure {
+            throw FakeHostError(message: loadFailure)
+        }
+        return saved
+    }
+
+    public func save(_ names: Set<String>) throws {
+        saves += 1
+        saved = names
+    }
+}
+
 public final class FakeLauncherStore: LauncherMachineStore, @unchecked Sendable {
     public var saved: [LauncherMachine]
     public var loadFailure: String?

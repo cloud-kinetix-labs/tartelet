@@ -139,7 +139,7 @@ public struct ControlInvocation: Equatable, Sendable {
 public enum ControlCommands {
     /// A key marked `?` is left out when it has no value.
     static let vmListResult = "{selectedLibrary, machines:[{name, library?, ownership:external|persistentCopy|launcher, state, stateDetail?, "
-        + "inSelectedLibrary, spec?:{cpus,memoryBytes,os}, available:[open|start|shutDown], unavailable:{open?,start?,shutDown?}}], "
+        + "inSelectedLibrary, protected, spec?:{cpus,memoryBytes,os}, available:[open|start|shutDown], unavailable:{open?,start?,shutDown?}}], "
         + "otherGuests:[{name?, directory, spec}], hiddenByLauncher:[{name, library, launcher, note}], storeProblem?}"
 
     public static let all: [ControlCommand] = [
@@ -220,7 +220,7 @@ public enum ControlCommands {
         ControlCommand(["version"], summary: "This command's version and, when it runs, the app's.", answeredLocally: true),
         ControlCommand(["schema"], summary: "Every command, its flags and the exit codes, as JSON.", answeredLocally: true),
         ControlCommand(["help"], summary: "This text; `help <command>` for one command.", answeredLocally: true)
-    ] + pool + exec + slots + settings + auth
+    ] + pool + exec + vmManagement + slots + settings + auth
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {

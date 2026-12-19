@@ -119,6 +119,10 @@ _Not to be confused with_: **Tart**, or a Tart machine the launcher happens to r
 A Tart machine left off the manual list because a **Launcher VM** claims its name. When the claim may be a different machine, the listing says so instead of dropping it silently.
 _Avoid_: duplicate, alias
 
+**Protection**:
+A mark on a **Manual VM**, **Launcher VM** or **Template** that makes `vm remove` refuse to drop it. `tartelet vm protect` sets and clears the mark. A **Role** that holds a **Seat**, and a template a saved pool setting names, are refused even without the mark.
+_Avoid_: lock, pin
+
 ## Seats and Slots
 
 **Seat**:
