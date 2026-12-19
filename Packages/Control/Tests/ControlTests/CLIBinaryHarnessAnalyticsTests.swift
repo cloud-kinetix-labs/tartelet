@@ -243,8 +243,11 @@ final class CLIBinaryHarnessAnalyticsTests: XCTestCase {
             cpuPercent: 33, memoryUsedBytes: 2 * gib, diskReadBytes: 5, diskWriteBytes: 6,
             networkRxBytes: 7, networkTxBytes: 8, vcpus: 3, memoryBytes: 4 * gib
         ))
+        // Saves are asynchronous. `telemetry.json` can appear from the first load before the job
+        // or the recorded sample is on disk, so wait until both files hold job 51.
         try await waitUntil {
-            FileManager.default.fileExists(atPath: folder.appending(path: "telemetry.json").path)
+            storedJSON(folder, named: "job-history.json", array: "jobs", contains: 51)
+                && storedJSON(folder, named: "telemetry.json", array: "jobSamples", contains: 51)
         }
         first.world.stopTelemetry()
         first.server.stop()
@@ -341,6 +344,17 @@ final class CLIBinaryHarnessAnalyticsTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: imported) as? [String: Any])
         XCTAssertEqual(json["ok"] as? Bool, true, String(bytes: imported, encoding: .utf8) ?? "")
     }
+}
+
+private func storedJSON(_ folder: URL, named file: String, array: String, contains jobID: Int) -> Bool {
+    guard
+        let data = try? Data(contentsOf: folder.appending(path: file)),
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let rows = json[array] as? [[String: Any]]
+    else {
+        return false
+    }
+    return rows.contains { ($0["jobID"] as? NSNumber)?.intValue == jobID }
 }
 
 private struct ServedAnalytics {
