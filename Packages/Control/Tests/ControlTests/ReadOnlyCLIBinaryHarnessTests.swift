@@ -355,6 +355,7 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["history", "import"],
         ["allocation", "apply"],
         ["allocation", "apply", "--dry-run"],
+        ["daemon", "stop"],
         ["hooks", "set", "poolStarted", "true"],
         ["hooks", "remove", "poolStarted"],
         ["hooks", "test", "poolStarted"]
