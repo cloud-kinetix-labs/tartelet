@@ -10,7 +10,8 @@ import VirtualMachineDomain
 /// runs a command inside a guest, `pool start` (the menu bar's Start), `pool drain` (the menu bar's Stop), `pool stop`
 /// (an immediate stop that deletes clones), `vm add`, `vm copy`, `vm remove`, `vm protect` and `vm launcher`, which
 /// change the same manual VM list the Settings window edits, `settings set`, which saves the Settings window's store,
-/// and the slots writes, which change only the Slots folder.
+/// `auth set` and `auth clear`, which write the same Keychain stores the Settings window uses, and the slots writes,
+/// which change only the Slots folder.
 /// `vm list`, `vm exec`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list` reads the same libraries and saves nothing.
 @MainActor
@@ -106,6 +107,11 @@ public final class ControlService<Store: SettingsStore> {
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
                 isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
             ).handle(invocation)
+        case ["auth", "status"], ["auth", "set"], ["auth", "clear"]:
+            return AuthCommands(
+                store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
+                isEditorStarted: isEditorStarted, app: app
+            ).handle(invocation, input: request.standardInput)
         case ["version"]:
             return reply(Empty())
         case let words where words.first == "slots":

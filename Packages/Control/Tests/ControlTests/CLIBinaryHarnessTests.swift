@@ -170,6 +170,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["settings", "get"],
             ["settings", "set", "cpuOvercommit", "2"],
             ["images", "list"],
+            ["auth", "status"],
+            ["auth", "clear", "linux.sshPassword"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -182,7 +184,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
             ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
             ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"],
-            ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"]
+            ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
+            ["auth", "status"], ["auth", "clear", "gitHub.appID"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -295,6 +298,16 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["images", "list"], command: "images list")
         try await check(["images", "list", "--nope"], command: "images list")
 
+        let authSet = try await harness.run(["auth", "set", "linux.sshUsername", "--stdin"], stdin: Data("runner\n".utf8))
+        CLIEnvelope.assertValid(authSet)
+        ControlJSONSchemaCheck.assertValid(authSet.json, schema: envelope)
+        if authSet.ok {
+            sawSuccess.insert("auth set")
+            let schema = try XCTUnwrap(byName["auth set"]?["resultSchema"] as? [String: Any])
+            ControlJSONSchemaCheck.assertValid(try XCTUnwrap(authSet.json["result"]), schema: schema)
+        }
+        try await check(["auth", "set", "linux.sshUsername"], command: "auth set")
+
         XCTAssertEqual(sawSuccess, CLIBinaryHarnessCatalog.listedCommands, "every command produced a success reply")
         XCTAssertEqual(sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
 
@@ -388,7 +401,11 @@ private enum CLIBinaryHarnessCatalog {
         (["settings", "get"], "settings get"),
         (["settings", "get", "no-such-key"], "settings get"),
         (["settings", "set", "linux.count", "1"], "settings set"),
-        (["settings", "set", "linux.count", "99"], "settings set")
+        (["settings", "set", "linux.count", "99"], "settings set"),
+        (["auth", "status"], "auth status"),
+        (["auth", "status", "--nope"], "auth status"),
+        (["auth", "clear", "linux.sshUsername"], "auth clear"),
+        (["auth", "clear", "no-such-credential"], "auth clear")
     ]
 
     static let listedCommands: Set<String> = [
@@ -396,6 +413,7 @@ private enum CLIBinaryHarnessCatalog {
         "vm exec", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher", "images list",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
-        "settings get", "settings set"
+        "settings get", "settings set",
+        "auth status", "auth set", "auth clear"
     ]
 }

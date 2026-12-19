@@ -18,6 +18,24 @@ struct SilentLogger: Logger {
     func error(_ message: String) {}
 }
 
+/// Records every log line the control server writes.
+final class CapturingLogger: Logger, @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    var text: String {
+        lock.withLock { lines.joined(separator: "\n") }
+    }
+
+    func info(_ message: String) {
+        lock.withLock { lines.append(message) }
+    }
+
+    func error(_ message: String) {
+        lock.withLock { lines.append(message) }
+    }
+}
+
 /// An 18-core, 36 GiB host with roomy drives, a 3-core Mac template and a 2-core Linux template.
 struct FixedHost: HostSnapshotProvider {
     var specs = ["mac-template": GuestSpec(os: .macOS, cpuCount: 3, memoryBytes: 4 * gib), "linux-template": GuestSpec(os: .linux, cpuCount: 2, memoryBytes: 4 * gib)]
@@ -45,13 +63,20 @@ struct FixedHost: HostSnapshotProvider {
 final class MemorySSHCredentials: VirtualMachineSSHCredentialsStore {
     var username: String?
     var password: String?
+    /// When true, writes leave the store unchanged, as a Keychain failure would.
+    var failWrites = false
     init(username: String? = nil, password: String? = nil) {
         self.username = username
         self.password = password
     }
 
-    func setUsername(_ username: String?) { self.username = username }
-    func setPassword(_ password: String?) { self.password = password }
+    func setUsername(_ username: String?) {
+        if !failWrites { self.username = username }
+    }
+
+    func setPassword(_ password: String?) {
+        if !failWrites { self.password = password }
+    }
 }
 
 final class MemoryGitHubCredentials: GitHubCredentialsStore {
@@ -60,14 +85,20 @@ final class MemoryGitHubCredentials: GitHubCredentialsStore {
     var ownerName: String?
     var appId: String?
     var privateKey: Data?
+    /// When true, writes leave the store unchanged, as a Keychain failure would.
+    var failWrites = false
 
     func setOrganizationName(_ organizationName: String?) { self.organizationName = organizationName }
     func setRepository(_ repositoryName: String?, withOwner ownerName: String?) {
         self.repositoryName = repositoryName
         self.ownerName = ownerName
     }
-    func setAppID(_ appID: String?) { appId = appID }
-    func setPrivateKey(_ privateKeyData: Data?) { privateKey = privateKeyData }
+    func setAppID(_ appID: String?) {
+        if !failWrites { appId = appID }
+    }
+    func setPrivateKey(_ privateKeyData: Data?) {
+        if !failWrites { privateKey = privateKeyData }
+    }
 }
 
 final class MemoryHistoryStore: JobHistoryStore, @unchecked Sendable {
