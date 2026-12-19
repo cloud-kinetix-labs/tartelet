@@ -99,6 +99,9 @@ final class SlotCommandScenarioTests: XCTestCase {
         XCTAssertEqual(hiddenRows?.first?["launcher"] as? String, "lab-2")
         XCTAssertEqual(hiddenRows?.first?["library"] as? String, SlotRig.lab)
         XCTAssertTrue((hiddenRows?.first?["note"] as? String)?.contains("launcher VM lab-2") == true)
+        let before = try await rig.run("slots")
+        let beforeNotes = before.result["notes"] as? [String]
+        XCTAssertTrue(beforeNotes?.contains { $0.contains("lab-2") && $0.contains("launcher VM lab-2") } == true, "slots names it too: \(beforeNotes ?? [])")
         let start = try await rig.run("vm", "start", "lab-2")
         XCTAssertEqual(start.exit, 0, "the name is no longer ambiguous: \(start.json)")
         XCTAssertEqual(start.result["state"] as? String, "running")
@@ -109,7 +112,7 @@ final class SlotCommandScenarioTests: XCTestCase {
         XCTAssertEqual(labs?.first?["source"] as? String, "launcher")
         let status = try await rig.run("slots")
         let notes = status.result["notes"] as? [String]
-        XCTAssertTrue(notes?.contains { $0.contains("lab-2") && $0.contains("launcher VM lab-2") } == true, "slots names it too: \(notes ?? [])")
+        XCTAssertFalse(notes?.contains { $0.contains("lab-2") } == true, "once the launcher runs its own guest the note is gone: \(notes ?? [])")
         let vms = (status.result["actual"] as? [String: Any])?["vms"] as? [[String: Any]]
         XCTAssertEqual(vms?.filter { $0["name"] as? String == "lab-2" }.count, 1)
 
@@ -119,6 +122,53 @@ final class SlotCommandScenarioTests: XCTestCase {
         let clash = try await rig.run("slots", "role", "add", "ci-mac", "--macos")
         XCTAssertEqual(clash.code, "ambiguous", "a role is known by its name, so a second VM of that name cannot be one")
         XCTAssertEqual(rig.world.host.launched, [], "tagging starts nothing")
+    }
+
+    private func runQAGuestAsTartMachine(_ rig: SlotRig) {
+        rig.world.host.libraries[SlotRig.lab, default: [:]]["qa-1"] = .running
+        rig.world.host.running.append(ManualMachineID(library: SlotRig.lab, name: "qa-1"))
+    }
+
+    func testTheNoteAboutAHiddenMachineAppearsOnlyWhenTheLaunchersClaimIsInDoubt() async throws {
+        let rig = try await started()
+        runQAGuestAsTartMachine(rig)
+        rig.qa.status = "running (pid 1)"
+        let normal = try await rig.run("vm", "list")
+        let qaRows = (normal.result["machines"] as? [[String: Any]])?.filter { $0["name"] as? String == "qa-1" }
+        XCTAssertEqual(qaRows?.count, 1, "the launcher running its own guest is one row")
+        XCTAssertEqual((normal.result["hiddenByLauncher"] as? [[String: Any]])?.count, 0, "and says nothing: \(normal.result["hiddenByLauncher"] ?? "")")
+        let normalSlots = try await rig.run("slots")
+        XCTAssertFalse((normalSlots.result["notes"] as? [String])?.contains { $0.contains("qa-1") } == true)
+
+        rig.qa.status = "stopped"
+        let doubt = try await rig.run("vm", "list")
+        let hidden = doubt.result["hiddenByLauncher"] as? [[String: Any]]
+        XCTAssertEqual(hidden?.map { $0["name"] as? String }, ["qa-1"], "the machine runs while its launcher reports stopped")
+        XCTAssertEqual(hidden?.first?["launcher"] as? String, "qa-1")
+        XCTAssertTrue((hidden?.first?["note"] as? String)?.contains("reports stopped") == true)
+        let doubtSlots = try await rig.run("slots")
+        XCTAssertTrue((doubtSlots.result["notes"] as? [String])?.contains { $0.contains("qa-1") && $0.contains("reports stopped") } == true)
+    }
+
+    func testTheVMListShapeInTheSchemaNamesEveryKeyOfTheReply() async throws {
+        let rig = try await started()
+        runQAGuestAsTartMachine(rig)
+        let schema = try await rig.run("schema")
+        let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
+        let shape = try XCTUnwrap(commands.first { $0["words"] as? [String] == ["vm", "list"] }?["result"] as? String)
+        let reply = try await rig.run("vm", "list")
+        for key in reply.result.keys {
+            XCTAssertTrue(shape.contains(key), "vm list's result has \(key), which the schema does not name")
+        }
+        let machines = try XCTUnwrap(reply.result["machines"] as? [[String: Any]])
+        for key in Set(machines.flatMap(\.keys)) {
+            XCTAssertTrue(shape.contains(key), "a machine has \(key), which the schema does not name")
+        }
+        let hidden = try XCTUnwrap(reply.result["hiddenByLauncher"] as? [[String: Any]])
+        XCTAssertFalse(hidden.isEmpty, "this reply must carry a hidden machine for the check to mean anything")
+        for key in Set(hidden.flatMap(\.keys)) {
+            XCTAssertTrue(shape.contains(key), "a hidden machine has \(key), which the schema does not name")
+        }
     }
 
     func testRoleAddReportsTheVMsRealStateInTheReplyAndTheDryRun() async throws {

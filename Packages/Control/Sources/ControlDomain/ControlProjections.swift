@@ -274,7 +274,8 @@ struct ManualMachinesProjection: Encodable {
         var spec: SpecProjection
     }
 
-    /// A Tart machine left off `machines` because a launcher VM claims its name, and the launcher that does.
+    /// A Tart machine left off `machines` because a launcher VM claims its name, when that claim is in doubt. A launcher
+    /// running its own guest is not listed.
     struct Hidden: Encodable {
         var name: String
         var library: String
@@ -307,8 +308,8 @@ struct ManualMachinesProjection: Encodable {
             )
         }
         otherGuests = manualMachines.otherGuests.map { Guest(name: $0.displayName, directory: $0.vmDirectory, spec: SpecProjection($0.spec)) }
-        hiddenByLauncher = manualMachines.hiddenByLauncher.map {
-            Hidden(name: $0.id.name, library: $0.id.library, launcher: $0.launcher, note: $0.note)
+        hiddenByLauncher = manualMachines.hiddenByLauncher.compactMap { hidden in
+            hidden.note.map { Hidden(name: hidden.id.name, library: hidden.id.library, launcher: hidden.launcher, note: $0) }
         }
         storeProblem = manualMachines.storeProblem
     }

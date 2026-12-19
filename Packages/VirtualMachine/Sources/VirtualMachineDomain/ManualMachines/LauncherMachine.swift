@@ -69,23 +69,6 @@ public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// A Tart machine left off the list because a launcher VM claims its name, so it is never silent.
-public struct HiddenMachine: Equatable, Sendable {
-    public var id: ManualMachineID
-    /// The launcher VM whose row stands for it.
-    public var launcher: String
-
-    public init(id: ManualMachineID, launcher: String) {
-        self.id = id
-        self.launcher = launcher
-    }
-
-    public var note: String {
-        "\(id.name) (Tart library \(id.library)) is shown on the row of launcher VM \(launcher), which claims that name. "
-            + "If it is a different machine, set the launcher's guest name to the machine it really runs."
-    }
-}
-
 public struct LauncherResult: Equatable, Sendable {
     public var exitStatus: Int32
     /// Standard output and error together, as the command printed them.

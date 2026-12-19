@@ -105,6 +105,12 @@ public struct ControlInvocation: Equatable, Sendable {
 
 /// The one table behind help, schema and parsing, compiled into both the command and the app.
 public enum ControlCommands {
+    /// A key marked `?` is left out when it has no value.
+    static let vmListResult = "{selectedLibrary, machines:[{name, library?, ownership:external|persistentCopy|launcher, state, stateDetail?, "
+        + "inSelectedLibrary, spec?:{cpus,memoryBytes,os}, available:[open|start|shutDown], unavailable:{open?,start?,shutDown?}}], "
+        + "otherGuests:[{name?, directory, spec}], hiddenByLauncher:[{name, library, launcher, note}], storeProblem?}"
+
+
     public static let all: [ControlCommand] = [
         ControlCommand(
             ["status"],
@@ -123,7 +129,10 @@ public enum ControlCommands {
         ControlCommand(
             ["vm", "list"],
             summary: "Manual VMs, what each can do now, and other running guests.",
-            details: "Runs discovery as the Settings window does: running guests found in other Tart libraries are added to the saved list of manual VMs."
+            details: "Runs discovery as the Settings window does: running guests found in other Tart libraries are added to the saved list of manual VMs. "
+                + "A Tart machine a launcher VM runs is that VM's row, not a second one; hiddenByLauncher names a machine left off for that "
+                + "reason only when it may be a different machine.",
+            result: vmListResult
         ),
         ControlCommand(
             ["vm", "start"],
