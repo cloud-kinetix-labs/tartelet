@@ -33,7 +33,8 @@ public extension ControlCommands {
             summary: "Stream lifecycle and state changes as NDJSON, one JSON object per line.",
             details: "Each event line carries a monotonically increasing `seq` that is never reused across app restarts, a `type`, "
                 + "a `timestamp`, and `data`. Types include poolStarted, poolStopped, poolDraining, runnerStarting, runnerStopping, "
-                + "vmStarting, vmStopping, slotsGenerationSaved, slotsGenerationSettled and settingsChanged. "
+                + "vmStarting, vmStopping, slotsGenerationSaved, slotsGenerationSettled, slotsGenerationBlocked, "
+                + "runnerFinished, hookRan and settingsChanged. "
                 + "`--since SEQ` first replays retained events with seq greater than SEQ, then streams new events without gaps or duplicates. "
                 + "When SEQ is older than the retained history, the stream begins with an `eventsTruncated` line naming the oldest retained seq. "
                 + "`--last N` replays the most recent N retained events, then streams; a negative or non-numeric N exits 2. "

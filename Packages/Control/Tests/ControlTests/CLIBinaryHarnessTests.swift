@@ -158,6 +158,10 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["history", "import"],
             ["allocation", "check"],
             ["allocation", "apply", "--dry-run"],
+            ["hooks", "list"],
+            ["hooks", "set", "poolStarted", "true"],
+            ["hooks", "test", "poolStarted"],
+            ["hooks", "remove", "poolStarted"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -174,7 +178,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
             ["auth", "status"], ["auth", "clear", "gitHub.appID"],
             ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
-            ["events", "--duration", "0"]
+            ["events", "--duration", "0"],
+            ["hooks", "list"], ["hooks", "set", "poolStarted", "true"], ["hooks", "remove", "poolStarted"],
+            ["hooks", "test", "poolStarted"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -505,7 +511,16 @@ private enum CLIBinaryHarnessCatalog {
         (["auth", "status", "--nope"], "auth status"),
         (["auth", "clear", "linux.sshUsername"], "auth clear"),
         (["auth", "clear", "no-such-credential"], "auth clear"),
-        (["mcp", "serve", "--nope"], "mcp serve")
+        (["mcp", "serve", "--nope"], "mcp serve"),
+        (["hooks", "list"], "hooks list"),
+        (["hooks", "list", "--nope"], "hooks list"),
+        (["hooks", "set", "poolStarted", "true"], "hooks set"),
+        (["hooks", "set", "notAnEvent", "true"], "hooks set"),
+        (["hooks", "test", "poolStarted"], "hooks test"),
+        (["hooks", "list"], "hooks list"),
+        (["hooks", "remove", "poolStarted"], "hooks remove"),
+        (["hooks", "remove", "notAnEvent"], "hooks remove"),
+        (["hooks", "test", "poolStopped"], "hooks test")
     ]
 
     static let listedCommands: Set<String> = [
@@ -517,6 +532,7 @@ private enum CLIBinaryHarnessCatalog {
         "settings get", "settings set",
         "auth status", "auth set", "auth clear",
         "mcp serve",
-        "events", "logs export", "history import", "allocation check", "allocation apply"
+        "events", "logs export", "history import", "allocation check", "allocation apply",
+        "hooks list", "hooks set", "hooks remove", "hooks test"
     ]
 }

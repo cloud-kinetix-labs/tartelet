@@ -58,6 +58,15 @@ public final class SlotController {
     }
 
     public func observe() async throws -> SlotObservation {
+        try await observe(refreshing: true)
+    }
+
+    /// Judges the current plan from the slot files and the VM list as last read. Does not refresh Tart or persist discoveries.
+    public func peek() async throws -> SlotObservation {
+        try await observe(refreshing: false)
+    }
+
+    func observe(refreshing: Bool) async throws -> SlotObservation {
         let config: SlotsConfig
         let plan: SlotPlan?
         do {
@@ -66,7 +75,9 @@ public final class SlotController {
         } catch {
             throw SlotError(.storeUnreadable, "The slot files in \(store.directory) cannot be read (\(error.localizedDescription)). Nothing was changed.")
         }
-        await manualMachines.refresh()
+        if refreshing {
+            await manualMachines.refresh()
+        }
         let host = await macOSGuests()
         // Only a newer generation clears them: a read that began under an older plan can finish after a newer one.
         if let plan, plan.generation > failuresGeneration {
