@@ -159,6 +159,18 @@ public enum ControlCommands {
             errors: [ControlErrorCode("unavailable", .refused, "The host capacity reading could not be taken.")]
         ),
         ControlCommand(
+            ["images", "list"],
+            summary: "Local Tart machines, their size and state, and how a pool or role uses each.",
+            details: "Reads the configured Tart home and any library Tartelet already knows. It changes nothing and does not add machines "
+                + "to the manual VM list. A Tart machine a launcher VM runs is that launcher's row, not a second one.",
+            errors: [
+                ControlErrorCode("tartMissing", .refused, "Tart could not be found."),
+                ControlErrorCode("libraryUnavailable", .refused, "A Tart library Tartelet reads could not be listed."),
+                ControlErrorCode("unavailable", .refused, "A machine's size or state could not be read."),
+                ControlErrorCode("storeUnreadable", .internalError, "The slots file that names roles could not be read.")
+            ]
+        ),
+        ControlCommand(
             ["vm", "list"],
             summary: "Manual VMs, what each can do now, and other running guests.",
             details: "Runs discovery as the Settings window does: running guests found in other Tart libraries are added to the saved list of manual VMs. "
@@ -327,7 +339,7 @@ public enum ControlCommands {
             "A slots write with --if-generation N goes ahead only while the plan is still generation N; a mismatch exits 1.",
             "pool start, pool stop and pool drain return once the change is asked for; --wait S stays until the requested state is reached.",
             "",
-            "A read can wait on macOS: status reads the Keychain, and capacity and vm list run tart against each Tart library,",
+            "A read can wait on macOS: status reads the Keychain, and capacity, vm list and images list run tart against each Tart library,",
             "which can raise a Files & Folders prompt. While such a prompt waits on a locked screen, the command ends with 75."
         ]).joined(separator: "\n") + "\n"
     }

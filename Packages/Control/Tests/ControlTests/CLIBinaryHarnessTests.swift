@@ -169,6 +169,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["slots", "role", "remove", "qa-1"],
             ["settings", "get"],
             ["settings", "set", "cpuOvercommit", "2"],
+            ["images", "list"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -179,7 +180,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         rig.stopServer()
         for arguments in [
             ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
-            ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"]
+            ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -294,6 +295,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
         XCTAssertTrue(completion.stdoutText.contains("tartelet"))
         sawSuccess.insert("completion")
         try await check(["completion", "powershell"], command: "completion")
+        try await check(["images", "list"], command: "images list")
+        try await check(["images", "list", "--nope"], command: "images list")
 
         XCTAssertEqual(sawSuccess, Self.listedCommands, "every command produced a success reply")
         XCTAssertEqual(sawError, Self.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
@@ -381,7 +384,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
     private static let listedCommands: Set<String> = [
         "status", "pool start", "pool stop", "pool drain", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
         "completion",
-        "vm exec",
+        "vm exec", "images list",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
         "settings get", "settings set"
