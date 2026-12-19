@@ -74,8 +74,10 @@ final class ControlSocketTests: XCTestCase {
         let help = await run("help")
         XCTAssertEqual(help.exit, 0)
         XCTAssertTrue(help.stdout.contains("Usage: tartelet <command>"))
+        XCTAssertEqual(try json(help.stdout)["ok"] as? Bool, true)
         let capacityHelp = await run("capacity", "--help")
-        XCTAssertEqual(capacityHelp.stdout, ControlCommands.helpText(for: ["capacity"]))
+        let capacityHelpText = (try json(capacityHelp.stdout)["result"] as? [String: Any])?["text"] as? String ?? ""
+        XCTAssertTrue(capacityHelpText.hasPrefix("Usage: tartelet capacity [--macos N] [--linux N]\n"), capacityHelp.stdout)
 
         let version = await run("version")
         XCTAssertEqual(version.exit, 0)

@@ -78,4 +78,4 @@ Only a command that did not run is an error. Check `ok` in the reply to tell a f
 - The command runs as the user the guest's Tart agent runs as, with that agent's environment, not in a login shell.
 - A command that leaves a background process holding its output open is waited for until that process exits, because the output is not at its end before. Redirect the output of anything started in the background: `-- sh -c 'server >/tmp/log 2>&1 &'`.
 - After a timeout the command may still run in the guest. Tartelet ends only its own wait.
-- `tartelet schema` lists the command's result shape and error codes.
+- `tartelet schema` lists the command's result schema, error schema and error codes.

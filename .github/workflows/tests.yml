@@ -38,3 +38,5 @@ jobs:
         run: brew install xcodegen
       - name: Build, sign and verify the app and its embedded command
         run: scripts/ci/run --only signed-app-build
+      - name: Run the CLI binary harness
+        run: scripts/ci/run --only cli-harness

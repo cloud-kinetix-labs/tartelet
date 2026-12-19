@@ -64,8 +64,12 @@ public struct ControlCommand: Codable, Equatable, Sendable {
     public var answeredLocally: Bool
     /// The shape of `result` on success, for commands that document one.
     public var result: String?
+    /// JSON Schema for `result` on success.
+    public var resultSchema: ControlJSONSchema?
     /// The error codes this command can end with, beyond a usage error and the transport's own exits.
     public var errors: [ControlErrorCode]
+    /// JSON Schema for `error` on failure.
+    public var errorSchema: ControlJSONSchema?
     /// The name of the values taken verbatim after `--`, such as `COMMAND`; nil when the command takes none.
     public var rest: String?
 
@@ -94,7 +98,9 @@ public struct ControlCommand: Codable, Equatable, Sendable {
         self.writes = writes
         self.answeredLocally = answeredLocally
         self.result = result
+        resultSchema = nil
         self.errors = errors
+        errorSchema = nil
         self.rest = rest
     }
 }
@@ -124,7 +130,6 @@ public enum ControlCommands {
         + "inSelectedLibrary, spec?:{cpus,memoryBytes,os}, available:[open|start|shutDown], unavailable:{open?,start?,shutDown?}}], "
         + "otherGuests:[{name?, directory, spec}], hiddenByLauncher:[{name, library, launcher, note}], storeProblem?}"
 
-
     public static let all: [ControlCommand] = [
         ControlCommand(
             ["status"],
@@ -138,7 +143,8 @@ public enum ControlCommands {
                 ControlFlag("--linux", value: "N", summary: "Judge N Linux guests instead of the saved count.")
             ],
             summary: "Whether the host fits the saved pool counts, or the counts given.",
-            details: "The same reading as the Settings estimate. It reserves, starts and saves nothing."
+            details: "The same reading as the Settings estimate. It reserves, starts and saves nothing.",
+            errors: [ControlErrorCode("unavailable", .refused, "The host capacity reading could not be taken.")]
         ),
         ControlCommand(
             ["vm", "list"],
@@ -155,7 +161,15 @@ public enum ControlCommands {
             details: "Runs the same check as the Settings window's Start. A VM another tool runs is started "
                 + "through the start command saved for it. Refused when the host cannot take it, naming the "
                 + "reasons; a refused start changes nothing. Waits until the VM reports running.",
-            writes: true
+            writes: true,
+            errors: [
+                ControlErrorCode("notFound", .usage, "No manual VM has that name."),
+                ControlErrorCode("ambiguous", .usage, "More than one manual VM has that name."),
+                ControlErrorCode("capacity", .refused, "The host cannot take the VM; reasons names why."),
+                ControlErrorCode("inProgress", .refused, "The VM is already starting."),
+                ControlErrorCode("refused", .refused, "The VM could not be started."),
+                ControlErrorCode("cancelled", .refused, "The command stopped waiting before the start ran.")
+            ]
         ),
         ControlCommand(
             ["vm", "stop"],
@@ -164,7 +178,15 @@ public enum ControlCommands {
             details: "Runs the same request as the Settings window's Shut Down: the guest's own shutdown, or "
                 + "the stop command saved for a VM another tool runs. Never kills the VM. Ends with an error "
                 + "naming the VM when it is still running after the wait.",
-            writes: true
+            writes: true,
+            errors: [
+                ControlErrorCode("notFound", .usage, "No manual VM has that name."),
+                ControlErrorCode("ambiguous", .usage, "More than one manual VM has that name."),
+                ControlErrorCode("stillRunning", .refused, "The stop request was delivered but the VM is still running."),
+                ControlErrorCode("timedOut", .timedOut, "The stop command did not finish in time."),
+                ControlErrorCode("refused", .refused, "The VM refused to shut down."),
+                ControlErrorCode("cancelled", .refused, "The command stopped waiting before the stop ran.")
+            ]
         ),
         ControlCommand(
             ["history"],
@@ -264,14 +286,16 @@ public enum ControlCommands {
 
     public struct Schema: Encodable {
         public var `protocol` = ControlRequest.currentProtocol
-        public var commands = all
+        public var envelope = ControlSchemas.envelope
+        public var commands = all.map(ControlSchemas.documented)
         public var exits = ControlExit.allCases.map { ControlExitDescription(code: $0.rawValue, meaning: $0.meaning) }
+        public var transportErrors = ControlSchemas.transportErrors
 
         public init() {}
     }
 }
 
-public struct ControlExitDescription: Encodable {
+public struct ControlExitDescription: Encodable, Equatable, Sendable {
     var code: Int32
     var meaning: String
 }

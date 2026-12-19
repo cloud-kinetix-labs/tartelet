@@ -53,6 +53,10 @@ steps:
     run: scripts/build-app.sh "$CI_WORK/tartelet-build"
     timeout_minutes: 30
     tools: [xcode, swift, xcodegen]
+  - name: cli-harness
+    run: scripts/cli-harness.sh "$CI_WORK/tartelet-build"
+    timeout_minutes: 20
+    tools: [xcode, swift, xcodegen]
 
 # Workflow `run:` steps that are deliberately not part of the list. `parity` fails on any other workflow command,
 # and on a declaration whose workflow step no longer exists.

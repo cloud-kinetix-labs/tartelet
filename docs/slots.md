@@ -38,7 +38,7 @@ tartelet slots                          # the plan, what runs, and what is pendi
 | `slots cancel` | yes | The plan becomes what runs now. A VM already asked to shut down is left out |
 | `slots preset list` / `save NAME [--pool N] [--vm NAME]...` / `remove NAME` | list no, others yes | Presets. `save` with no flags saves the current plan |
 
-Every write takes `--dry-run`, which returns the would-be result and its steps and writes nothing. Plan writes also take `--wait S`. `tartelet schema` lists each command's result shape and error codes.
+Every write takes `--dry-run`, which returns the would-be result and its steps and writes nothing. Plan writes also take `--wait S`. `tartelet schema` lists each command's result schema, error schema and error codes.
 
 ### Waiting and exit codes
 

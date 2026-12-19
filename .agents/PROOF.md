@@ -75,7 +75,7 @@ GitHub PR workflows call `scripts/ci/run --only <step>`. `scripts/ci/steps.yml` 
 |---|---|---|
 | `.github/workflows/swiftlint.yml` | `SwiftLint` | `scripts/ci/run --only parity,ci-tests,swiftlint` |
 | `.github/workflows/tests.yml` | `PackageTests` | `scripts/ci/run --only package-tests` then `scripts/ci/run --only slots-check` |
-| `.github/workflows/tests.yml` | `SignedAppBuild` | `scripts/ci/run --only signed-app-build` |
+| `.github/workflows/tests.yml` | `SignedAppBuild` | `scripts/ci/run --only signed-app-build` then `scripts/ci/run --only cli-harness` |
 
 Parity itself:
 
@@ -111,7 +111,7 @@ Signed Release app (`scripts/build-app.sh "$CI_WORK/tartelet-build"`):
 scripts/ci/run --only signed-app-build
 ```
 
-That step runs `xcodegen generate`, builds ad-hoc signed Release `Tartelet.app` (`CODE_SIGN_IDENTITY=-`), checks the app and `Contents/Helpers/tartelet` are not coverage-instrumented, runs `codesign --verify --deep --strict` on the app and `codesign --verify --strict` on the helper, then runs `"$app/Contents/Helpers/tartelet" help`. The last line of a successful `scripts/build-app.sh` is the `.app` path. Direct equivalent:
+That step runs `xcodegen generate`, builds ad-hoc signed Release `Tartelet.app` (`CODE_SIGN_IDENTITY=-`), checks the app and `Contents/Helpers/tartelet` are not coverage-instrumented, runs `codesign --verify --deep --strict` on the app and `codesign --verify --strict` on the helper, then runs `"$app/Contents/Helpers/tartelet" help` and checks the JSON envelope. The last line of a successful `scripts/build-app.sh` is the `.app` path. Direct equivalent:
 
 ```sh
 scripts/build-app.sh "${TMPDIR:-/tmp}/tartelet-build"
@@ -297,7 +297,7 @@ Prove the contracts the code actually implements:
 | `Packages/Logging`, `Packages/FileSystem` | Compile via dependents and the signed app build. Add a temp-dir check if the PR changes on-disk log or path behavior. |
 | `scripts/`, `.github/workflows/` | `scripts/ci/run --only parity,ci-tests` plus the affected step. |
 | `swiftgen.yml`, `Localizable.strings`, asset catalogs | SwiftGen drift check. |
-| `project.yml`, `Tartelet/`, `TarteletCLI/` | `signed-app-build`, then helper `help` and, when CLI behavior changed, the playground commands above. |
+| `project.yml`, `Tartelet/`, `TarteletCLI/` | `signed-app-build`, `cli-harness`, then helper `help` and, when CLI behavior changed, the playground commands above. See `docs/cli-harness.md`. |
 | `docs/slots.md` | Re-run `slots-check` and confirm documented commands still match `ControlCommands`. |
 
 ### Cloud macOS cleanup and telemetry
@@ -371,6 +371,7 @@ A Tier 1 ad-hoc signed `Tartelet.app` does not prove Developer ID, notarization,
 | package-tests | `scripts/ci/run --only package-tests` |  |  |  |
 | slots-check | `scripts/ci/run --only slots-check` |  |  | passed counts vs 15 / 27 |
 | signed-app-build | `scripts/ci/run --only signed-app-build` |  |  | app path, codesign, `tartelet help` |
+| cli-harness | `scripts/ci/run --only cli-harness` |  |  | shipped helper, envelope, schema contracts |
 | swiftgen drift | `swiftgen` + `git diff --exit-code` |  |  | skip if swiftgen missing |
 | targeted |  |  |  |  |
 

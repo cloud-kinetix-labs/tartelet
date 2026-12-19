@@ -1,0 +1,328 @@
+import ControlData
+import ControlProtocol
+import Darwin
+import Foundation
+import VirtualMachineData
+import VirtualMachineDomain
+import XCTest
+
+/// The shipped `tartelet` binary, as a subprocess, against a control server on `TARTELET_CONTROL_SOCKET`.
+@MainActor
+final class CLIBinaryHarnessTests: XCTestCase {
+    private var rig: SlotRig?
+    private var harness: CLIBinaryHarness?
+
+    override func tearDown() async throws {
+        rig?.stopServer()
+        rig = nil
+        harness = nil
+        try await super.tearDown()
+    }
+
+    private func started() async throws -> (SlotRig, CLIBinaryHarness) {
+        let binary = try CLIBinaryHarness.requireBinary()
+        let rig = try await SlotRig()
+        rig.startServer()
+        self.rig = rig
+        let harness = CLIBinaryHarness(binary: binary, socketPath: rig.socket)
+        self.harness = harness
+        return (rig, harness)
+    }
+
+    private func run(
+        _ harness: CLIBinaryHarness, _ arguments: [String], file: StaticString = #filePath, line: UInt = #line
+    ) async throws -> CLIBinaryHarness.Reply {
+        let reply = try await harness.run(arguments)
+        CLIEnvelope.assertValid(reply, file: file, line: line)
+        return reply
+    }
+
+    func testSchemaSucceedsOfflineWhenNoAppIsRunningAndWhenTheSocketIsUnset() async throws {
+        let binary = try CLIBinaryHarness.requireBinary()
+        let missing = "/tmp/tt-cli-missing-\(UUID().uuidString.prefix(8)).sock"
+        let withMissing = CLIBinaryHarness(binary: binary, socketPath: missing)
+        let absent = try await withMissing.run(["schema"])
+        CLIEnvelope.assertValid(absent)
+        XCTAssertEqual(absent.exit, 0)
+        XCTAssertEqual(absent.json["ok"] as? Bool, true)
+
+        let unset = CLIBinaryHarness(binary: binary, socketPath: nil)
+        let offline = try await unset.run(["schema"], socketPath: .some(nil))
+        CLIEnvelope.assertValid(offline)
+        XCTAssertEqual(offline.exit, 0)
+        XCTAssertEqual(offline.json["ok"] as? Bool, true)
+    }
+
+    func testSchemaOutputIsByteIdenticalAcrossRuns() async throws {
+        let binary = try CLIBinaryHarness.requireBinary()
+        let harness = CLIBinaryHarness(binary: binary, socketPath: nil)
+        let first = try await harness.run(["schema"], socketPath: .some(nil))
+        let second = try await harness.run(["schema"], socketPath: .some(nil))
+        CLIEnvelope.assertValid(first)
+        CLIEnvelope.assertValid(second)
+        XCTAssertEqual(first.stdout, second.stdout, "schema JSON is stable across runs")
+        XCTAssertEqual(first.exit, 0)
+    }
+
+    func testSchemaListsEveryCommandWithMachineReadableContractsAndTheExitTable() async throws {
+        let binary = try CLIBinaryHarness.requireBinary()
+        let reply = try await CLIBinaryHarness(binary: binary).run(["schema"], socketPath: .some(nil))
+        CLIEnvelope.assertValid(reply)
+        XCTAssertEqual(reply.exit, 0)
+
+        let commands = try XCTUnwrap(reply.result["commands"] as? [[String: Any]])
+        let names = Set(commands.compactMap { ($0["words"] as? [String])?.joined(separator: " ") })
+        XCTAssertEqual(names, Self.listedCommands, "schema lists every existing command and no extras")
+
+        let byName = Dictionary(uniqueKeysWithValues: commands.compactMap { command -> (String, [String: Any])? in
+            guard let name = (command["words"] as? [String])?.joined(separator: " ") else {
+                return nil
+            }
+            return (name, command)
+        })
+        XCTAssertEqual(byName["vm start"]?["arguments"] as? [String], ["NAME"])
+        XCTAssertEqual(byName["vm stop"]?["arguments"] as? [String], ["NAME"])
+        let setFlags = (byName["slots set"]?["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        XCTAssertEqual(Set(setFlags), ["--pool", "--vm", "--dry-run", "--wait"])
+
+        for command in commands {
+            let name = (command["words"] as? [String])?.joined(separator: " ") ?? "?"
+            XCTAssertNotNil(command["words"] as? [String], name)
+            XCTAssertNotNil(command["arguments"] as? [String], name)
+            XCTAssertNotNil(command["flags"] as? [[String: Any]], name)
+            let resultSchema = try XCTUnwrap(command["resultSchema"] as? [String: Any], "\(name) has a result schema")
+            XCTAssertEqual(resultSchema["type"] as? String, "object", name)
+            XCTAssertFalse(
+                (resultSchema["description"] as? String ?? "").contains("No result schema is documented"),
+                "\(name) has a complete result schema"
+            )
+            let errorSchema = try XCTUnwrap(command["errorSchema"] as? [String: Any], "\(name) has an error schema")
+            XCTAssertEqual(errorSchema["type"] as? String, "object", name)
+            XCTAssertNotNil(command["errors"] as? [[String: Any]], name)
+        }
+
+        let exits = try XCTUnwrap(reply.result["exits"] as? [[String: Any]])
+        let codes = Set(exits.compactMap { $0["code"] as? Int })
+        for code in [0, 1, 2, 3, 69, 70, 75, 77] {
+            XCTAssertTrue(codes.contains(code), "exit table lists \(code)")
+        }
+        for exit in exits {
+            XCTAssertNotNil(exit["code"] as? Int)
+            XCTAssertFalse((exit["meaning"] as? String ?? "").isEmpty)
+        }
+        XCTAssertNotNil(reply.result["envelope"] as? [String: Any], "schema documents the reply envelope")
+    }
+
+    func testEveryExistingCommandAnswersWithOneEnvelopeWhoseExitMatchesTheProcess() async throws {
+        let (rig, harness) = try await started()
+        try await prepareWorld(rig)
+
+        let scenarios: [[String]] = [
+            ["status"],
+            ["capacity"],
+            ["vm", "list"],
+            ["vm", "start", "ci-mac"],
+            ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
+            ["vm", "stop", "ci-mac"],
+            ["history"],
+            ["version"],
+            ["schema"],
+            ["help"],
+            ["help", "status"],
+            ["slots"],
+            ["slots", "roles"],
+            ["slots", "role", "add", "qa-1", "--macos"],
+            ["slots", "preset", "list"],
+            ["slots", "preset", "save", "two-runners", "--pool", "2"],
+            ["slots", "set", "--pool", "2"],
+            ["slots", "switch", "pool", "off"],
+            ["slots", "drain", "--seats", "0"],
+            ["slots", "use", "two-runners"],
+            ["slots", "cancel"],
+            ["slots", "preset", "remove", "two-runners"],
+            ["slots", "role", "remove", "qa-1"],
+            ["not-a-command"],
+            ["status", "--verbose"]
+        ]
+        for arguments in scenarios {
+            _ = try await run(harness, arguments)
+        }
+
+        rig.stopServer()
+        for arguments in [["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"]] {
+            let reply = try await harness.run(arguments)
+            CLIEnvelope.assertValid(reply)
+            XCTAssertEqual(reply.exit, 69, arguments.joined(separator: " "))
+        }
+    }
+
+    func testDocumentedExitCodesEachHaveARealisticScenario() async throws {
+        let (rig, harness) = try await started()
+        try await prepareWorld(rig)
+
+        let success = try await run(harness, ["status"])
+        XCTAssertEqual(success.exit, 0)
+
+        rig.world.manualAdmission.refusal = [.memoryPressure(.critical)]
+        try await rig.world.manualMachines.addLauncher(.example("example-vm"))
+        rig.world.launcher.add(.example("example-vm"))
+        let refused = try await run(harness, ["vm", "start", "example-vm"])
+        XCTAssertEqual(refused.exit, 1)
+        XCTAssertEqual(refused.code, "capacity")
+        rig.world.manualAdmission.refusal = nil
+
+        let usage = try await run(harness, ["status", "--verbose"])
+        XCTAssertEqual(usage.exit, 2)
+        XCTAssertEqual(usage.code, "usage")
+
+        try await rig.standardSetup()
+        let pending = try await run(harness, ["slots", "use", "runner-plus-qa", "--wait", "1"])
+        XCTAssertEqual(pending.exit, 3)
+        XCTAssertEqual(pending.code, "stillPending")
+
+        rig.stopServer()
+        let missing = try await harness.run(["status"])
+        CLIEnvelope.assertValid(missing)
+        XCTAssertEqual(missing.exit, 69)
+        XCTAssertEqual(missing.code, "not-running")
+        rig.startServer()
+
+        try Data("not-json".utf8).write(to: rig.world.slotsFolder.appending(path: FileSlotStore.planFile))
+        let internalError = try await run(harness, ["slots"])
+        XCTAssertEqual(internalError.exit, 70)
+        XCTAssertEqual(internalError.code, "storeUnreadable")
+        try FileManager.default.removeItem(at: rig.world.slotsFolder.appending(path: FileSlotStore.planFile))
+
+        let silent = CLIHarnessServer(answerLimit: .seconds(30)) { _ in
+            try? await Task.sleep(for: .seconds(5))
+            return Data()
+        }
+        silent.start()
+        defer { silent.stop() }
+        var timed = CLIBinaryHarness(binary: harness.binary, socketPath: silent.path, timeout: 10)
+        timed.extraEnvironment["TARTELET_CONTROL_TIMEOUT"] = "1"
+        let timeout = try await timed.run(["status"])
+        CLIEnvelope.assertValid(timeout)
+        XCTAssertEqual(timeout.exit, 75)
+        XCTAssertEqual(timeout.code, "timed-out")
+
+        XCTAssertEqual(chmod(rig.socket, 0), 0)
+        defer { chmod(rig.socket, 0o600) }
+        let forbidden = try await harness.run(["status"])
+        CLIEnvelope.assertValid(forbidden)
+        XCTAssertEqual(forbidden.exit, 77)
+        XCTAssertEqual(forbidden.code, "forbidden")
+    }
+
+    func testRealRepliesMatchTheSchemasEveryCommandReports() async throws {
+        let (rig, harness) = try await started()
+        try await prepareWorld(rig)
+        try await rig.standardSetup()
+
+        let schemaReply = try await run(harness, ["schema"])
+        let commands = try XCTUnwrap(schemaReply.result["commands"] as? [[String: Any]])
+        let envelope = try XCTUnwrap(schemaReply.result["envelope"] as? [String: Any])
+        let byName = Dictionary(uniqueKeysWithValues: commands.compactMap { command -> (String, [String: Any])? in
+            guard let name = (command["words"] as? [String])?.joined(separator: " ") else {
+                return nil
+            }
+            return (name, command)
+        })
+
+        var sawSuccess: Set<String> = []
+        var sawError: Set<String> = []
+
+        func check(_ arguments: [String], command name: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+            let reply = try await run(harness, arguments, file: file, line: line)
+            ControlJSONSchemaCheck.assertValid(reply.json, schema: envelope, file: file, line: line)
+            let command = try XCTUnwrap(byName[name], name, file: file, line: line)
+            if reply.ok {
+                sawSuccess.insert(name)
+                let schema = try XCTUnwrap(command["resultSchema"] as? [String: Any], name, file: file, line: line)
+                let result = try XCTUnwrap(reply.json["result"], "\(name) success has result", file: file, line: line)
+                ControlJSONSchemaCheck.assertValid(result, schema: schema, file: file, line: line)
+            } else {
+                sawError.insert(name)
+                let schema = try XCTUnwrap(command["errorSchema"] as? [String: Any], name, file: file, line: line)
+                let error = try XCTUnwrap(reply.json["error"], "\(name) error has error", file: file, line: line)
+                ControlJSONSchemaCheck.assertValid(error, schema: schema, file: file, line: line)
+            }
+        }
+
+        for (arguments, name) in Self.schemaScenarios {
+            try await check(arguments, command: name)
+        }
+
+        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
+        rig.world.host.running.append(ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac"))
+        try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], command: "vm exec")
+        try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], command: "vm exec")
+
+        XCTAssertEqual(sawSuccess, Self.listedCommands, "every command produced a success reply")
+        XCTAssertEqual(sawError, Self.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
+    }
+
+    private static let schemaScenarios: [([String], String)] = [
+        (["status"], "status"),
+        (["status", "--verbose"], "status"),
+        (["capacity"], "capacity"),
+        (["capacity", "--linux", "99"], "capacity"),
+        (["vm", "list"], "vm list"),
+        (["vm", "list", "--nope"], "vm list"),
+        (["vm", "start", "ci-mac"], "vm start"),
+        (["vm", "start", "no-such-vm"], "vm start"),
+        (["vm", "stop", "ci-mac"], "vm stop"),
+        (["vm", "stop", "no-such-vm"], "vm stop"),
+        (["history"], "history"),
+        (["history", "--nope"], "history"),
+        (["version"], "version"),
+        (["version", "--nope"], "version"),
+        (["schema"], "schema"),
+        (["schema", "--nope"], "schema"),
+        (["help"], "help"),
+        (["help", "status"], "help"),
+        (["slots"], "slots"),
+        (["slots", "--nope"], "slots"),
+        (["slots", "roles"], "slots roles"),
+        (["slots", "roles", "--nope"], "slots roles"),
+        (["slots", "role", "add", "linux-1"], "slots role add"),
+        (["slots", "role", "add", "qa-1", "--macos"], "slots role add"),
+        (["slots", "role", "remove", "no-such"], "slots role remove"),
+        (["slots", "set", "--pool", "2"], "slots set"),
+        (["slots", "set"], "slots set"),
+        (["slots", "switch", "pool", "off"], "slots switch"),
+        (["slots", "switch", "pool", "pool"], "slots switch"),
+        (["slots", "drain"], "slots drain"),
+        (["slots", "drain", "--seats", "99"], "slots drain"),
+        (["slots", "use", "two-runners"], "slots use"),
+        (["slots", "use", "missing-preset"], "slots use"),
+        (["slots", "cancel"], "slots cancel"),
+        (["slots", "cancel", "--nope"], "slots cancel"),
+        (["slots", "preset", "list"], "slots preset list"),
+        (["slots", "preset", "list", "--nope"], "slots preset list"),
+        (["slots", "preset", "save", "again", "--pool", "1"], "slots preset save"),
+        (["slots", "preset", "save", "bad name"], "slots preset save"),
+        (["slots", "preset", "remove", "again"], "slots preset remove"),
+        (["slots", "preset", "remove", "missing"], "slots preset remove"),
+        (["slots", "role", "remove", "qa-1"], "slots role remove")
+    ]
+
+    /// Templates so capacity can admit, a stopped persistent copy, a launcher role VM, and a pool report.
+    private func prepareWorld(_ rig: SlotRig) async throws {
+        rig.world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
+        rig.world.settings[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
+        rig.world.host.otherGuests = [
+            RunningGuest(
+                vmDirectory: "process 1", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30), displayName: "Desk"
+            )
+        ]
+        try rig.report(applied: 0, running: 0)
+    }
+
+    private static let listedCommands: Set<String> = [
+        "status", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
+        "vm exec",
+        "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
+        "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove"
+    ]
+}

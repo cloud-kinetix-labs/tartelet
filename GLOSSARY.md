@@ -265,7 +265,7 @@ The app object that runs each forwarded command through the same pools, manual V
 _Avoid_: API server, handler
 
 **Schema**:
-The `tartelet schema` listing of commands, flags, result shapes, and error codes. In slots files, `schema` is also the JSON format version; a reader refuses a version it does not know.
+The `tartelet schema` listing of commands, flags, machine-readable result and error schemas, and error codes. In slots files, `schema` is also the JSON format version; a reader refuses a version it does not know.
 _Avoid_: API spec, OpenAPI
 _Not to be confused with_: **Generation**.
 
