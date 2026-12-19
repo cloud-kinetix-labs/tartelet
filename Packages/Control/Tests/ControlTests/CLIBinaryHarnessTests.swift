@@ -73,7 +73,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
         let commands = try XCTUnwrap(reply.result["commands"] as? [[String: Any]])
         let names = Set(commands.compactMap { ($0["words"] as? [String])?.joined(separator: " ") })
-        XCTAssertEqual(names, Self.listedCommands, "schema lists every existing command and no extras")
+        XCTAssertEqual(names, CLIBinaryHarnessCatalog.listedCommands, "schema lists every existing command and no extras")
 
         let byName = Dictionary(uniqueKeysWithValues: commands.compactMap { command -> (String, [String: Any])? in
             guard let name = (command["words"] as? [String])?.joined(separator: " ") else {
@@ -283,7 +283,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             }
         }
 
-        for (arguments, name) in Self.schemaScenarios {
+        for (arguments, name) in CLIBinaryHarnessCatalog.schemaScenarios {
             try await check(arguments, command: name)
         }
 
@@ -295,8 +295,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["images", "list"], command: "images list")
         try await check(["images", "list", "--nope"], command: "images list")
 
-        XCTAssertEqual(sawSuccess, Self.listedCommands, "every command produced a success reply")
-        XCTAssertEqual(sawError, Self.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
+        XCTAssertEqual(sawSuccess, CLIBinaryHarnessCatalog.listedCommands, "every command produced a success reply")
+        XCTAssertEqual(sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
 
         let current = try await run(harness, ["slots"])
         let generation = try XCTUnwrap((current.result["plan"] as? [String: Any])?["generation"] as? Int)
@@ -310,7 +310,23 @@ final class CLIBinaryHarnessTests: XCTestCase {
         XCTAssertEqual(conflict.error?["generation"] as? Int, generation)
     }
 
-    private static let schemaScenarios: [([String], String)] = [
+    /// Templates so capacity can admit, a stopped persistent copy, a launcher role VM, and a pool report.
+    private func prepareWorld(_ rig: SlotRig) async throws {
+        rig.world.configurePoolsReady()
+        rig.world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
+        rig.world.settings[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
+        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["desk"] = .stopped
+        rig.world.host.otherGuests = [
+            RunningGuest(
+                vmDirectory: "process 1", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30), displayName: "Desk"
+            )
+        ]
+        try rig.report(applied: 0, running: 0)
+    }
+}
+
+private enum CLIBinaryHarnessCatalog {
+    static let schemaScenarios: [([String], String)] = [
         (["status"], "status"),
         (["status", "--verbose"], "status"),
         (["pool", "start"], "pool start"),
@@ -375,21 +391,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         (["settings", "set", "linux.count", "99"], "settings set")
     ]
 
-    /// Templates so capacity can admit, a stopped persistent copy, a launcher role VM, and a pool report.
-    private func prepareWorld(_ rig: SlotRig) async throws {
-        rig.world.configurePoolsReady()
-        rig.world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
-        rig.world.settings[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
-        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["desk"] = .stopped
-        rig.world.host.otherGuests = [
-            RunningGuest(
-                vmDirectory: "process 1", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30), displayName: "Desk"
-            )
-        ]
-        try rig.report(applied: 0, running: 0)
-    }
-
-    private static let listedCommands: Set<String> = [
+    static let listedCommands: Set<String> = [
         "status", "pool start", "pool stop", "pool drain", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
         "vm exec", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher", "images list",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
