@@ -52,7 +52,8 @@ public extension ControlCommands {
             "unavailable", .refused, "The selected Tart library could not be read."
         )
         public static let deleteFailed = ControlErrorCode(
-            "deleteFailed", .refused, "Tart could not delete an orphaned runner clone; the error names the clone."
+            "deleteFailed", .refused,
+            "Tart could not delete an orphaned runner clone; the error names the clone and any clones that were deleted."
         )
         public static let storeUnreadable = ControlErrorCode(
             "storeUnreadable", .internalError, "The slots file that names roles could not be read."
@@ -161,7 +162,9 @@ public extension ControlCommands {
                 + "when no running or starting runner owns it. Templates, manual VMs, slots role VMs, launcher VMs, persistent copies, "
                 + "protected VMs, machines Tartelet did not create, and clones of a running or starting runner are never listed or deleted. "
                 + "`--dry-run` lists each orphan with its name, pool and reason, and deletes nothing. "
-                + "A later `vm prune` deletes exactly those clones. When nothing is orphaned the command succeeds and reports no changes.",
+                + "A later `vm prune` deletes exactly those clones and reports what was deleted. "
+                + "When a delete fails the error names that clone and lists any clones that were deleted. "
+                + "When nothing is orphaned the command succeeds and reports no changes.",
             writes: true, destructive: true,
             result: "{dryRun, orphans:[{name, pool, reason}], deleted:[{name, pool, reason}], failed:[{name, pool, reason, message}]}",
             errors: VMErrors.prune
