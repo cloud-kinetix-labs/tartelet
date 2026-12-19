@@ -23,6 +23,11 @@ public struct FleetLedger: Codable, Equatable, Sendable {
         )
     }
 
+    /// Forgets every host not named, with its jobs and hours.
+    public mutating func retainHosts(named names: Set<String>) {
+        hosts = hosts.filter { names.contains($0.key) }
+    }
+
     public mutating func markUnreachable(_ name: String) {
         if var stored = hosts[name] {
             stored.reachable = false

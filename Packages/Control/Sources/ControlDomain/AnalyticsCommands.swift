@@ -141,6 +141,7 @@ private extension AnalyticsCommands {
         case let .failure(other):
             return ControlJSON.failure(.internalError, code: "internal", message: "\(other)", app: app)
         case let .success(hosts):
+            await fleet.retainHosts(named: Set(hosts.map(\.name) + ["local"]))
             for host in hosts {
                 switch await fleetSource.fetchSnapshot(from: host) {
                 case let .snapshot(snapshot):

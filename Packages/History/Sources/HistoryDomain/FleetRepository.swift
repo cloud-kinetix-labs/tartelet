@@ -37,6 +37,15 @@ public final class FleetRepository {
         await persist()
     }
 
+    public func retainHosts(named names: Set<String>) async {
+        await load()
+        let before = ledger
+        ledger.retainHosts(named: names)
+        if ledger != before {
+            await persist()
+        }
+    }
+
     public func markUnreachable(_ name: String) async {
         await load()
         ledger.markUnreachable(name)
