@@ -141,8 +141,19 @@ private extension ControlServer {
             return .failed("\(socketPath) is longer than \(ControlSocket.maximumPathBytes) bytes")
         }
         guard bound == 0, listen(fd, 16) == 0 else {
-            let reason = String(cString: strerror(errno))
+            let code = errno
+            let reason = String(cString: strerror(code))
             close(fd)
+            if code == EADDRINUSE {
+                let probe = UnixSocket.make()
+                if probe >= 0 {
+                    let error = UnixSocket.connect(probe, to: socketPath)
+                    close(probe)
+                    if error == nil {
+                        return .anotherInstanceAnswers
+                    }
+                }
+            }
             return .failed(reason)
         }
         guard applyPermissions() else {

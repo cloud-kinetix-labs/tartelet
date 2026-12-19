@@ -122,6 +122,12 @@ public struct ControlAppInfo: Codable, Equatable, Sendable {
     }
 }
 
+/// Which process owns the control socket: the headless daemon, or the menu-bar app.
+public enum AnsweringProcess: String, Codable, Equatable, Sendable {
+    case daemon
+    case menuBar
+}
+
 public struct ControlFailure: Codable, Equatable, Sendable {
     public var code: String
     public var message: String
@@ -232,5 +238,12 @@ public enum ControlSocket {
     /// The socket of the app with this bundle identifier, in the Application Support folder it already owns.
     public static func path(bundleIdentifier: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
         home.appending(path: "Library/Application Support/\(bundleIdentifier)/\(fileName)").path(percentEncoded: false)
+    }
+
+    /// `TARTELET_CONTROL_SOCKET` when it is set, otherwise the app's default socket.
+    public static func resolvedPath(
+        bundleIdentifier: String, environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        environment[environmentKey].flatMap { $0.isEmpty ? nil : $0 } ?? path(bundleIdentifier: bundleIdentifier)
     }
 }

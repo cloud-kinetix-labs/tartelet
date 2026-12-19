@@ -17,7 +17,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await Composers.jobHistory.load()
             await Composers.resourceTelemetry.load()
             // After the load, so the first `tartelet history` reads the saved history rather than an empty one.
-            _ = Composers.controlServer.start()
+            switch Composers.controlServer.start() {
+            case .listening:
+                break
+            case .anotherInstanceAnswers:
+                FileHandle.standardError.write(Data("""
+                Tartelet is already running: another process owns the control socket. \
+                This copy will quit and leave it alone.
+
+                """.utf8))
+                exit(1)
+            case let .failed(reason):
+                FileHandle.standardError.write(Data("Tartelet could not open the control socket: \(reason)\n".utf8))
+                exit(1)
+            }
             Composers.telemetryRecorder.start()
         }
         Task { @MainActor in

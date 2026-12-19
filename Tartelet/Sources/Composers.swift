@@ -1,3 +1,4 @@
+import AppKit
 import ControlData
 import ControlDomain
 import ControlProtocol
@@ -19,6 +20,9 @@ import VirtualMachineData
 import VirtualMachineDomain
 
 enum Composers {
+    /// Set before `controlService` is first used. The menu-bar app leaves the default.
+    static var answeringProcess: AnsweringProcess = .menuBar
+
     static let settingsStore = AppStorageSettingsStore()
 
     static let hostSnapshots = TartHostSnapshotProvider(
@@ -170,7 +174,9 @@ enum Composers {
 
     /// The agent command's socket. Every command runs through the objects the Settings window and menu bar use.
     @MainActor static let controlServer = ControlServer(
-        socketPath: ControlSocket.path(bundleIdentifier: Bundle.main.bundleIdentifier ?? ControlSocket.defaultBundleIdentifier),
+        socketPath: ControlSocket.resolvedPath(
+            bundleIdentifier: Bundle.main.bundleIdentifier ?? ControlSocket.defaultBundleIdentifier
+        ),
         logger: logger(subsystem: "ControlServer"),
         readOnlyAccess: { uid in
             ControlAccess.isGranted(uid, names: ControlAccess.savedNames())
@@ -207,6 +213,12 @@ enum Composers {
         sshProbe: AppGuestSSHProbe(client: CitadelSSHClient(logger: logger(subsystem: "GuestSSH"))),
         slots: slotController,
         keepAwake: keepAwake,
+        answeringProcess: answeringProcess,
+        requestShutdown: {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                NSApp.terminate(nil)
+            }
+        },
         isEditorStarted: { editor.isStarted },
         eventLog: eventLog,
         auditLog: auditLog,
