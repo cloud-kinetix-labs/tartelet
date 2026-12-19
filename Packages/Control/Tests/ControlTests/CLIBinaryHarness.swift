@@ -78,10 +78,6 @@ struct CLIBinaryHarness {
         }
     }
 
-    func run(_ arguments: String..., socketPath: String?? = nil, environment: [String: String] = [:]) async throws -> Reply {
-        try await run(arguments, socketPath: socketPath, environment: environment)
-    }
-
     private static func launch(binary: URL, arguments: [String], environment: [String: String], timeout: TimeInterval) throws -> Reply {
         let process = Process()
         process.executableURL = binary

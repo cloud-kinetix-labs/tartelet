@@ -11,6 +11,7 @@ public final class ControlJSONSchema: Codable, Equatable, Sendable {
     public let `enum`: [String]?
     public let description: String?
     public let minimum: Int?
+    public let oneOf: [ControlJSONSchema]?
 
     public init(
         type: SchemaType? = nil,
@@ -20,7 +21,8 @@ public final class ControlJSONSchema: Codable, Equatable, Sendable {
         additionalProperties: AdditionalProperties? = nil,
         `enum`: [String]? = nil,
         description: String? = nil,
-        minimum: Int? = nil
+        minimum: Int? = nil,
+        oneOf: [ControlJSONSchema]? = nil
     ) {
         self.type = type
         self.properties = properties
@@ -30,12 +32,13 @@ public final class ControlJSONSchema: Codable, Equatable, Sendable {
         self.enum = `enum`
         self.description = description
         self.minimum = minimum
+        self.oneOf = oneOf
     }
 
     public static func == (lhs: ControlJSONSchema, rhs: ControlJSONSchema) -> Bool {
         lhs.type == rhs.type && lhs.properties == rhs.properties && lhs.required == rhs.required && lhs.items == rhs.items
             && lhs.additionalProperties == rhs.additionalProperties && lhs.enum == rhs.enum && lhs.description == rhs.description
-            && lhs.minimum == rhs.minimum
+            && lhs.minimum == rhs.minimum && lhs.oneOf == rhs.oneOf
     }
 
     public enum SchemaType: Codable, Equatable, Sendable {
@@ -142,8 +145,9 @@ extension ControlJSONSchema {
         required: ["version", "build", "pid"]
     )
 
-    static let envelope = object(
-        [
+    static let envelope = ControlJSONSchema(
+        type: .name("object"),
+        properties: [
             "ok": .bool(),
             "exit": .integer(description: "The process exit status."),
             "app": ControlJSONSchema(type: .union(["object", "null"]), properties: app.properties, required: app.required),
@@ -151,6 +155,27 @@ extension ControlJSONSchema {
             "error": .error
         ],
         required: ["ok", "exit", "app"],
-        description: "Every reply: ok true with result, or ok false with error, never both."
+        additionalProperties: .allowed(false),
+        description: "Every reply: ok true with result, or ok false with error, never both.",
+        oneOf: [
+            object(
+                [
+                    "ok": .bool(),
+                    "exit": .integer(),
+                    "app": ControlJSONSchema(type: .union(["object", "null"]), properties: app.properties, required: app.required),
+                    "result": .object([:], required: [], additional: .allowed(true))
+                ],
+                required: ["ok", "exit", "app", "result"]
+            ),
+            object(
+                [
+                    "ok": .bool(),
+                    "exit": .integer(),
+                    "app": ControlJSONSchema(type: .union(["object", "null"]), properties: app.properties, required: app.required),
+                    "error": .error
+                ],
+                required: ["ok", "exit", "app", "error"]
+            )
+        ]
     )
 }

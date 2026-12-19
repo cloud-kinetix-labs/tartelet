@@ -38,7 +38,7 @@ public struct ControlClient: Sendable {
     /// A request's standard input: nil when there is none to pass on, as for a terminal or an agent's socket.
     public var standardInput: @Sendable () throws -> Data? = ControlClient.pipedStandardInput
 
-    public init(socketPath: String, version: Version, timeout: Duration = .seconds(200)) {
+    public init(socketPath: String, version: Version, timeout: Duration = ControlClient.defaultTimeout) {
         self.socketPath = socketPath
         self.version = version
         self.timeout = timeout

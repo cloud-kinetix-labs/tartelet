@@ -17,41 +17,13 @@ enum ControlSchemas {
         var listed = command
         listed.resultSchema = result(for: command.name)
         listed.errorSchema = error
-        listed.errors = command.errors + extraErrors(for: command.name).filter { extra in
-            !command.errors.contains { $0.code == extra.code }
-        }
         return listed
     }
 
     static func result(for name: String) -> ControlJSONSchema {
-        results[name] ?? .object([:], required: [], additional: .allowed(true), description: "No result shape is documented for \(name).")
-    }
-
-    private static func extraErrors(for name: String) -> [ControlErrorCode] {
-        switch name {
-        case "capacity":
-            [ControlErrorCode("unavailable", .refused, "The host capacity reading could not be taken.")]
-        case "vm start":
-            [
-                ControlErrorCode("notFound", .usage, "No manual VM has that name."),
-                ControlErrorCode("ambiguous", .usage, "More than one manual VM has that name."),
-                ControlErrorCode("capacity", .refused, "The host cannot take the VM; reasons names why."),
-                ControlErrorCode("inProgress", .refused, "The VM is already starting."),
-                ControlErrorCode("refused", .refused, "The VM could not be started."),
-                ControlErrorCode("cancelled", .refused, "The command stopped waiting before the start ran.")
-            ]
-        case "vm stop":
-            [
-                ControlErrorCode("notFound", .usage, "No manual VM has that name."),
-                ControlErrorCode("ambiguous", .usage, "More than one manual VM has that name."),
-                ControlErrorCode("stillRunning", .refused, "The stop request was delivered but the VM is still running."),
-                ControlErrorCode("timedOut", .timedOut, "The stop command did not finish in time."),
-                ControlErrorCode("refused", .refused, "The VM refused to shut down."),
-                ControlErrorCode("cancelled", .refused, "The command stopped waiting before the stop ran.")
-            ]
-        default:
-            []
-        }
+        results[name] ?? .object(
+            [:], required: [], additional: .allowed(true), description: "No result schema is documented for \(name)."
+        )
     }
 
     private static let results: [String: ControlJSONSchema] = [
@@ -103,7 +75,26 @@ enum ControlSchemas {
         [
             "protocol": .integer(),
             "envelope": .object([:], required: [], additional: .allowed(true)),
-            "commands": .array(.object([:], required: [], additional: .allowed(true))),
+            "commands": .array(.object(
+                [
+                    "words": .array(.string()),
+                    "arguments": .array(.string()),
+                    "flags": .array(.object(
+                        ["name": .string(), "summary": .string()],
+                        required: ["name", "summary"],
+                        additional: .allowed(true)
+                    )),
+                    "summary": .string(),
+                    "resultSchema": .object([:], required: [], additional: .allowed(true)),
+                    "errorSchema": .object([:], required: [], additional: .allowed(true)),
+                    "errors": .array(.object(
+                        ["code": .string(), "exit": .integer(), "when": .string()],
+                        required: ["code", "exit", "when"]
+                    ))
+                ],
+                required: ["words", "arguments", "flags", "summary", "resultSchema", "errorSchema", "errors"],
+                additional: .allowed(true)
+            )),
             "exits": .array(.object(["code": .integer(), "meaning": .string()], required: ["code", "meaning"])),
             "transportErrors": .array(.object(
                 ["code": .string(), "exit": .integer(), "when": .string()],

@@ -72,10 +72,18 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
         let commands = try XCTUnwrap(reply.result["commands"] as? [[String: Any]])
         let names = Set(commands.compactMap { ($0["words"] as? [String])?.joined(separator: " ") })
-        for command in ControlCommands.all {
-            XCTAssertTrue(names.contains(command.name), "schema lists \(command.name)")
-        }
-        XCTAssertEqual(names.count, ControlCommands.all.count, "schema lists every command and no extras")
+        XCTAssertEqual(names, Self.listedCommands, "schema lists every existing command and no extras")
+
+        let byName = Dictionary(uniqueKeysWithValues: commands.compactMap { command -> (String, [String: Any])? in
+            guard let name = (command["words"] as? [String])?.joined(separator: " ") else {
+                return nil
+            }
+            return (name, command)
+        })
+        XCTAssertEqual(byName["vm start"]?["arguments"] as? [String], ["NAME"])
+        XCTAssertEqual(byName["vm stop"]?["arguments"] as? [String], ["NAME"])
+        let setFlags = (byName["slots set"]?["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        XCTAssertEqual(Set(setFlags), ["--pool", "--vm", "--dry-run", "--wait"])
 
         for command in commands {
             let name = (command["words"] as? [String])?.joined(separator: " ") ?? "?"
@@ -84,6 +92,10 @@ final class CLIBinaryHarnessTests: XCTestCase {
             XCTAssertNotNil(command["flags"] as? [[String: Any]], name)
             let resultSchema = try XCTUnwrap(command["resultSchema"] as? [String: Any], "\(name) has a result schema")
             XCTAssertEqual(resultSchema["type"] as? String, "object", name)
+            XCTAssertFalse(
+                (resultSchema["description"] as? String ?? "").contains("No result schema is documented"),
+                "\(name) has a complete result schema"
+            )
             let errorSchema = try XCTUnwrap(command["errorSchema"] as? [String: Any], "\(name) has an error schema")
             XCTAssertEqual(errorSchema["type"] as? String, "object", name)
             XCTAssertNotNil(command["errors"] as? [[String: Any]], name)
@@ -217,15 +229,20 @@ final class CLIBinaryHarnessTests: XCTestCase {
             return (name, command)
         })
 
+        var sawSuccess: Set<String> = []
+        var sawError: Set<String> = []
+
         func check(_ arguments: [String], command name: String, file: StaticString = #filePath, line: UInt = #line) async throws {
             let reply = try await run(harness, arguments, file: file, line: line)
             ControlJSONSchemaCheck.assertValid(reply.json, schema: envelope, file: file, line: line)
             let command = try XCTUnwrap(byName[name], name, file: file, line: line)
             if reply.ok {
+                sawSuccess.insert(name)
                 let schema = try XCTUnwrap(command["resultSchema"] as? [String: Any], name, file: file, line: line)
                 let result = try XCTUnwrap(reply.json["result"], "\(name) success has result", file: file, line: line)
                 ControlJSONSchemaCheck.assertValid(result, schema: schema, file: file, line: line)
             } else {
+                sawError.insert(name)
                 let schema = try XCTUnwrap(command["errorSchema"] as? [String: Any], name, file: file, line: line)
                 let error = try XCTUnwrap(reply.json["error"], "\(name) error has error", file: file, line: line)
                 ControlJSONSchemaCheck.assertValid(error, schema: schema, file: file, line: line)
@@ -240,6 +257,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
         rig.world.host.running.append(ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac"))
         try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], command: "vm exec")
         try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], command: "vm exec")
+
+        XCTAssertEqual(sawSuccess, Self.listedCommands, "every command produced a success reply")
+        XCTAssertEqual(sawError, Self.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
     }
 
     private static let schemaScenarios: [([String], String)] = [
@@ -262,7 +282,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
         (["help"], "help"),
         (["help", "status"], "help"),
         (["slots"], "slots"),
+        (["slots", "--nope"], "slots"),
         (["slots", "roles"], "slots roles"),
+        (["slots", "roles", "--nope"], "slots roles"),
         (["slots", "role", "add", "linux-1"], "slots role add"),
         (["slots", "role", "add", "qa-1", "--macos"], "slots role add"),
         (["slots", "role", "remove", "no-such"], "slots role remove"),
@@ -275,7 +297,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
         (["slots", "use", "two-runners"], "slots use"),
         (["slots", "use", "missing-preset"], "slots use"),
         (["slots", "cancel"], "slots cancel"),
+        (["slots", "cancel", "--nope"], "slots cancel"),
         (["slots", "preset", "list"], "slots preset list"),
+        (["slots", "preset", "list", "--nope"], "slots preset list"),
         (["slots", "preset", "save", "again", "--pool", "1"], "slots preset save"),
         (["slots", "preset", "save", "bad name"], "slots preset save"),
         (["slots", "preset", "remove", "again"], "slots preset remove"),
@@ -287,6 +311,18 @@ final class CLIBinaryHarnessTests: XCTestCase {
     private func prepareWorld(_ rig: SlotRig) async throws {
         rig.world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
         rig.world.settings[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
+        rig.world.host.otherGuests = [
+            RunningGuest(
+                vmDirectory: "process 1", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30), displayName: "Desk"
+            )
+        ]
         try rig.report(applied: 0, running: 0)
     }
+
+    private static let listedCommands: Set<String> = [
+        "status", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
+        "vm exec",
+        "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
+        "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove"
+    ]
 }

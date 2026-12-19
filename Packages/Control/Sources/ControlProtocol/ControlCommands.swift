@@ -143,7 +143,8 @@ public enum ControlCommands {
                 ControlFlag("--linux", value: "N", summary: "Judge N Linux guests instead of the saved count.")
             ],
             summary: "Whether the host fits the saved pool counts, or the counts given.",
-            details: "The same reading as the Settings estimate. It reserves, starts and saves nothing."
+            details: "The same reading as the Settings estimate. It reserves, starts and saves nothing.",
+            errors: [ControlErrorCode("unavailable", .refused, "The host capacity reading could not be taken.")]
         ),
         ControlCommand(
             ["vm", "list"],
@@ -160,7 +161,15 @@ public enum ControlCommands {
             details: "Runs the same check as the Settings window's Start. A VM another tool runs is started "
                 + "through the start command saved for it. Refused when the host cannot take it, naming the "
                 + "reasons; a refused start changes nothing. Waits until the VM reports running.",
-            writes: true
+            writes: true,
+            errors: [
+                ControlErrorCode("notFound", .usage, "No manual VM has that name."),
+                ControlErrorCode("ambiguous", .usage, "More than one manual VM has that name."),
+                ControlErrorCode("capacity", .refused, "The host cannot take the VM; reasons names why."),
+                ControlErrorCode("inProgress", .refused, "The VM is already starting."),
+                ControlErrorCode("refused", .refused, "The VM could not be started."),
+                ControlErrorCode("cancelled", .refused, "The command stopped waiting before the start ran.")
+            ]
         ),
         ControlCommand(
             ["vm", "stop"],
@@ -169,7 +178,15 @@ public enum ControlCommands {
             details: "Runs the same request as the Settings window's Shut Down: the guest's own shutdown, or "
                 + "the stop command saved for a VM another tool runs. Never kills the VM. Ends with an error "
                 + "naming the VM when it is still running after the wait.",
-            writes: true
+            writes: true,
+            errors: [
+                ControlErrorCode("notFound", .usage, "No manual VM has that name."),
+                ControlErrorCode("ambiguous", .usage, "More than one manual VM has that name."),
+                ControlErrorCode("stillRunning", .refused, "The stop request was delivered but the VM is still running."),
+                ControlErrorCode("timedOut", .timedOut, "The stop command did not finish in time."),
+                ControlErrorCode("refused", .refused, "The VM refused to shut down."),
+                ControlErrorCode("cancelled", .refused, "The command stopped waiting before the stop ran.")
+            ]
         ),
         ControlCommand(
             ["history"],

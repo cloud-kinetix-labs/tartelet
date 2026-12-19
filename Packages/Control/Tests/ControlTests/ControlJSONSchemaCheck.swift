@@ -17,10 +17,19 @@ enum ControlJSONSchemaCheck {
         }
         problems.append(contentsOf: objectProblems(value, schema: schema, path: path))
         problems.append(contentsOf: arrayProblems(value, schema: schema, path: path))
+        problems.append(contentsOf: oneOfProblems(value, schema: schema, path: path))
         if let minimum = schema["minimum"] as? Int, let number = intValue(value), number < minimum {
             problems.append("\(path): \(number) is less than minimum \(minimum)")
         }
         return problems
+    }
+
+    private static func oneOfProblems(_ value: Any, schema: [String: Any], path: String) -> [String] {
+        guard let branches = schema["oneOf"] as? [[String: Any]] else {
+            return []
+        }
+        let matched = branches.filter { failures(value, schema: $0, path: path).isEmpty }.count
+        return matched == 1 ? [] : ["\(path): matched \(matched) of \(branches.count) oneOf branches"]
     }
 
     private static func enumProblems(_ value: Any, schema: [String: Any], path: String) -> [String] {
