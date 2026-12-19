@@ -8,7 +8,7 @@ public struct ControlClientResult: Equatable, Sendable {
     public var stderr: String
 }
 
-/// The `tartelet` command: answers help, schema, version and completion itself and forwards everything else to the app.
+/// The `tartelet` command: answers help, schema, version, completion and mcp serve itself and forwards everything else to the app.
 /// It never parses a command's flags, so a newer command can still talk to an older app. `vm exec` is where a transport
 /// is needed anyway: its standard input travels with the request, and `--host` runs the command on another Mac.
 public struct ControlClient: Sendable {
@@ -86,6 +86,11 @@ public struct ControlClient: Sendable {
             return output(ControlJSON.line(ControlReply(app: nil, result: ControlCommands.Schema())))
         case ["version"], ["--version"]:
             return versions()
+        case let words where words.starts(with: ["mcp", "serve"]):
+            return failure(
+                .usage, code: "usage",
+                message: "mcp serve takes no arguments and speaks MCP on stdin and stdout. Usage: tartelet mcp serve"
+            )
         default:
             if argv.first == "completion" {
                 return completion(argv)

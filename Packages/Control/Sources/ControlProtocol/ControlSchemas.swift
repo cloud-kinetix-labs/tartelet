@@ -65,8 +65,16 @@ enum ControlSchemas {
         "settings set": settingsSet,
         "auth status": authStatus,
         "auth set": authChange,
-        "auth clear": authChange
+        "auth clear": authChange,
+        "mcp serve": mcpServe
     ]
+
+    static let mcpServe = ControlJSONSchema.object(
+        [:],
+        required: [],
+        additional: .allowed(true),
+        description: "mcp serve is CLI-only. It speaks MCP on stdin and stdout and does not return the CLI envelope."
+    )
 
     static let version = ControlJSONSchema.object(
         [
