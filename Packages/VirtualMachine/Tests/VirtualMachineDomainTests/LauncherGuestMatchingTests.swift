@@ -205,7 +205,7 @@ final class LauncherGuestMatchingTests: XCTestCase {
         try await world.machines.addLauncher(.example())
         await world.machines.refresh()
         let byLibrary = Dictionary(uniqueKeysWithValues: world.machines.hiddenByLauncher.map { ($0.id.library, $0) })
-        XCTAssertNil(byLibrary[qaLibrary]?.doubt, "the launcher's own guest")
+        XCTAssertNil(try XCTUnwrap(byLibrary[qaLibrary], "the launcher's own guest is listed as hidden").doubt)
         XCTAssertEqual(byLibrary[other]?.doubt, .otherLibrary(ownLibrary: qaLibrary))
         let note = try XCTUnwrap(byLibrary[other]?.note)
         XCTAssertTrue(note.contains(other) && note.contains("Its own guest runs in \(qaLibrary)"), note)
@@ -230,21 +230,59 @@ final class LauncherGuestMatchingTests: XCTestCase {
     func testADeclaredGuestNameIsNeverInDoubtWhileTheLauncherRuns() async throws {
         let world = LauncherWorld(status: "running (pid 1)")
         let other = "/Volumes/Other/tart-home"
-        world.host.libraries[other] = ["qa-disk": .stopped]
+        world.host.libraries[other] = ["qa-disk": .running]
         world.host.libraries["/Example/tart-home"] = [:]
+        world.host.running = [ManualMachineID(library: other, name: "qa-disk")]
+        await world.machines.refresh()
+        XCTAssertEqual(world.store.saved.references.count, 1, "saved while no launcher claimed it")
+        world.host.libraries[other] = ["qa-disk": .stopped]
         runningTartGuest(world, named: "qa-disk")
         try await world.machines.addLauncher(.example(guestName: "qa-disk"))
         await world.machines.refresh()
-        XCTAssertEqual(world.machines.hiddenByLauncher.compactMap(\.note), [], "the operator named the guest, so the claim is deliberate")
+        let byLibrary = Dictionary(uniqueKeysWithValues: world.machines.hiddenByLauncher.map { ($0.id.library, $0) })
+        XCTAssertNil(try XCTUnwrap(byLibrary[other], "the saved machine is left off the list").doubt, "the operator named the guest: deliberate")
+        XCTAssertNil(try XCTUnwrap(byLibrary[qaLibrary]).doubt)
+    }
+
+    func testAStoppedLauncherWithItsOwnStoppedSavedMachineIsNotNamedForever() async throws {
+        let world = LauncherWorld(status: "stopped")
+        runningTartGuest(world, named: "example-vm")
+        await world.machines.refresh()
+        world.host.running = []
+        world.host.libraries[qaLibrary] = ["example-vm": .stopped]
+        try await world.machines.addLauncher(.example())
+        await world.machines.refresh()
+        XCTAssertEqual(world.machines.hiddenByLauncher.map(\.id.name), ["example-vm"], "left off the list")
+        XCTAssertEqual(world.machines.hiddenByLauncher.compactMap(\.note), [], "nothing runs, so there is nothing to doubt")
+    }
+
+    func testTwoSpellingsOfOneLibraryAreNotTwoLibraries() async throws {
+        let world = LauncherWorld(status: "running (pid 1)")
+        let alias = "/Volumes/Lab-alias/tart-home"
+        world.host.libraryIdentities = [qaLibrary: "same", alias: "same"]
+        world.host.libraries[alias] = ["example-vm": .stopped]
+        world.host.libraries[qaLibrary] = ["example-vm": .running]
+        world.host.libraries["/Example/tart-home"] = [:]
+        world.host.running = [ManualMachineID(library: alias, name: "example-vm")]
+        await world.machines.refresh()
+        world.host.running = [ManualMachineID(library: qaLibrary, name: "example-vm")]
+        try await world.machines.addLauncher(.example())
+        await world.machines.refresh()
+        XCTAssertEqual(world.machines.hiddenByLauncher.map(\.id.library).count, 2, "the guest and its saved alias are both left off")
+        XCTAssertEqual(world.machines.hiddenByLauncher.compactMap(\.note), [], "one folder under two spellings is one library")
     }
 
     func testTheDoubtRulesAsAPureFunction() {
         let own = ManualMachineID(library: "/a", name: "vm")
         let elsewhere = ManualMachineID(library: "/b", name: "vm")
         let launcher = LauncherMachine.example("vm")
-        func find(_ state: ManualMachineState, guests: [ManualMachineID] = [own], refs: [ManualMachineID] = [], l: LauncherMachine = launcher) -> [HiddenMachine.Doubt?] {
+        func find(
+            _ state: ManualMachineState, guests: [ManualMachineID] = [own], refs: [ManualMachineID] = [], running: Bool = false,
+            l: LauncherMachine = launcher, same: @escaping (String, String) -> Bool = { $0 == $1 }
+        ) -> [HiddenMachine.Doubt?] {
             HiddenMachine.find(
-                runningGuests: guests, references: refs.map { (id: $0, isRunning: false) }, launchers: [l], states: [l.id: state]
+                runningGuests: guests, references: refs.map { (id: $0, isRunning: running) }, launchers: [l], states: [l.id: state],
+                isSameLibrary: same
             ).map(\.doubt)
         }
         XCTAssertEqual(find(.running), [nil], "the normal case")
@@ -255,6 +293,19 @@ final class LauncherGuestMatchingTests: XCTestCase {
         XCTAssertEqual(find(.running, refs: [elsewhere]), [nil, .otherLibrary(ownLibrary: "/a")])
         XCTAssertEqual(find(.running, refs: [elsewhere], l: .example("vm", guestName: "vm")), [nil, nil], "a declared guest name is deliberate")
         XCTAssertEqual(find(.running, guests: []), [], "nothing hidden, nothing to say")
+        XCTAssertEqual(find(.stopped, guests: [], refs: [own], running: true), [.launcherNotRunning(launcherState: "stopped")], "a saved machine that runs counts")
+        XCTAssertEqual(find(.stopped, guests: [], refs: [own]), [nil], "a stopped launcher and a stopped saved machine: nothing to doubt")
+        XCTAssertEqual(
+            find(.running, guests: [own], refs: [ManualMachineID(library: "/a-alias", name: "vm")], same: { $0.hasPrefix("/a") && $1.hasPrefix("/a") }),
+            [nil, nil], "two spellings of one folder are one library"
+        )
+        let sibling = LauncherMachine.example("sibling", guestName: "vm")
+        let both = HiddenMachine.find(
+            runningGuests: [own], references: [], launchers: [sibling, launcher],
+            states: [sibling.id: .stopped, launcher.id: .running]
+        )
+        XCTAssertEqual(both.map(\.launcher), ["vm"], "the launcher that runs settles a name two launchers claim")
+        XCTAssertEqual(both.map(\.doubt), [nil])
     }
 
     func testASetGuestNameLetsAnUnrelatedMachineOfTheLaunchersNameBeListed() async throws {

@@ -421,7 +421,11 @@ extension ManualMachines {
         await settleLauncherClaims(launcherStates)
         hiddenByLauncher = HiddenMachine.find(
             runningGuests: claimedGuests, references: hiddenReferences, launchers: launchers,
-            states: Dictionary(uniqueKeysWithValues: launchers.map { ($0.id, transitions[$0.id] ?? launcherStates[$0.id] ?? .unknown("not read yet")) })
+            states: Dictionary(
+                launchers.map { ($0.id, transitions[$0.id] ?? launcherStates[$0.id] ?? .unknown("not read yet")) },
+                uniquingKeysWith: { first, _ in first }
+            ),
+            isSameLibrary: { [self] in isSameLibrary($0, $1) }
         )
         for launcher in launchers {
             let state = transitions[launcher.id] ?? launcherStates[launcher.id] ?? .unknown("not read yet")

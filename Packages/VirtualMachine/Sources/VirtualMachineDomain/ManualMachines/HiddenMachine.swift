@@ -31,31 +31,42 @@ public struct HiddenMachine: Equatable, Sendable {
         case let .launcherNotRunning(state):
             return "\(shown) The machine runs, but \(launcher) reports \(state), so it may not be \(launcher)'s. \(remedy)"
         case let .otherLibrary(ownLibrary):
-            let own = ownLibrary.map { "Its own guest runs in \($0)" } ?? "No running guest of \(launcher) was found to compare with"
+            let own = ownLibrary.map { "Its own guest runs in \($0)" } ?? "No single running machine of that name is known to be \(launcher)'s own"
             return "\(shown) \(own), so this one may not be \(launcher)'s. \(remedy)"
         }
     }
 
     /// Which of the machines a launcher claims leave the operator in doubt. Pure: the guests that run now, the saved
-    /// references to such machines with whether each runs, the launchers, and what each launcher's status says.
+    /// references to such machines with whether each runs, the launchers, what each launcher's status says, and whether
+    /// two library paths are one folder.
     static func find(
         runningGuests: [ManualMachineID], references: [(id: ManualMachineID, isRunning: Bool)],
-        launchers: [LauncherMachine], states: [ManualMachineID: ManualMachineState]
+        launchers: [LauncherMachine], states: [ManualMachineID: ManualMachineState],
+        isSameLibrary: (String, String) -> Bool = { $0 == $1 }
     ) -> [HiddenMachine] {
         let running = Set(runningGuests + references.filter(\.isRunning).map(\.id))
+        func runs(_ launcher: LauncherMachine) -> Bool {
+            let state = states[launcher.id] ?? .unknown("not read yet")
+            return state == .running || state == .starting || state == .stopping
+        }
         return Set(runningGuests + references.map(\.id)).sorted().compactMap { id in
-            guard let launcher = launchers.first(where: { $0.tartGuestName == id.name }) else {
+            // Two launchers can claim one name; the one that runs is the one that settles it.
+            let claiming = launchers.filter { $0.tartGuestName == id.name }
+            guard let launcher = claiming.first(where: runs) ?? claiming.first else {
                 return nil
             }
-            let state = states[launcher.id] ?? .unknown("not read yet")
-            let launcherRuns = state == .running || state == .starting || state == .stopping
-            let ownLibraries = Set(running.filter { $0.name == launcher.tartGuestName }.map(\.library))
+            let launcherRuns = runs(launcher)
+            var ownLibraries: [String] = []
+            for library in running.filter({ $0.name == launcher.tartGuestName }).map(\.library).sorted()
+            where !ownLibraries.contains(where: { isSameLibrary($0, library) }) {
+                ownLibraries.append(library)
+            }
             let ownLibrary = launcherRuns && ownLibraries.count == 1 ? ownLibraries.first : nil
             let named = launcher.guestName.map { !$0.isEmpty } ?? false
             let doubt: Doubt?
             if running.contains(id) && !launcherRuns {
-                doubt = .launcherNotRunning(launcherState: Self.describe(state))
-            } else if !named && id.library != ownLibrary {
+                doubt = .launcherNotRunning(launcherState: Self.describe(states[launcher.id] ?? .unknown("not read yet")))
+            } else if launcherRuns && !named && !(ownLibrary.map { isSameLibrary($0, id.library) } ?? false) {
                 doubt = .otherLibrary(ownLibrary: ownLibrary)
             } else {
                 doubt = nil

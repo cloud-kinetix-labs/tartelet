@@ -153,22 +153,29 @@ final class SlotCommandScenarioTests: XCTestCase {
     func testTheVMListShapeInTheSchemaNamesEveryKeyOfTheReply() async throws {
         let rig = try await started()
         runQAGuestAsTartMachine(rig)
+        rig.world.host.otherGuests = [RunningGuest(vmDirectory: "process 1", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30), displayName: "Desk")]
         let schema = try await rig.run("schema")
         let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
         let shape = try XCTUnwrap(commands.first { $0["words"] as? [String] == ["vm", "list"] }?["result"] as? String)
+        let words = Set(shape.split { !$0.isLetter && !$0.isNumber }.map(String.init))
         let reply = try await rig.run("vm", "list")
-        for key in reply.result.keys {
-            XCTAssertTrue(shape.contains(key), "vm list's result has \(key), which the schema does not name")
+        func check(_ keys: some Sequence<String>, _ what: String) {
+            for key in keys {
+                XCTAssertTrue(words.contains(key), "\(what) has \(key), which the schema's shape does not name")
+            }
         }
+        check(reply.result.keys, "vm list's result")
         let machines = try XCTUnwrap(reply.result["machines"] as? [[String: Any]])
-        for key in Set(machines.flatMap(\.keys)) {
-            XCTAssertTrue(shape.contains(key), "a machine has \(key), which the schema does not name")
-        }
+        check(Set(machines.flatMap(\.keys)), "a machine")
+        check(Set(machines.compactMap { $0["spec"] as? [String: Any] }.flatMap(\.keys)), "a machine's spec")
+        check(Set(machines.compactMap { $0["unavailable"] as? [String: Any] }.flatMap(\.keys)), "a machine's unavailable")
+        check(Set(machines.compactMap { $0["available"] as? [String] }.flatMap { $0 }), "a machine's available")
+        let guests = try XCTUnwrap(reply.result["otherGuests"] as? [[String: Any]])
+        XCTAssertFalse(guests.isEmpty, "this reply must carry another guest for the check to mean anything")
+        check(Set(guests.flatMap(\.keys)), "another guest")
         let hidden = try XCTUnwrap(reply.result["hiddenByLauncher"] as? [[String: Any]])
         XCTAssertFalse(hidden.isEmpty, "this reply must carry a hidden machine for the check to mean anything")
-        for key in Set(hidden.flatMap(\.keys)) {
-            XCTAssertTrue(shape.contains(key), "a hidden machine has \(key), which the schema does not name")
-        }
+        check(Set(hidden.flatMap(\.keys)), "a hidden machine")
     }
 
     func testRoleAddReportsTheVMsRealStateInTheReplyAndTheDryRun() async throws {
