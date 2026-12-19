@@ -156,6 +156,12 @@ final class ControlServiceTests: XCTestCase {
 
         XCTAssertEqual(world.manualStore.saves, 0, "only vm list may save the manual list")
         XCTAssertEqual(world.host.libraryReads, 0, "no other read runs tart against a library")
+
+        world.host.libraries = [world.selectedLibrary: [:], qa: ["qa-desk": .running]]
+        let images = await world.service.handle(ControlRequest(argv: ["images", "list"]))
+        XCTAssertNotNil(try JSONSerialization.jsonObject(with: images))
+        XCTAssertEqual(world.manualStore.saves, 0, "images list does not add machines to the manual VM list")
+        XCTAssertGreaterThan(world.host.libraryReads, 0, "images list reads the libraries Tartelet already knows")
         XCTAssertEqual(world.historyStore.saves, 0)
         XCTAssertEqual(world.historyClient.calls, 0, "history never imports from GitHub")
         XCTAssertEqual(settingsBefore.map { String(describing: world.defaults.object(forKey: $0)) }, valuesBefore)

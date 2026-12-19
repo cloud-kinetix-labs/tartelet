@@ -219,7 +219,14 @@ extension NSRunningApplication: TartWindowApplication {}
 extension TartManualMachineHost {
     /// The Tart of this host: the fixture's path, or else the first installed one that answers.
     func locateTart() throws -> String {
-        try tartPath ?? TartLocator(shell: shell).locate()
+        if let tartPath {
+            return tartPath
+        }
+        do {
+            return try TartLocator(shell: shell).locate()
+        } catch {
+            throw ManualMachineError.tartMissing
+        }
     }
 }
 

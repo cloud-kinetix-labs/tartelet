@@ -4,7 +4,7 @@ Later tickets prove new `tartelet` commands by running the shipped helper, not b
 
 ## What it runs
 
-`scripts/cli-harness.sh` builds `Tartelet.app` when needed and runs `CLIBinaryHarnessTests`, `CLIBinaryHarnessSlotsGenerationTests`, `SettingsCLIBinaryHarnessTests`, `CLIBinaryHarnessPoolTests`, and `AuthCLIBinaryHarnessTests` in `Packages/Control`. Those tests:
+`scripts/cli-harness.sh` builds `Tartelet.app` when needed and runs `CLIBinaryHarnessTests`, `CLIBinaryHarnessSlotsGenerationTests`, `SettingsCLIBinaryHarnessTests`, `CLIBinaryHarnessPoolTests`, `CLIBinaryHarnessImagesTests`, and `AuthCLIBinaryHarnessTests` in `Packages/Control`. Those tests:
 
 1. Take the helper at `TARTELET_CLI` (`Tartelet.app/Contents/Helpers/tartelet`).
 2. Serve a `ControlServer` on a short `/tmp` Unix socket, with the same fakes `SlotRig` uses for Tart, VMs and the Keychain.
@@ -33,7 +33,7 @@ TARTELET=/tmp/tartelet-build/Build/Products/Release/Tartelet.app/Contents/Helper
 TARTELET_CONTROL_SOCKET=/tmp/tt-cli.sock "$TARTELET" status
 ```
 
-Add scenarios to `CLIBinaryHarnessTests`, `CLIBinaryHarnessSlotsGenerationTests`, `SettingsCLIBinaryHarnessTests`, `CLIBinaryHarnessPoolTests`, `AuthCLIBinaryHarnessTests`, or a new test class that uses `CLIBinaryHarness`. Keep the socket path under `ControlSocket.maximumPathBytes` (103). Point `TARTELET_CLI` at the helper you built. If you add a test class, name it in the `--filter` of `scripts/cli-harness.sh` and raise the minimum passed count.
+Add scenarios to `CLIBinaryHarnessTests`, `CLIBinaryHarnessSlotsGenerationTests`, `SettingsCLIBinaryHarnessTests`, `CLIBinaryHarnessPoolTests`, `CLIBinaryHarnessImagesTests`, `AuthCLIBinaryHarnessTests`, or a new test class that uses `CLIBinaryHarness`. Keep the socket path under `ControlSocket.maximumPathBytes` (103). Point `TARTELET_CLI` at the helper you built. If you add a test class, name it in the `--filter` of `scripts/cli-harness.sh` and raise the minimum passed count.
 
 A new command belongs in `ControlCommands.all`. Give it a `resultSchema` and an `errorSchema` in `ControlSchemas`, list its error codes, and add a harness scenario that checks a real success reply and a real error reply against those schemas.
 

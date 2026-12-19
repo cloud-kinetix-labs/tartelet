@@ -164,6 +164,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["slots", "role", "remove", "qa-1"],
             ["settings", "get"],
             ["settings", "set", "cpuOvercommit", "2"],
+            ["images", "list"],
             ["auth", "status"],
             ["auth", "clear", "linux.sshPassword"],
             ["not-a-command"],
@@ -176,7 +177,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         rig.stopServer()
         for arguments in [
             ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
-            ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"],
+            ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
             ["auth", "status"], ["auth", "clear", "gitHub.appID"]
         ] {
             let reply = try await harness.run(arguments)
@@ -287,6 +288,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], command: "vm exec")
         try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], command: "vm exec")
 
+        try await check(["images", "list"], command: "images list")
+        try await check(["images", "list", "--nope"], command: "images list")
+
         let authSet = try await harness.run(["auth", "set", "linux.sshUsername", "--stdin"], stdin: Data("runner\n".utf8))
         CLIEnvelope.assertValid(authSet)
         ControlJSONSchemaCheck.assertValid(authSet.json, schema: envelope)
@@ -386,7 +390,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
     private static let listedCommands: Set<String> = [
         "status", "pool start", "pool stop", "pool drain", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
-        "vm exec",
+        "vm exec", "images list",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
         "settings get", "settings set",
