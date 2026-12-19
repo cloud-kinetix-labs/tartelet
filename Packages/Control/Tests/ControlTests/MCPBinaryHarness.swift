@@ -29,6 +29,9 @@ final class MCPBinaryHarness: @unchecked Sendable {
     var timeout: TimeInterval = 30
 
     private var process: Process?
+    private var stdinPipe: Pipe?
+    private var stdoutPipe: Pipe?
+    private var stderrPipe: Pipe?
     private var stdin: FileHandle?
     private var stdout: FileHandle?
     private var stderr: FileHandle?
@@ -72,8 +75,16 @@ final class MCPBinaryHarness: @unchecked Sendable {
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
         try process.run()
+        // The child owns the opposite ends. Leaving them open in this process keeps
+        // `mcp serve` from seeing stdin EOF and can stall `stop()`.
+        try stdinPipe.fileHandleForReading.close()
+        try stdoutPipe.fileHandleForWriting.close()
+        try stderrPipe.fileHandleForWriting.close()
 
         self.process = process
+        self.stdinPipe = stdinPipe
+        self.stdoutPipe = stdoutPipe
+        self.stderrPipe = stderrPipe
         stdin = stdinPipe.fileHandleForWriting
         stdout = stdoutPipe.fileHandleForReading
         stderr = stderrPipe.fileHandleForReading
@@ -109,6 +120,9 @@ final class MCPBinaryHarness: @unchecked Sendable {
         stderr?.closeFile()
         stdout = nil
         stderr = nil
+        stdinPipe = nil
+        stdoutPipe = nil
+        stderrPipe = nil
     }
 
     /// Poll `isRunning`. `waitUntilExit` can block on the main actor after the child has exited.

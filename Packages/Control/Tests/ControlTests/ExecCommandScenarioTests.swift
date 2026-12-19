@@ -64,7 +64,10 @@ final class ExecCommandScenarioTests: XCTestCase {
         )
         XCTAssertTrue((exec["result"] as? String)?.hasPrefix("{vm, exitCode, stdout, stderr") == true)
         let listed = Set(try XCTUnwrap(exec["errors"] as? [[String: Any]]).compactMap { $0["code"] as? String })
-        let raised = Set(GuestCommandError.Code.allCases.map(\.rawValue) + ["stdinTooLarge", "stdinTimeout", "unknownHost", "hostsFile", "unreachableHost"])
+        let raised = Set(
+            GuestCommandError.Code.allCases.map(\.rawValue)
+                + ["stdinTooLarge", "stdinTimeout", "unknownHost", "hostsFile", "unreachableHost", "readOnly"]
+        )
         XCTAssertEqual(listed, raised, "the schema lists exactly the codes the app and the command raise")
         XCTAssertTrue(listed.allSatisfy { !$0.contains("-") && $0.first?.isLowercase == true }, "codes are camelCase like the others")
         let exits = try XCTUnwrap(schema.result["exits"] as? [[String: Any]])

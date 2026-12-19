@@ -158,6 +158,12 @@ enum Composers {
             bundleIdentifier: Bundle.main.bundleIdentifier ?? ControlSocket.defaultBundleIdentifier
         ),
         logger: logger(subsystem: "ControlServer"),
+        readOnlyAccess: { uid in
+            ControlAccess.isGranted(uid, names: ControlAccess.savedNames())
+        },
+        sharesSocket: {
+            !ControlAccess.names(in: ControlAccess.savedNames()).isEmpty
+        },
         stream: { request, write in await controlService.stream(request, write: write) },
         handle: { request in await controlService.handle(request) }
     )

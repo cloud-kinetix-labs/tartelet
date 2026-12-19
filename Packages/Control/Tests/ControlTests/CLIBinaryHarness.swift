@@ -161,12 +161,14 @@ final class CLIHarnessServer {
         requestTimeout: Duration = .seconds(5),
         answerLimit: Duration = .seconds(600),
         peerUID: @escaping @Sendable (Int32) -> uid_t? = ControlServer.peerUID,
+        readOnlyAccess: @escaping @Sendable (uid_t) -> Bool = { _ in false },
+        sharesSocket: @escaping @Sendable () -> Bool = { false },
         handle: @escaping ControlServer.Handler
     ) {
         self.path = path
         server = ControlServer(
             socketPath: path, logger: SilentLogger(), requestTimeout: requestTimeout, answerLimit: answerLimit,
-            peerUID: peerUID, handle: handle
+            peerUID: peerUID, readOnlyAccess: readOnlyAccess, sharesSocket: sharesSocket, handle: handle
         )
     }
 

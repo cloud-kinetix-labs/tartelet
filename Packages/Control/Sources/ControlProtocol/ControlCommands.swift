@@ -349,6 +349,7 @@ public enum ControlCommands {
             "tartelet asks the running Tartelet process, over a private socket. `daemon start` launches the headless daemon; "
                 + "every other command never launches the menu-bar app.",
             "Only commands marked as writes in `schema` change anything.",
+            "control.readOnlyUsers grants named local users read-only access; their writes exit 77.",
             "",
             "Usage: tartelet <command> [flags]",
             "",

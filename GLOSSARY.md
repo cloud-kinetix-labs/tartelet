@@ -248,7 +248,7 @@ _Avoid_: wizard, optimizer
 ## Control plane
 
 **Control Socket**:
-The Unix socket the running Tartelet process listens on, `control.sock` in its Application Support folder. `TARTELET_CONTROL_SOCKET` overrides the path. Only the user the process runs as may connect. The **Daemon** and the menu-bar app never own it at the same time.
+The Unix socket the running Tartelet process listens on, `control.sock` in its Application Support folder. `TARTELET_CONTROL_SOCKET` overrides the path. The user the process runs as may connect and write. `control.readOnlyUsers` grants named local users read-only access; every write from those callers is refused. The **Daemon** and the menu-bar app never own it at the same time.
 _Avoid_: IPC port, RPC endpoint, HTTP API
 
 **Control Protocol**:
