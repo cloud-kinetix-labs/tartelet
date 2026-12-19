@@ -245,6 +245,10 @@ _Avoid_: allocation, capacity plan
 The Settings flow that replays history, shows a suggestion, checks that the proposed mix fits, and saves only when the operator confirms.
 _Avoid_: wizard, optimizer
 
+**Resource Telemetry**:
+Continuous samples of host and runner-VM CPU, memory, swap, disk I/O and network I/O, kept beside **Job History** for 28 days. `tartelet analytics job` and `tartelet analytics host` read those samples and change nothing. A metric that could not be read is unavailable, never zero.
+_Avoid_: metrics dump, APM, profiler
+
 ## Control plane
 
 **Control Socket**:

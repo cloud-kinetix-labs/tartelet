@@ -240,7 +240,8 @@ public enum ControlCommands {
                 + "CLI-only: success prints the script, not the JSON envelope, so it is not an MCP tool.",
             answeredLocally: true, cliOnly: true
         )
-    ] + pool + exec + guest + vmManagement + slots + settings + auth + mcp + events + logs + historyImport + allocation + audit
+    ] + pool + exec + guest + vmManagement + slots + settings + auth + mcp + events + logs + historyImport + allocation
+        + analytics + audit
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
