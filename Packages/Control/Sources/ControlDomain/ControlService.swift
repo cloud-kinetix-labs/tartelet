@@ -109,14 +109,7 @@ public final class ControlService<Store: SettingsStore> {
         case ["events"]:
             return ControlJSON.failure(.usage, code: "usage", message: "events is a stream; the control server writes NDJSON.", app: app)
         case let words where words.first == "pool":
-            let reply = await PoolCommands(
-                app: app, settingsStore: settingsStore, pools: pools, readCapacity: readCapacity,
-                sshCredentialsStores: sshCredentialsStores, gitHubCredentialsStore: gitHubCredentialsStore,
-                maximumCounts: maximumCounts
-            ).handle(invocation)
-            emitPool(invocation, reply: reply)
-            recordPoolIntent(invocation, reply: reply)
-            return trackPool(reply)
+            return await pool(invocation)
         case ["capacity"]:
             return await capacity(invocation.counts)
         case ["images", "list"]:
@@ -369,6 +362,17 @@ private extension ControlService {
             },
             capacity: { await self.capacity([:]) }
         )
+    }
+
+    private func pool(_ invocation: ControlInvocation) async -> Data {
+        let reply = await PoolCommands(
+            app: app, settingsStore: settingsStore, pools: pools, readCapacity: readCapacity,
+            sshCredentialsStores: sshCredentialsStores, gitHubCredentialsStore: gitHubCredentialsStore,
+            maximumCounts: maximumCounts
+        ).handle(invocation)
+        emitPool(invocation, reply: reply)
+        recordPoolIntent(invocation, reply: reply)
+        return trackPool(reply)
     }
 
     func recordPoolIntent(_ invocation: ControlInvocation, reply: Data) {
