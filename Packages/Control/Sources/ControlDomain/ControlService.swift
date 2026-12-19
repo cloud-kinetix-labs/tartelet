@@ -551,7 +551,15 @@ private extension ControlService {
     }
 
     func observeSlots(emitChanges: Bool) async {
-        guard let slots, let observation = try? await slots.peek(), let generation = observation.plan?.generation else {
+        // Reading the host costs a `ps` and a probe of every guest, so it waits until there is a plan whose state can
+        // still change. A plan that settled stays settled until a newer generation is written, and a write comes through here.
+        guard let slots, let plan = try? slots.currentPlan() else {
+            return
+        }
+        if emitChanges, slotsSignal == SlotsSignal(generation: plan.generation, state: "settled") {
+            return
+        }
+        guard let observation = try? await slots.peek(), let generation = observation.plan?.generation else {
             return
         }
         let state: String
