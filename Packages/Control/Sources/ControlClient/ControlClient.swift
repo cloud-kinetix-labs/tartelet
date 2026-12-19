@@ -291,6 +291,9 @@ private extension ControlClient {
         case let .reply(data):
             reply = data
         }
+        if !PoolReply.succeeded(reply) {
+            return output(reply)
+        }
         while PoolReply.state(reply) != wanted {
             let remaining = ContinuousClock.now.duration(to: deadline)
             guard remaining > .zero else {
@@ -302,6 +305,9 @@ private extension ControlClient {
                 return failure(exit, code: code, message: message)
             case let .reply(data):
                 reply = data
+            }
+            if !PoolReply.succeeded(reply) {
+                return output(reply)
             }
         }
         if PoolReply.state(reply) == wanted {

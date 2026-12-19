@@ -44,6 +44,10 @@ struct SlotsPlan: Decodable {
 
 /// The pool state `--wait` reads from a `pool start|stop|drain` reply.
 enum PoolReply {
+    static func succeeded(_ data: Data) -> Bool {
+        (try? JSONDecoder().decode(Envelope.self, from: data))?.ok == true
+    }
+
     static func state(_ data: Data) -> String? {
         (try? JSONDecoder().decode(Envelope.self, from: data)).flatMap { $0.ok ? $0.result?.state : nil }
     }
