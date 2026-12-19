@@ -103,33 +103,62 @@ final class MemoryGitHubCredentials: GitHubCredentialsStore {
 
 final class MemoryHistoryStore: JobHistoryStore, @unchecked Sendable {
     private(set) var saves = 0
+    /// Nil until a test seeds a ledger or history saves one.
+    var ledger: JobHistoryLedger?
 
-    func load() async throws -> JobHistoryLedger? { nil }
-    func save(_ ledger: JobHistoryLedger) async throws { saves += 1 }
+    func load() async throws -> JobHistoryLedger? { ledger }
+    func save(_ ledger: JobHistoryLedger) async throws {
+        saves += 1
+        self.ledger = ledger
+    }
 }
 
-/// Counts every GitHub call; reads must make none.
+/// Counts every GitHub call; reads must make none. Import tests replace the token error and jobs.
 final class CountingHistoryClient: GitHubJobHistoryClient, @unchecked Sendable {
     private(set) var calls = 0
+    var tokenError: Error? = GitHubJobHistoryError.permissionNotGranted
+    var unreachable = false
+    var repositories = ["example-org/app"]
+    var jobs: [GitHubWorkflowJob] = []
 
     func getHistoryAccessToken(runnerScope: GitHubRunnerScope) async throws -> GitHubAppAccessToken {
         calls += 1
-        throw GitHubJobHistoryError.permissionNotGranted
+        if unreachable {
+            throw URLError(.notConnectedToInternet)
+        }
+        if let tokenError {
+            throw tokenError
+        }
+        return GitHubAppAccessToken("history")
     }
 
     func getRepositories(with token: GitHubAppAccessToken, runnerScope: GitHubRunnerScope, page: Int) async throws -> GitHubPage<String> {
         calls += 1
-        return GitHubPage(items: [], totalCount: 0)
+        return GitHubPage(items: page == 1 ? repositories : [], totalCount: repositories.count)
     }
 
     func getWorkflowRunIDs(with token: GitHubAppAccessToken, repository: String, createdSince: Date, page: Int) async throws -> GitHubPage<Int> {
         calls += 1
-        return GitHubPage(items: [], totalCount: 0)
+        let ids = Array(Set(jobs.map(\.runID))).sorted()
+        return GitHubPage(items: page == 1 ? ids : [], totalCount: ids.count)
     }
 
     func getJobs(with token: GitHubAppAccessToken, repository: String, runID: Int, page: Int) async throws -> GitHubPage<GitHubWorkflowJob> {
         calls += 1
-        return GitHubPage(items: [], totalCount: 0)
+        let items = jobs.filter { $0.runID == runID }
+        return GitHubPage(items: page == 1 ? items : [], totalCount: items.count)
+    }
+}
+
+final class LifecycleSink: @unchecked Sendable {
+    var handler: (VirtualMachineLifecycleEvent, RunnerPool) -> Void = { _, _ in }
+
+    func record(_ event: VirtualMachineLifecycleEvent, pool: RunnerPool) {
+        if Thread.isMainThread {
+            handler(event, pool)
+        } else {
+            DispatchQueue.main.async { self.handler(event, pool) }
+        }
     }
 }
 
@@ -153,6 +182,12 @@ final class World {
     let historyStore = MemoryHistoryStore()
     let historyClient = CountingHistoryClient()
     let history: JobHistory
+    let opsFolder: URL
+    let logsFolder: URL
+    let eventLog: EventLog
+    var eventRetention = ControlCommands.eventRetention
+    let lifecycleSink: LifecycleSink
+    let ownsOpsFolder: Bool
     let ssh = [RunnerPool.macOS: MemorySSHCredentials(), .linux: MemorySSHCredentials()]
     let sshProbe = FakeGuestSSHProbe()
     let gitHub = MemoryGitHubCredentials()
@@ -190,15 +225,24 @@ final class World {
         sshConfig: SSHConfigFiles(generated: sshConfigGenerated, userConfig: userSSHConfig, backup: userSSHConfigBackup),
         slots: slots, keepAwake: keepAwake,
         isEditorStarted: { [unowned self] in self.editorStarted },
-        beforeSettingsWrite: { [unowned self] index in try self.settingsWriteHook?(index) }
+        beforeSettingsWrite: { [unowned self] index in try self.settingsWriteHook?(index) },
+        eventLog: eventLog,
+        logsDirectory: logsFolder
     )
 
-    init() {
+    init(opsFolder: URL? = nil, eventRetention: Int = ControlCommands.eventRetention) {
         defaults = UserDefaults(suiteName: suiteName)!
         settings = AppStorageSettingsStore(userDefaults: defaults)
         admission = HostCapacityAdmission(snapshotProvider: capacityHost, logger: SilentLogger())
+        ownsOpsFolder = opsFolder == nil
+        self.opsFolder = opsFolder ?? FileManager.default.temporaryDirectory.appending(path: "ControlTests-ops-\(UUID().uuidString)")
+        logsFolder = self.opsFolder.appending(path: "Logs")
+        self.eventRetention = eventRetention
+        eventLog = EventLog(directory: self.opsFolder.appending(path: "Events"), retention: eventRetention)
+        try? FileManager.default.createDirectory(at: logsFolder, withIntermediateDirectories: true)
         let settings = settings
         let runners = runners
+        let sink = LifecycleSink()
         pools = VirtualMachinePools(
             macOS: VirtualMachineFleet(
                 logger: SilentLogger(), admission: admission,
@@ -206,7 +250,8 @@ final class World {
                     name: "mac-template", host: runners,
                     templateName: { settings[pool: .macOS, \.virtualMachine].selectedTemplateName }
                 ),
-                maximumNumberOfMachines: 2
+                maximumNumberOfMachines: 2,
+                recordLifecycle: { event in sink.record(event, pool: .macOS) }
             ),
             linux: VirtualMachineFleet(
                 logger: SilentLogger(), admission: admission,
@@ -214,10 +259,12 @@ final class World {
                     name: "linux-template", host: runners,
                     templateName: { settings[pool: .linux, \.virtualMachine].selectedTemplateName }
                 ),
-                maximumNumberOfMachines: 12
+                maximumNumberOfMachines: 12,
+                recordLifecycle: { event in sink.record(event, pool: .linux) }
             ),
             customRunnerName: { _ in "" }
         )
+        lifecycleSink = sink
         let library = selectedLibrary
         manualMachines = ManualMachines(
             host: host, store: manualStore, admission: manualAdmission,
@@ -226,10 +273,26 @@ final class World {
             launcherHost: launcher, launcherStore: launcherStore, protectionStore: protectionStore,
             statusTimeout: .milliseconds(30)
         )
+        let settingsForRouting = settings
         history = JobHistory(
             host: "Example Mac", store: historyStore, client: historyClient,
-            runnerScope: { .organization }, routing: { [] }
+            runnerScope: { .organization },
+            routing: {
+                RunnerPool.allCases.map { pool in
+                    PoolRouting.configured(
+                        pool: pool,
+                        labels: settingsForRouting[pool: pool, \.runnerLabels],
+                        disableDefaultLabels: settingsForRouting[pool: pool, \.runnerDisableDefaultLabels],
+                        runnerName: settingsForRouting[pool: pool, \.runnerName],
+                        templateName: settingsForRouting[pool: pool, \.virtualMachine].name
+                    )
+                }
+            }
         )
+        lifecycleSink.handler = { [weak self] event, pool in
+            self?.history.record(event, pool: pool)
+            self?.service.recordLifecycle(event, pool: pool)
+        }
     }
 
     deinit {
@@ -237,6 +300,9 @@ final class World {
         UserDefaults().removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(at: slotsFolder)
         try? FileManager.default.removeItem(at: sshFolder)
+        if ownsOpsFolder {
+            try? FileManager.default.removeItem(at: opsFolder)
+        }
     }
 
     func result(_ argv: String...) async throws -> [String: Any] {

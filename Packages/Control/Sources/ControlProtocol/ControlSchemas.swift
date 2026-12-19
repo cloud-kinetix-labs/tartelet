@@ -67,7 +67,12 @@ enum ControlSchemas {
         "auth status": authStatus,
         "auth set": authChange,
         "auth clear": authChange,
-        "mcp serve": mcpServe
+        "mcp serve": mcpServe,
+        "events": eventLine,
+        "logs export": logsExport,
+        "history import": historyImport,
+        "allocation check": allocationCheck,
+        "allocation apply": allocationApply
     ]
 
     static let mcpServe = ControlJSONSchema.object(
