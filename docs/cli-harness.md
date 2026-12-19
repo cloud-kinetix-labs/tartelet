@@ -4,7 +4,7 @@ Later tickets prove new `tartelet` commands by running the shipped helper, not b
 
 ## What it runs
 
-`scripts/cli-harness.sh` builds `Tartelet.app` when needed and runs `CLIBinaryHarnessTests` in `Packages/Control`. Those tests:
+`scripts/cli-harness.sh` builds `Tartelet.app` when needed and runs `CLIBinaryHarnessTests` and `SettingsCLIBinaryHarnessTests` in `Packages/Control`. Those tests:
 
 1. Take the helper at `TARTELET_CLI` (`Tartelet.app/Contents/Helpers/tartelet`).
 2. Serve a `ControlServer` on a short `/tmp` Unix socket, with the same fakes `SlotRig` uses for Tart, VMs and the Keychain.
