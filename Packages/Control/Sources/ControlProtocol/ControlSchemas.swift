@@ -49,7 +49,9 @@ enum ControlSchemas {
         "slots cancel": slots,
         "slots preset list": presets,
         "slots preset save": presets,
-        "slots preset remove": presets
+        "slots preset remove": presets,
+        "settings get": settingsGet,
+        "settings set": settingsSet
     ]
 
     static let version = ControlJSONSchema.object(

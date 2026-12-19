@@ -2,7 +2,7 @@
 # End-to-end harness for the shipped `tartelet` binary.
 #
 # Builds Tartelet.app when TARTELET_CLI is unset, then runs CLIBinaryHarnessTests,
-# CLIBinaryHarnessSlotsGenerationTests and CLICompletionHarnessTests: the real helper as a subprocess, the
+# CLIBinaryHarnessSlotsGenerationTests, SettingsCLIBinaryHarnessTests and CLICompletionHarnessTests: the real helper as a subprocess, the
 # control socket named by TARTELET_CONTROL_SOCKET, and a ControlServer with fakes in place of Tart, VMs and the
 # Keychain. Needs no Tart guest. Later tickets reuse this script and CLIBinaryHarness.
 #
@@ -27,7 +27,7 @@ export TARTELET_CLI
 log=$(mktemp -t cli-harness)
 trap 'rm -f "$log"' EXIT
 echo "== CLI binary harness: $TARTELET_CLI"
-swift test --package-path Packages/Control --filter 'CLIBinaryHarnessTests|CLIBinaryHarnessSlotsGenerationTests|CLICompletionHarnessTests' >"$log" 2>&1 || rc=$?
+swift test --package-path Packages/Control --filter 'CLIBinaryHarnessTests|CLIBinaryHarnessSlotsGenerationTests|SettingsCLIBinaryHarnessTests|CLICompletionHarnessTests' >"$log" 2>&1 || rc=$?
 rc=${rc:-0}
 grep -E "^Test Case '.*' (passed|failed|skipped)" "$log" || true
 passed=$(grep -cE "^Test Case '.*' passed" "$log" || true)
@@ -42,8 +42,8 @@ if [ "$skipped" -ne 0 ]; then
   echo "FAILED: CLI binary harness skipped $skipped tests; TARTELET_CLI must be set"
   exit 1
 fi
-if [ "$passed" -lt 16 ]; then
-  echo "FAILED: CLI binary harness ran $passed tests, expected at least 16"
+if [ "$passed" -lt 26 ]; then
+  echo "FAILED: CLI binary harness ran $passed tests, expected at least 26"
   exit 1
 fi
 echo "ok: $passed tests passed"
