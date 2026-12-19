@@ -44,6 +44,8 @@ public struct SlotObservation: Sendable {
     public var assessment: SlotAssessment?
     /// The role VMs as Tartelet lists them, by role name.
     public var machines: [String: ManualMachine]
+    /// Tart machines left off the VM list because a launcher VM claims their name.
+    public var hidden: [HiddenMachine] = []
     public var now: Date
     public var dryRun = false
 

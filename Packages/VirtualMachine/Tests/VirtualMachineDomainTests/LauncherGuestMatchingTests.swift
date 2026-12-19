@@ -157,4 +157,44 @@ final class LauncherGuestMatchingTests: XCTestCase {
         await expectFailure(try await world.machines.addReference(library: qaLibrary, name: "example-vm"), "its row is the launcher's")
         XCTAssertEqual(world.store.saved.references, [])
     }
+
+    func testAHiddenMachineIsNamedWithTheLauncherThatClaimsIt() async throws {
+        let world = LauncherWorld(status: "running (pid 1)")
+        runningTartGuest(world, named: "example-vm")
+        try await world.machines.addLauncher(.example())
+        await world.machines.refresh()
+        let hidden = HiddenMachine(id: ManualMachineID(library: qaLibrary, name: "example-vm"), launcher: "example-vm")
+        XCTAssertEqual(world.machines.hiddenByLauncher, [hidden], "left off the list, but never silently")
+        XCTAssertTrue(hidden.note.contains("example-vm") && hidden.note.contains(qaLibrary) && hidden.note.contains("launcher VM example-vm"))
+        XCTAssertTrue(hidden.note.contains("guest name"), "the note says how to list the other machine")
+    }
+
+    func testAHiddenMachineSavedEarlierIsNamedOnceNotTwice() async throws {
+        let world = LauncherWorld(status: "running (pid 1)")
+        runningTartGuest(world, named: "example-vm")
+        await world.machines.refresh()
+        try await world.machines.addLauncher(.example())
+        await world.machines.refresh()
+        XCTAssertEqual(world.store.saved.references.count, 1)
+        XCTAssertEqual(world.machines.hiddenByLauncher.map(\.id.name), ["example-vm"], "running and saved is one machine")
+    }
+
+    func testASetGuestNameLetsAnUnrelatedMachineOfTheLaunchersNameBeListed() async throws {
+        let world = LauncherWorld(status: "running (pid 1)")
+        runningTartGuest(world, named: "example-vm")
+        try await world.machines.addLauncher(.example(guestName: "qa-disk"))
+        await world.machines.refresh()
+        XCTAssertEqual(world.machines.hiddenByLauncher, [])
+        XCTAssertEqual(Set(world.machines.machines.map(\.ownership)), [.launcher, .external], "each is listed once")
+    }
+
+    func testNothingIsHiddenOnceTheLauncherIsRemoved() async throws {
+        let world = LauncherWorld(status: "running (pid 1)")
+        runningTartGuest(world, named: "example-vm")
+        try await world.machines.addLauncher(.example())
+        await world.machines.refresh()
+        XCTAssertEqual(world.machines.hiddenByLauncher.count, 1)
+        world.machines.remove(ManualMachineID(launcher: "example-vm"))
+        XCTAssertEqual(world.machines.hiddenByLauncher, [])
+    }
 }

@@ -70,6 +70,7 @@ public final class SlotController {
         var observation = SlotObservation(
             directory: store.directory, config: config, plan: plan, inventory: inventory, machines: machines, now: now()
         )
+        observation.hidden = manualMachines.hiddenByLauncher
         observation.assessment = assessment(of: observation)
         return observation
     }
@@ -185,6 +186,10 @@ public final class SlotController {
             }
         }
         observation.machines[name] = machine
+        // The reply shows the VM as it runs now, which the roles saved before this add did not include.
+        if !observation.inventory.roles.contains(where: { $0.name == name }) {
+            observation.inventory.roles.append(SlotRoleObservation(name: name, state: Self.state(machine)))
+        }
         observation.dryRun = dryRun
         return observation
     }

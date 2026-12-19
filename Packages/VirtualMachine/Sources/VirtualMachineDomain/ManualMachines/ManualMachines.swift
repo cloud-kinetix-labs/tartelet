@@ -59,6 +59,10 @@ public final class ManualMachines {
     public private(set) var machines: [ManualMachine] = []
     /// Running guests outside Tart, such as QEMU desktops; shown read-only.
     public private(set) var otherGuests: [RunningGuest] = []
+    /// Tart machines a launcher VM's name claims, found running or saved earlier: listed on the launcher's row only.
+    public private(set) var hiddenByLauncher: [HiddenMachine] = []
+    /// The running Tart machines the last refresh found under a launcher's claimed name, saved or not.
+    var claimedGuests: [ManualMachineID] = []
     /// Why the saved list could not be read or written. While set, nothing is saved, so the file is never overwritten.
     public internal(set) var storeProblem: String?
 
@@ -166,6 +170,7 @@ public final class ManualMachines {
         let known = Set(list.references.map(\.id))
         let dismissed = Set(list.dismissed)
         let launcherTartGuests = Set(launchers.map(\.tartGuestName))
+        claimedGuests = running.tart.filter { launcherTartGuests.contains($0.name) && !mayBeSelectedLibrary($0.library) }
         let discovered = running.tart.filter { id in
             !mayBeSelectedLibrary(id.library) && !known.contains(id) && !dismissed.contains(id) && !reserved.contains(id.name)
                 && !Self.isTemporary(id.library) && !launcherTartGuests.contains(id.name)
@@ -329,6 +334,7 @@ public final class ManualMachines {
         if id.isLauncher {
             launchers.removeAll { $0.id == id }
             machines.removeAll { $0.id == id }
+            hiddenByLauncher.removeAll { $0.launcher == id.name }
             persistLaunchers()
             return
         }
@@ -372,6 +378,10 @@ extension ManualMachines {
         // A Tart machine a launcher VM runs is that VM's row. A reference saved for it earlier, such as one discovered while
         // it ran, stays in the file but is not listed beside the launcher, and is listed again if the launcher goes.
         let launcherTartGuests = Set(launchers.map(\.tartGuestName))
+        let hiddenReferences = list.references.filter { $0.ownership == .external && launcherTartGuests.contains($0.id.name) }.map(\.id)
+        hiddenByLauncher = Set(claimedGuests + hiddenReferences).sorted().compactMap { id in
+            launchers.first { $0.tartGuestName == id.name }.map { HiddenMachine(id: id, launcher: $0.name) }
+        }
         for reference in list.references where reference.ownership != .external || !launcherTartGuests.contains(reference.id.name) {
             let id = reference.id
             var state: ManualMachineState

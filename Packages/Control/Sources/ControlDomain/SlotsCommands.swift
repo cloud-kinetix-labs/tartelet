@@ -159,7 +159,8 @@ struct SlotsStatusProjection: Encodable {
         state = assessment?.state.rawValue ?? SlotAssessment.State.settled.rawValue
         steps = assessment?.steps.map { Step(action: $0.action.rawValue, vm: $0.vm, ready: $0.ready, detail: $0.detail) } ?? []
         blocked = assessment?.blocked.map { Block(code: $0.code.rawValue, vm: $0.vm, message: $0.message) } ?? []
-        notes = assessment?.notes ?? ["There is no plan yet: `tartelet slots set` or `tartelet slots use` writes one."]
+        notes = (assessment?.notes ?? ["There is no plan yet: `tartelet slots set` or `tartelet slots use` writes one."])
+            + observation.hidden.map(\.note)
         directory = observation.directory
         dryRun = observation.dryRun
     }
