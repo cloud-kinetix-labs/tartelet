@@ -85,8 +85,8 @@ public extension ControlCommands {
             ],
             summary: "Run a command inside a running manual VM and wait for its answer.",
             details: "The command runs in no shell, exactly as given after `--`; give `-- sh -c '…'` for one. A VM is found by name "
-                + "in any Tart library, and so is the Tart machine a launcher VM runs. Its standard input is passed through, up to "
-                + "1 MiB, unless it is a terminal. The reply ends with the command's own exit code and holds the first 1 MiB of each "
+                + "in any Tart library, and so is the Tart machine a launcher VM runs. Its standard input, when a pipe or a file, "
+                + "is passed through, up to 1 MiB; anything else, such as a terminal, is left alone. The reply ends with the command's own exit code and holds the first 1 MiB of each "
                 + "of its outputs. A program is found on the guest agent's PATH, not a login shell's: give full paths.",
             writes: true, result: execResult, errors: ExecErrors.all, rest: "COMMAND"
         )

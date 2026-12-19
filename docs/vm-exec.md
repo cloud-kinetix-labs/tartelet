@@ -31,7 +31,7 @@ One JSON line, as every `tartelet` command answers. A command that ran is a succ
 
 - `exitCode` is the command's, as the guest reports it.
 - `stdout` and `stderr` are separate, read as UTF-8 text, and each keeps its first 1 MiB; `stdoutTruncated` or `stderrTruncated` says when more was written and dropped. Write large output to a file in the guest instead.
-- The command's standard input is passed through, up to 1 MiB, unless it is a terminal, which is left alone: a terminal would wait for Ctrl-D. Pipe the input, or redirect it from a file. The input travels on the connection to the app and then into the guest: it is in no argument, no file and no log.
+- The command's standard input is passed through when it is a pipe or a file, up to 1 MiB. Anything else is left alone: a terminal would wait for Ctrl-D, and an agent's shell may hand down a socket or a pipe that never ends, which would wait for good. To be sure nothing is read, add `</dev/null`. The input travels on the connection to the app and then into the guest: it is in no argument, no file and no log.
 
 ## Which VM, and which Mac
 

@@ -58,10 +58,10 @@ extension ControlClient {
         return output(Data((line + "\n").utf8))
     }
 
-    /// Standard input read to its end while it is a pipe or a file. A terminal is left alone and nothing is sent: a
-    /// command that read it would wait for Ctrl-D.
-    static func pipedStandardInput() throws -> Data? {
-        guard isatty(STDIN_FILENO) == 0 else {
+    /// Standard input read to its end when it is a pipe or a file. Anything else is left alone and nothing is sent: a
+    /// terminal would wait for Ctrl-D, and the socket an agent's shell hands down may never end.
+    public static func pipedStandardInput() throws -> Data? {
+        guard carriesInput(STDIN_FILENO) else {
             return nil
         }
         let input = FileHandle.standardInput
@@ -70,6 +70,16 @@ extension ControlClient {
             data += chunk
         }
         return data
+    }
+
+    /// Whether a descriptor carries standard input to pass on: a pipe or a file, which have an end.
+    public static func carriesInput(_ fd: Int32) -> Bool {
+        var status = stat()
+        guard fstat(fd, &status) == 0 else {
+            return false
+        }
+        let kind = status.st_mode & S_IFMT
+        return kind == S_IFIFO || kind == S_IFREG
     }
 
     /// A word for the shell on the other Mac, which reads what ssh sends as one line.

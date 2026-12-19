@@ -172,6 +172,35 @@ final class StandardInputSocketTests: XCTestCase {
         try await waitUntil("the handler is cancelled once the command went away", timeout: .seconds(3)) { sawCancellation.isRaised }
     }
 
+    /// An agent's shell hands down a socket for standard input that never ends: reading it would wait for good, as a
+    /// terminal would. Only a pipe or a file, which have an end, are passed on.
+    func testOnlyAPipeOrAFileIsReadAsStandardInput() throws {
+        var ends: [Int32] = [0, 0]
+        XCTAssertEqual(pipe(&ends), 0)
+        var writer = ends[1]
+        defer { close(ends[0]); if writer >= 0 { close(writer) } }
+        XCTAssertTrue(ControlClient.carriesInput(ends[0]))
+        let null = open("/dev/null", O_RDONLY)
+        defer { close(null) }
+        XCTAssertFalse(ControlClient.carriesInput(null))
+        var sockets: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets), 0)
+        defer { close(sockets[0]); close(sockets[1]) }
+        XCTAssertFalse(ControlClient.carriesInput(sockets[0]), "a socket may never end")
+
+        // The command's own standard input is a pipe here, with something in it.
+        let saved = dup(STDIN_FILENO)
+        defer { dup2(saved, STDIN_FILENO); close(saved) }
+        XCTAssertEqual(dup2(ends[0], STDIN_FILENO), STDIN_FILENO)
+        XCTAssertTrue(UnixSocket.writeAll(writer, Data("piped in".utf8)))
+        close(writer)
+        writer = -1
+        XCTAssertEqual(try ControlClient.pipedStandardInput(), Data("piped in".utf8), "read to its end")
+        XCTAssertEqual(try ControlClient.pipedStandardInput(), Data(), "and then empty, as at an end")
+        XCTAssertEqual(dup2(null, STDIN_FILENO), STDIN_FILENO)
+        XCTAssertNil(try ControlClient.pipedStandardInput(), "a character device, /dev/null here, is not read")
+    }
+
     func testAnOldAppThatKnowsNoExecStillAnswersACommandWithInput() async throws {
         let old: ControlServer.Handler = { request in
             ControlJSON.failure(.usage, code: "usage", message: "\(request.argv.prefix(2).joined(separator: " ")) is not answered by this app")

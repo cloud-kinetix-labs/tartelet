@@ -35,7 +35,7 @@ public struct ControlClient: Sendable {
     /// The Macs `--host` may name: `{"hosts": {"name": {"ssh": "user@host", "tartelet": "how it runs there"}}}`.
     public var hostsFile = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/tartelet/hosts.json")
     public var sshExecutable = "/usr/bin/ssh"
-    /// A request's standard input: nil when it is a terminal, which is left alone.
+    /// A request's standard input: nil when there is none to pass on, as for a terminal or an agent's socket.
     public var standardInput: @Sendable () throws -> Data? = ControlClient.pipedStandardInput
 
     public init(socketPath: String, version: Version, timeout: Duration = .seconds(200)) {
