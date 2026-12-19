@@ -331,7 +331,10 @@ final class ManualMachineProcessTests: XCTestCase {
             XCTAssertEqual((error as? GuestCopyError)?.code, .copyFailed, "\(error)")
         }
         XCTAssertEqual(try text(guestFile), "old guest content", "the guest's file is still there after a failed copy")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false)), ["report.txt"], "no scratch is left beside it")
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false)), ["report.txt"],
+            "no scratch is left beside it"
+        )
 
         try Data("old host content".utf8).write(to: hostFile)
         try Data("new guest content".utf8).write(to: guestFile)
@@ -350,8 +353,14 @@ final class ManualMachineProcessTests: XCTestCase {
         XCTAssertEqual(try text(guestFile), "new host content", "the same copy replaces the file once the guest's tar works")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false)), ["report.txt"])
         try Data("fresher guest content".utf8).write(to: guestFile)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: guestFile.path(percentEncoded: false))
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: hostFile.path(percentEncoded: false))
         _ = try await copy(.fromGuest, host: hostFile, guest: guestFile)
         XCTAssertEqual(try text(hostFile), "fresher guest content")
+        XCTAssertEqual(
+            try FileManager.default.attributesOfItem(atPath: hostFile.path(percentEncoded: false))[.posixPermissions] as? Int, 0o755,
+            "the copy brings the guest file's permissions, as a copy to a new name would"
+        )
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: hostFolder.path(percentEncoded: false)), ["report.txt"])
 
         let guestFolder = guestDisk.appending(path: "bundle")

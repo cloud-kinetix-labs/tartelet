@@ -48,6 +48,8 @@ private extension TartManualMachineHost {
             try throwIfGuestFailed(extracted, id: id, doing: "write \(guest)")
             try await placeOnGuest(id, from: (scratch as NSString).appendingPathComponent(name), to: guest, scratch: scratch, overwrite: request.overwrite)
             try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch])
+        } catch let kept as PreviousKept {
+            throw kept.error
         } catch {
             if !(error is GuestCopyProcessError) {
                 try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch])
@@ -55,6 +57,11 @@ private extension TartManualMachineHost {
             throw error
         }
         return GuestCopyResult(destination: guest, bytesCopied: bytes)
+    }
+
+    /// The old destination is in the scratch folder and could not be put back, so that folder must stay.
+    struct PreviousKept: Error {
+        var error: GuestCopyError
     }
 
     /// Whatever was there before stays until the new copy has been unpacked, and goes back if the move into place fails.
@@ -68,8 +75,15 @@ private extension TartManualMachineHost {
         do {
             try await guestRun(id, ["/bin/mv", "--", unpacked, guest])
         } catch {
-            if movedAside {
-                try? await guestRun(id, ["/bin/mv", "--", previous, guest])
+            guard movedAside else {
+                throw error
+            }
+            do {
+                try await guestRun(id, ["/bin/mv", "--", previous, guest])
+            } catch {
+                throw PreviousKept(error: GuestCopyError(
+                    .copyFailed, "The copy to \(guest) in \(id.name) failed, and the previous \(guest) could not be put back. It is at \(previous)."
+                ))
             }
             throw error
         }
@@ -113,7 +127,7 @@ private extension TartManualMachineHost {
             try FileManager.default.createDirectory(atPath: hostParent, withIntermediateDirectories: true)
         }
         if GuestCopyItems.exists(host) {
-            _ = try FileManager.default.replaceItemAt(URL(fileURLWithPath: host), withItemAt: unpacked)
+            _ = try FileManager.default.replaceItemAt(URL(fileURLWithPath: host), withItemAt: unpacked, options: .usingNewMetadataOnly)
         } else {
             try FileManager.default.moveItem(at: unpacked, to: URL(fileURLWithPath: host))
         }
