@@ -33,7 +33,8 @@ public extension ControlCommands {
             ["hooks", "list"],
             summary: "Saved host hooks, their event types, commands, and last results.",
             details: "Each hook is one saved command for one documented event type. lastResult is the most recent run, "
-                + "including `hooks test`. Secrets are never included.",
+                + "including `hooks test`. Secrets are never included. A read-only caller sees each hook's event and how its "
+                + "last run ended, with the command and output shown as `[not shown to read-only callers]`.",
             result: "{hooks:[{event, command, lastResult?:{exit, durationMs, timedOut, output, finishedAt}}]}"
         ),
         ControlCommand(

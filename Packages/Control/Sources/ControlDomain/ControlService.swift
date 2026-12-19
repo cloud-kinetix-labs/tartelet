@@ -221,7 +221,7 @@ public final class ControlService<Store: SettingsStore> {
         case ["tasks"], ["tasks", "status"]:
             return tasks(invocation)
         case ["hooks", "list"], ["hooks", "set"], ["hooks", "remove"], ["hooks", "test"]:
-            return await hooks.handle(invocation)
+            return await hooks.handle(invocation, readOnly: request.readOnly)
         case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"]:
             return await AnalyticsCommands(app: app, history: jobHistory, telemetry: telemetry).handle(invocation)
         case ["settings", "get"], ["settings", "set"]:

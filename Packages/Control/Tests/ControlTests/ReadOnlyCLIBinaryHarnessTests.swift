@@ -263,6 +263,28 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
         XCTAssertEqual(forbidden.exit, 77)
         XCTAssertEqual(forbidden.code, "forbidden")
     }
+
+    func testHooksListShowsAReadOnlyCallerNeitherAHooksCommandNorWhatItPrinted() async throws {
+        let (rig, harness) = try await started()
+        serve(rig)
+        let grant = try await run(harness, ["settings", "set", "control.readOnlyUsers", "nobody"])
+        XCTAssertEqual(grant.exit, 0, grant.stdoutText)
+        let planted = "planted-hook-secret-never-shown"
+        let saved = try await run(harness, ["hooks", "set", "poolStarted", "echo 'Authorization: token \(planted)'"])
+        XCTAssertEqual(saved.exit, 0, saved.stdoutText)
+        let ran = try await run(harness, ["hooks", "test", "poolStarted"])
+        XCTAssertEqual(ran.exit, 0, ran.stdoutText)
+        let owner = try await run(harness, ["hooks", "list"])
+        XCTAssertTrue(owner.stdoutText.contains(planted), "the owner still sees the command and its output")
+
+        serve(rig, as: nobodyUID)
+        let readOnly = try await run(harness, ["hooks", "list"])
+        XCTAssertEqual(readOnly.exit, 0, readOnly.stdoutText)
+        XCTAssertFalse(readOnly.stdoutText.contains(planted), "a read-only caller must not read a hook's command or output")
+        let hooks = try XCTUnwrap(readOnly.result["hooks"] as? [[String: Any]])
+        XCTAssertEqual(hooks.map { $0["event"] as? String }, ["poolStarted"], "the hook is still listed")
+        XCTAssertEqual((hooks.first?["lastResult"] as? [String: Any])?["exit"] as? Int, 0, "and so is how its last run ended")
+    }
 }
 
 private extension ReadOnlyCLIBinaryHarnessTests {

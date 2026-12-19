@@ -27,10 +27,10 @@ final class HookCommands {
         self.latestEvent = latestEvent
     }
 
-    func handle(_ invocation: ControlInvocation) async -> Data {
+    func handle(_ invocation: ControlInvocation, readOnly: Bool = false) async -> Data {
         switch invocation.command.words {
         case ["hooks", "list"]:
-            return reply(ListProjection(hooks: store.list().map(HookProjection.init)))
+            return reply(ListProjection(hooks: store.list().map { HookProjection($0, hidingText: readOnly) }))
         case ["hooks", "set"]:
             return set(invocation)
         case ["hooks", "remove"]:
@@ -175,6 +175,10 @@ final class HookCommands {
     }
 }
 
+/// A hook's command and what it printed can hold a token, so a read-only caller sees which hooks exist and how their
+/// last run ended, not those two.
+private let hiddenFromReadOnly = "[not shown to read-only callers]"
+
 private struct ListProjection: Encodable {
     var hooks: [HookProjection]
 }
@@ -184,10 +188,16 @@ private struct HookProjection: Encodable {
     var command: String
     var lastResult: ResultProjection?
 
-    init(_ record: HookStore.Record) {
+    init(_ record: HookStore.Record, hidingText: Bool = false) {
         event = record.event
-        command = record.command
-        lastResult = record.lastResult.map(ResultProjection.init)
+        command = hidingText ? hiddenFromReadOnly : record.command
+        lastResult = record.lastResult.map { result in
+            var projection = ResultProjection(result)
+            if hidingText {
+                projection.output = hiddenFromReadOnly
+            }
+            return projection
+        }
     }
 }
 
