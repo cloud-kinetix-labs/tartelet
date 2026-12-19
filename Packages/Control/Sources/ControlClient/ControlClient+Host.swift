@@ -4,6 +4,27 @@ import Foundation
 
 /// `--host`: the command on another Mac, over ssh.
 extension ControlClient {
+    /// Where `auth set` reads the secret: standard input, or a named environment variable of this process.
+    /// The secret is never taken from argv, and never logged.
+    func authSecret(_ invocation: ControlInvocation) -> AuthSecretSource? {
+        let stdin = invocation.switches.contains("--stdin")
+        let env = invocation.strings["--env"]?.first
+        if stdin, env != nil {
+            return .failure(failure(
+                .usage, code: "usage",
+                message: "auth set needs exactly one of --stdin or --env NAME. Usage: tartelet \(invocation.command.usage)"
+            ))
+        }
+        if stdin {
+            return .input { try self.standardInput() ?? Data() }
+        }
+        if let env {
+            let value = ProcessInfo.processInfo.environment[env] ?? ""
+            return .input { Data(value.utf8) }
+        }
+        return nil
+    }
+
     /// The Mac `--host` names, when the command carries that flag.
     static func host(in argv: [String]) -> String? {
         guard let invocation = try? ControlCommands.parse(argv) else {
@@ -33,13 +54,29 @@ extension ControlClient {
         if let index = forwarded.firstIndex(of: "--host") {
             forwarded.removeSubrange(index ... min(index + 1, forwarded.count - 1))
         }
-        let command = ([mac.tartelet] + forwarded.map(Self.shellWord)).joined(separator: " ")
-        let input: Data?
+        var input: Data?
         do {
-            input = try standardInput()
+            if let invocation = try? ControlCommands.parse(forwarded), invocation.command.words == ["auth", "set"],
+               let resolved = authSecret(invocation) {
+                switch resolved {
+                case let .failure(result):
+                    return result
+                case let .input(read):
+                    input = try read()
+                    if invocation.strings["--env"]?.first != nil {
+                        forwarded = forwarded.filter { $0 != "--env" && $0 != invocation.strings["--env"]?.first }
+                        if !forwarded.contains("--stdin") {
+                            forwarded.append("--stdin")
+                        }
+                    }
+                }
+            } else {
+                input = try standardInput()
+            }
         } catch {
             return failure(.internalError, code: "internal", message: "The command's standard input could not be read: \(error.localizedDescription)")
         }
+        let command = ([mac.tartelet] + forwarded.map(Self.shellWord)).joined(separator: " ")
         let outcome = Self.run(
             sshExecutable,
             ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", mac.ssh, command],

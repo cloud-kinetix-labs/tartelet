@@ -50,7 +50,10 @@ struct CLIBinaryHarness {
 
     /// Runs the binary as a subprocess. `socketPath` nil unsets `TARTELET_CONTROL_SOCKET`.
     /// The wait happens off the main actor: the control server answers on that actor, as the app does.
-    func run(_ arguments: [String], socketPath: String?? = nil, environment: [String: String] = [:]) async throws -> Reply {
+    /// `stdin` nil leaves the helper on `/dev/null`; a value is written to a pipe, as `auth set --stdin` needs.
+    func run(
+        _ arguments: [String], socketPath: String?? = nil, environment: [String: String] = [:], stdin: Data? = nil
+    ) async throws -> Reply {
         let binary = binary
         let timeout = timeout
         var env = ProcessInfo.processInfo.environment
@@ -69,7 +72,7 @@ struct CLIBinaryHarness {
             DispatchQueue.global().async {
                 do {
                     continuation.resume(returning: try Self.launch(
-                        binary: binary, arguments: arguments, environment: environment, timeout: timeout
+                        binary: binary, arguments: arguments, environment: environment, timeout: timeout, stdin: stdin
                     ))
                 } catch {
                     continuation.resume(throwing: error)
@@ -78,7 +81,9 @@ struct CLIBinaryHarness {
         }
     }
 
-    private static func launch(binary: URL, arguments: [String], environment: [String: String], timeout: TimeInterval) throws -> Reply {
+    private static func launch(
+        binary: URL, arguments: [String], environment: [String: String], timeout: TimeInterval, stdin: Data?
+    ) throws -> Reply {
         let process = Process()
         process.executableURL = binary
         process.arguments = arguments
@@ -86,11 +91,16 @@ struct CLIBinaryHarness {
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
+        let stdinPipe = stdin == nil ? nil : Pipe()
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
-        process.standardInput = FileHandle.nullDevice
+        process.standardInput = stdinPipe ?? FileHandle.nullDevice
 
         try process.run()
+        if let stdin, let stdinPipe {
+            stdinPipe.fileHandleForWriting.write(stdin)
+            try stdinPipe.fileHandleForWriting.close()
+        }
 
         let stdoutBox = DataBox()
         let stderrBox = DataBox()
