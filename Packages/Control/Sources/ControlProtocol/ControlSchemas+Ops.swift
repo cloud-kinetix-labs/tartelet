@@ -22,8 +22,7 @@ extension ControlSchemas {
             "logs": .string(),
             "entries": .array(.string())
         ],
-        required: ["destination"],
-        additional: .allowed(true)
+        required: ["destination"]
     )
 
     static let historyImport = ControlJSONSchema.object(
@@ -39,9 +38,9 @@ extension ControlSchemas {
     static let allocationCheck = ControlJSONSchema.object(
         [
             "current": mix,
-            "suggestion": .object([:], required: [], additional: .allowed(true)),
+            "suggestion": suggestion,
             "reasons": .array(.string()),
-            "comparisons": .array(.object([:], required: [], additional: .allowed(true))),
+            "comparisons": .array(comparison),
             "assumedAlwaysAvailable": .bool()
         ],
         required: ["current", "reasons", "comparisons", "assumedAlwaysAvailable"]
@@ -62,5 +61,23 @@ extension ControlSchemas {
     static let mix = ControlJSONSchema.object(
         ["macOS": .integer(minimum: 0), "linux": .integer(minimum: 0)],
         required: ["macOS", "linux"]
+    )
+
+    static let suggestion = ControlJSONSchema.object(
+        [
+            "proposed": mix,
+            "currentTotalWait": .number(),
+            "proposedTotalWait": .number()
+        ],
+        required: ["proposed", "currentTotalWait", "proposedTotalWait"]
+    )
+
+    static let comparison = ControlJSONSchema.object(
+        [
+            "pool": .string(),
+            "window": .string(),
+            "jobs": .integer(minimum: 0)
+        ],
+        required: ["pool", "window", "jobs"]
     )
 }

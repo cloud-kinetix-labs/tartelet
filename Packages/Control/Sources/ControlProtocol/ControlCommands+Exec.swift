@@ -90,7 +90,7 @@ public extension ControlCommands {
                 + "in any Tart library, and so is the Tart machine a launcher VM runs. Its standard input, when a pipe or a file, "
                 + "is passed through, up to 1 MiB; anything else, such as a terminal, is left alone. The reply ends with the command's own exit code and holds the first 1 MiB of each "
                 + "of its outputs. A program is found on the guest agent's PATH, not a login shell's: give full paths.",
-            writes: true, result: execResult, errors: ExecErrors.all, rest: "COMMAND"
+            writes: true, destructive: true, result: execResult, errors: ExecErrors.all, rest: "COMMAND"
         )
     ]
 }

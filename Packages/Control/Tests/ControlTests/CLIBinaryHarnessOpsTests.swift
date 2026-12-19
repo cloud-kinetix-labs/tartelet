@@ -348,6 +348,12 @@ final class CLIBinaryHarnessOpsTests: XCTestCase {
         let details = events["details"] as? String ?? ""
         XCTAssertTrue(details.contains("seq"))
         XCTAssertTrue(details.contains("eventsTruncated"))
+        XCTAssertEqual(events["streaming"] as? Bool, true)
+        XCTAssertEqual(events["cliOnly"] as? Bool, true)
+        XCTAssertEqual(byName["logs export"]?["cliOnly"] as? Bool, false)
+        XCTAssertEqual(byName["history import"]?["cliOnly"] as? Bool, false)
+        XCTAssertEqual(byName["allocation check"]?["cliOnly"] as? Bool, false)
+        XCTAssertEqual(byName["allocation apply"]?["cliOnly"] as? Bool, false)
         let logs = try XCTUnwrap(byName["logs export"])
         let logFlags = Set((logs["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String })
         XCTAssertTrue(logFlags.isSuperset(of: ["--bundle", "--output"]))

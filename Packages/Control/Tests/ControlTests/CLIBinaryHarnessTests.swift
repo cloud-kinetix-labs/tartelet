@@ -118,6 +118,29 @@ final class CLIBinaryHarnessTests: XCTestCase {
                 (resultSchema["description"] as? String ?? "").contains("No result schema is documented"),
                 "\(name) has a complete result schema"
             )
+            if name == "mcp serve" {
+                XCTAssertEqual(command["cliOnly"] as? Bool, true)
+                XCTAssertTrue(
+                    (resultSchema["description"] as? String ?? "").contains("does not return the CLI envelope"),
+                    "mcp serve documents that it has no CLI envelope"
+                )
+            }
+            if name == "completion" {
+                XCTAssertEqual(command["cliOnly"] as? Bool, true)
+                XCTAssertTrue(
+                    (resultSchema["description"] as? String ?? "").contains("not a JSON envelope"),
+                    "completion documents that success is the script, not a JSON envelope"
+                )
+            }
+            if name == "events" {
+                XCTAssertEqual(command["streaming"] as? Bool, true)
+                XCTAssertEqual(command["cliOnly"] as? Bool, true)
+            }
+            if ["logs export", "history import", "allocation check", "allocation apply"].contains(name) {
+                XCTAssertEqual(command["cliOnly"] as? Bool, false, name)
+                XCTAssertEqual(command["streaming"] as? Bool, false, name)
+                XCTAssertEqual(resultSchema["additionalProperties"] as? Bool, false, "\(name) result schema is closed")
+            }
             let errorSchema = try XCTUnwrap(command["errorSchema"] as? [String: Any], "\(name) has an error schema")
             XCTAssertEqual(errorSchema["type"] as? String, "object", name)
             XCTAssertNotNil(command["errors"] as? [[String: Any]], name)
@@ -349,8 +372,14 @@ final class CLIBinaryHarnessTests: XCTestCase {
         sawError.insert("events")
         ControlJSONSchemaCheck.assertValid(badEvents.json["error"] as Any, schema: try XCTUnwrap(byName["events"]?["errorSchema"] as? [String: Any]))
 
-        XCTAssertEqual(sawSuccess, CLIBinaryHarnessCatalog.listedCommands, "every command produced a success reply")
-        XCTAssertEqual(sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
+        XCTAssertEqual(
+            sawSuccess, CLIBinaryHarnessCatalog.listedCommands.subtracting(["mcp serve"]),
+            "every command except mcp serve produced a success reply"
+        )
+        XCTAssertEqual(
+            sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]),
+            "every command except help produced an error reply"
+        )
 
         let current = try await run(harness, ["slots"])
         let generation = try XCTUnwrap((current.result["plan"] as? [String: Any])?["generation"] as? Int)
@@ -446,7 +475,8 @@ private enum CLIBinaryHarnessCatalog {
         (["auth", "status"], "auth status"),
         (["auth", "status", "--nope"], "auth status"),
         (["auth", "clear", "linux.sshUsername"], "auth clear"),
-        (["auth", "clear", "no-such-credential"], "auth clear")
+        (["auth", "clear", "no-such-credential"], "auth clear"),
+        (["mcp", "serve", "--nope"], "mcp serve")
     ]
 
     static let listedCommands: Set<String> = [
@@ -457,6 +487,7 @@ private enum CLIBinaryHarnessCatalog {
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
         "settings get", "settings set",
         "auth status", "auth set", "auth clear",
+        "mcp serve",
         "events", "logs export", "history import", "allocation check", "allocation apply"
     ]
 }

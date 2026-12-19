@@ -39,7 +39,9 @@ public extension ControlCommands {
                 + "`--last N` replays the most recent N retained events, then streams; a negative or non-numeric N exits 2. "
                 + "The app keeps the most recent \(eventRetention) events across restarts. Secrets are redacted. "
                 + "Stdout is NDJSON, not the usual envelope. The command exits 0 when the stream ends or the client disconnects cleanly. "
-                + "A failure before the stream starts is the usual JSON envelope.",
+                + "A failure before the stream starts is the usual JSON envelope. "
+                + "Streaming, so it stays CLI-only and is not an MCP tool.",
+            streaming: true,
             result: "{seq, type, timestamp, data} or {type:eventsTruncated, oldestSeq, timestamp}",
             errors: []
         )

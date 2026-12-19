@@ -256,7 +256,7 @@ One JSON line from the command to the app, one JSON line back, then the connecti
 _Avoid_: REST, gRPC, JSON-RPC
 
 **`tartelet`**:
-The command embedded in the app bundle at `Contents/Helpers/tartelet`. It answers `help`, `schema`, `version`, and `completion` itself and forwards every other command over the **Control Socket**.
+The command embedded in the app bundle at `Contents/Helpers/tartelet`. It answers `help`, `schema`, `version`, `completion`, and `mcp serve` itself and forwards every other command over the **Control Socket**.
 _Avoid_: CLI tool, agent, daemon
 _Not to be confused with_: the **Tartelet** app.
 
@@ -269,7 +269,7 @@ The app object that runs each forwarded command through the same pools, manual V
 _Avoid_: API server, handler
 
 **Schema**:
-The `tartelet schema` listing of commands, flags, machine-readable result and error schemas, and error codes. In slots files, `schema` is also the JSON format version; a reader refuses a version it does not know.
+The `tartelet schema` listing of commands, flags, machine-readable result and error schemas, and error codes. `mcp serve`, `completion`, and `events` are listed there as CLI-only. In slots files, `schema` is also the JSON format version; a reader refuses a version it does not know.
 _Avoid_: API spec, OpenAPI
 _Not to be confused with_: **Generation**.
 
