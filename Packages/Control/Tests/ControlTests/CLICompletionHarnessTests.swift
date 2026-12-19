@@ -1,0 +1,206 @@
+import ControlProtocol
+import Foundation
+import XCTest
+
+/// Shell completion, proven through the shipped `tartelet` binary.
+@MainActor
+final class CLICompletionHarnessTests: XCTestCase {
+    private var rig: SlotRig?
+    private var harness: CLIBinaryHarness?
+
+    override func tearDown() async throws {
+        rig?.stopServer()
+        rig = nil
+        harness = nil
+        try await super.tearDown()
+    }
+
+    func testCompletionPrintsAScriptForZshBashAndFishAndExitsZero() async throws {
+        let harness = try offlineHarness()
+        for shell in ["zsh", "bash", "fish"] {
+            let reply = try await harness.run(["completion", shell], socketPath: .some(nil))
+            XCTAssertEqual(reply.exit, 0, "completion \(shell) exits 0: \(reply.stderr)")
+            XCTAssertFalse(
+                reply.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                "completion \(shell) prints a script"
+            )
+            XCTAssertTrue(reply.stdoutText.contains("tartelet"), "completion \(shell) is a script for tartelet")
+            XCTAssertTrue(
+                looksLikeShellScript(reply.stdoutText, shell: shell),
+                "completion \(shell) looks like a \(shell) script:\n\(reply.stdoutText.prefix(400))"
+            )
+        }
+    }
+
+    func testUnknownCompletionShellExitsTwoWithAUsageError() async throws {
+        let harness = try offlineHarness()
+        for arguments in [["completion", "powershell"], ["completion", "tcsh"], ["completion"]] {
+            let reply = try await harness.run(arguments, socketPath: .some(nil))
+            CLIEnvelope.assertValid(reply)
+            XCTAssertEqual(reply.exit, 2, arguments.joined(separator: " "))
+            XCTAssertEqual(reply.code, "usage", arguments.joined(separator: " "))
+            XCTAssertFalse(reply.stderr.isEmpty, "usage error is also written to stderr")
+        }
+    }
+
+    func testCompletionScriptsOfferEverySchemaCommandAndFlag() async throws {
+        let harness = try offlineHarness()
+        let schema = try await harness.run(["schema"], socketPath: .some(nil))
+        CLIEnvelope.assertValid(schema)
+        XCTAssertEqual(schema.exit, 0)
+        let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
+        XCTAssertFalse(commands.isEmpty)
+
+        for shell in ["zsh", "bash", "fish"] {
+            let reply = try await harness.run(["completion", shell], socketPath: .some(nil))
+            XCTAssertEqual(reply.exit, 0, shell)
+            try assertScript(reply.stdoutText, shell: shell, lists: commands)
+        }
+
+        let offered = try await CLICompletionDriver.bashOffers(harness: harness, words: ["tartelet", ""])
+        let topLevel = Set(commands.compactMap { ($0["words"] as? [String])?.first })
+        for command in topLevel {
+            XCTAssertTrue(offered.contains(command), "bash completion offers schema command \(command); got \(offered.sorted())")
+        }
+
+        let capacityFlags = try await CLICompletionDriver.bashOffers(harness: harness, words: ["tartelet", "capacity", "-"])
+        XCTAssertTrue(capacityFlags.contains("--macos"), "bash completion offers --macos; got \(capacityFlags)")
+        XCTAssertTrue(capacityFlags.contains("--linux"), "bash completion offers --linux; got \(capacityFlags)")
+
+        let vmWords = try await CLICompletionDriver.bashOffers(harness: harness, words: ["tartelet", "vm", ""])
+        for word in ["list", "start", "stop", "exec"] {
+            XCTAssertTrue(vmWords.contains(word), "bash completion offers vm \(word); got \(vmWords)")
+        }
+
+        let zshOffered = try await CLICompletionDriver.zshOffers(harness: harness, words: ["tartelet", ""])
+        for command in topLevel {
+            XCTAssertTrue(
+                zshOffered.contains(command),
+                "zsh completion offers schema command \(command); got \(zshOffered.sorted())"
+            )
+        }
+    }
+
+    func testCompletionWorksWhenNoAppIsRunning() async throws {
+        let binary = try CLIBinaryHarness.requireBinary()
+        let missing = "/tmp/tt-cli-missing-\(UUID().uuidString.prefix(8)).sock"
+        let harness = CLIBinaryHarness(binary: binary, socketPath: missing)
+
+        let printed = try await harness.run(["completion", "zsh"])
+        XCTAssertEqual(printed.exit, 0)
+        XCTAssertTrue(printed.stdoutText.contains("tartelet"))
+
+        let unset = try await harness.run(["completion", "bash"], socketPath: .some(nil))
+        XCTAssertEqual(unset.exit, 0)
+        XCTAssertTrue(unset.stdoutText.contains("complete"))
+
+        let commands = try await CLICompletionDriver.bashOffers(
+            harness: harness, words: ["tartelet", ""], socketPath: missing
+        )
+        XCTAssertTrue(commands.contains("status"), "commands complete with no app; got \(commands)")
+        XCTAssertTrue(commands.contains("completion"), "completion itself completes with no app; got \(commands)")
+
+        let names = try await CLICompletionDriver.bashOffers(
+            harness: harness, words: ["tartelet", "vm", "start", ""], socketPath: missing
+        )
+        XCTAssertFalse(names.contains("ci-mac"), "VM names need the app; got \(names)")
+    }
+
+    func testSchemaAndHelpListCompletion() async throws {
+        let harness = try offlineHarness()
+        let schema = try await harness.run(["schema"], socketPath: .some(nil))
+        CLIEnvelope.assertValid(schema)
+        let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
+        let names = Set(commands.compactMap { ($0["words"] as? [String])?.joined(separator: " ") })
+        XCTAssertTrue(names.contains("completion"), "schema lists completion")
+
+        let completion = try XCTUnwrap(commands.first { ($0["words"] as? [String]) == ["completion"] })
+        XCTAssertEqual(completion["arguments"] as? [String], ["SHELL"])
+        XCTAssertEqual(completion["answeredLocally"] as? Bool, true)
+
+        let help = try await harness.run(["help"], socketPath: .some(nil))
+        CLIEnvelope.assertValid(help)
+        let listed = (help.result["commands"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        XCTAssertTrue(listed.contains("completion"), "help lists completion")
+        let text = help.result["text"] as? String ?? ""
+        XCTAssertTrue(text.contains("completion"), "help text lists completion")
+    }
+
+    func testCompletionOffersKnownNamesWhenTheAppIsRunning() async throws {
+        let (rig, harness) = try await started()
+        try await rig.standardSetup()
+        let binary = harness.binary.path
+
+        let machines = try await CLICompletionDriver.bashOffers(
+            harness: harness, words: [binary, "vm", "start", ""], socketPath: rig.socket
+        )
+        XCTAssertTrue(machines.contains("ci-mac"), "vm start completes a manual VM name; got \(machines)")
+        XCTAssertTrue(machines.contains("qa-1"), "vm start completes a launcher VM name; got \(machines)")
+
+        let roles = try await CLICompletionDriver.bashOffers(
+            harness: harness, words: [binary, "slots", "role", "remove", ""], socketPath: rig.socket
+        )
+        XCTAssertTrue(roles.contains("qa-1"), "slots role remove completes a role name; got \(roles)")
+
+        let presets = try await CLICompletionDriver.bashOffers(
+            harness: harness, words: [binary, "slots", "use", ""], socketPath: rig.socket
+        )
+        XCTAssertTrue(presets.contains("two-runners"), "slots use completes a preset name; got \(presets)")
+
+        let holders = try await CLICompletionDriver.bashOffers(
+            harness: harness, words: [binary, "slots", "switch", ""], socketPath: rig.socket
+        )
+        XCTAssertTrue(holders.contains("pool"), "slots switch completes pool; got \(holders)")
+        XCTAssertTrue(holders.contains("off"), "slots switch completes off; got \(holders)")
+        XCTAssertTrue(holders.contains("qa-1"), "slots switch completes a role; got \(holders)")
+
+        let shells = try await CLICompletionDriver.bashOffers(
+            harness: harness, words: [binary, "completion", ""], socketPath: rig.socket
+        )
+        XCTAssertEqual(Set(shells), ["zsh", "bash", "fish"], "completion offers the three shells; got \(shells)")
+    }
+
+    private func offlineHarness() throws -> CLIBinaryHarness {
+        let binary = try CLIBinaryHarness.requireBinary()
+        let harness = CLIBinaryHarness(binary: binary, socketPath: nil)
+        self.harness = harness
+        return harness
+    }
+
+    private func started() async throws -> (SlotRig, CLIBinaryHarness) {
+        let binary = try CLIBinaryHarness.requireBinary()
+        let rig = try await SlotRig()
+        rig.startServer()
+        self.rig = rig
+        let harness = CLIBinaryHarness(binary: binary, socketPath: rig.socket)
+        self.harness = harness
+        return (rig, harness)
+    }
+
+    private func looksLikeShellScript(_ script: String, shell: String) -> Bool {
+        switch shell {
+        case "bash":
+            return script.contains("complete") && (script.contains("_tartelet") || script.contains("COMPREPLY"))
+        case "zsh":
+            return script.contains("compdef") || script.contains("#compdef") || script.contains("compadd")
+        case "fish":
+            return script.contains("complete") && script.contains("-c tartelet")
+        default:
+            return false
+        }
+    }
+
+    private func assertScript(_ script: String, shell: String, lists commands: [[String: Any]]) throws {
+        for command in commands {
+            let words = try XCTUnwrap(command["words"] as? [String])
+            let name = words.joined(separator: " ")
+            for word in words {
+                XCTAssertTrue(script.contains(word), "\(shell) completion is missing \(word) from schema command \(name)")
+            }
+            for flag in command["flags"] as? [[String: Any]] ?? [] {
+                let flagName = try XCTUnwrap(flag["name"] as? String)
+                XCTAssertTrue(script.contains(flagName), "\(shell) completion is missing flag \(flagName) of \(name)")
+            }
+        }
+    }
+}

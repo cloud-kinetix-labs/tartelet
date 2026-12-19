@@ -108,7 +108,11 @@ final class CLIBinaryHarnessTests: XCTestCase {
             XCTAssertNotNil(command["arguments"] as? [String], name)
             XCTAssertNotNil(command["flags"] as? [[String: Any]], name)
             let resultSchema = try XCTUnwrap(command["resultSchema"] as? [String: Any], "\(name) has a result schema")
-            XCTAssertEqual(resultSchema["type"] as? String, "object", name)
+            if name == "completion" {
+                XCTAssertEqual(resultSchema["type"] as? String, "string", name)
+            } else {
+                XCTAssertEqual(resultSchema["type"] as? String, "object", name)
+            }
             XCTAssertFalse(
                 (resultSchema["description"] as? String ?? "").contains("No result schema is documented"),
                 "\(name) has a complete result schema"
@@ -146,6 +150,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["schema"],
             ["help"],
             ["help", "status"],
+            ["completion", "powershell"],
             ["slots"],
             ["slots", "roles"],
             ["slots", "role", "add", "qa-1", "--macos"],
@@ -275,6 +280,12 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], command: "vm exec")
         try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], command: "vm exec")
 
+        let completion = try await harness.run(["completion", "zsh"])
+        XCTAssertEqual(completion.exit, 0)
+        XCTAssertTrue(completion.stdoutText.contains("tartelet"))
+        sawSuccess.insert("completion")
+        try await check(["completion", "powershell"], command: "completion")
+
         XCTAssertEqual(sawSuccess, Self.listedCommands, "every command produced a success reply")
         XCTAssertEqual(sawError, Self.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
 
@@ -349,6 +360,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
     private static let listedCommands: Set<String> = [
         "status", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
+        "completion",
         "vm exec",
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove"
