@@ -39,6 +39,8 @@ public final class FakeManualHost: ManualMachineHost {
     public var deletedLibraries: Set<String> = []
     /// Machines that are on disk but that a flaky `tart list` leaves out.
     public var omittedFromList: Set<ManualMachineID> = []
+    /// When true, every library read fails as a missing Tart binary would.
+    public var tartMissing = false
 
     public init() {}
 
@@ -53,6 +55,9 @@ public final class FakeManualHost: ManualMachineHost {
 
     public func machines(inLibrary library: String) async throws -> [String: TartMachineState] {
         libraryReads += 1
+        if tartMissing {
+            throw ManualMachineError.tartMissing
+        }
         guard let machines = libraries[library] else {
             throw ManualMachineError.libraryUnavailable(library)
         }

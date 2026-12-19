@@ -160,6 +160,27 @@ extension ControlSchemas {
         required: ["name", "spec"]
     )
 
+    static let imagesList = ControlJSONSchema.object(
+        [
+            "selectedLibrary": .string(),
+            "machines": .array(image)
+        ],
+        required: ["selectedLibrary", "machines"]
+    )
+
+    static let image = ControlJSONSchema.object(
+        [
+            "name": .string(),
+            "library": .string(),
+            "system": .string(enum: ["darwin", "linux", "other"]),
+            "cpus": .integer(minimum: 0),
+            "memoryBytes": .integer(minimum: 0),
+            "state": .string(),
+            "use": .string(enum: ["poolTemplate", "slotsRole", "manualVM", "runnerClone", "unused"])
+        ],
+        required: ["name", "system", "cpus", "memoryBytes", "state", "use"]
+    )
+
     static let vmList = ControlJSONSchema.object(
         [
             "selectedLibrary": .string(),

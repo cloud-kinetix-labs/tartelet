@@ -116,6 +116,8 @@ public final class ManualMachines {
     /// seconds between "running" and a visible QEMU process are not counted as free.
     var launcherClaims: [ManualMachineID: LauncherClaim] = [:]
     private var list: ManualMachineList
+    /// Saved references, for a read that must not refresh or persist.
+    var savedReferences: [ManualMachineReference] { list.references }
     var transitions: [ManualMachineID: ManualMachineState] = [:]
     /// What the host said each library is, by standardized path; see `isSameLibrary`.
     var libraryIdentities: [String: String] = [:]
@@ -605,7 +607,7 @@ extension ManualMachines {
     }
 }
 
-private extension ManualMachineState {
+extension ManualMachineState {
     init(_ state: TartMachineState) {
         switch state {
         case .running:
