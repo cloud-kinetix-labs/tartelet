@@ -59,6 +59,16 @@ public final class VirtualMachinePools {
     public func stop(_ pool: RunnerPool) {
         fleet(pool).stop()
     }
+
+    /// Stops the pool now: replacement is cancelled and the clones it created are deleted.
+    public func stopImmediately(_ pool: RunnerPool) {
+        fleet(pool).stopImmediately()
+    }
+
+    /// Why a start of this pool would be refused, or nil when the saved count and names are allowed.
+    public func refusalToStart(_ pool: RunnerPool, numberOfMachines: Int) -> String? {
+        refusal(toStart: pool, numberOfMachines: numberOfMachines)
+    }
 }
 
 private extension VirtualMachinePools {

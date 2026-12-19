@@ -60,16 +60,6 @@ struct FixedHost: HostSnapshotProvider {
     }
 }
 
-/// A template no test starts.
-struct IdleVirtualMachine: VirtualMachineDomain.VirtualMachine {
-    var name = "template"
-    var canStart: Bool { false }
-    func start() async throws {}
-    func clone(named newName: String) async throws -> VirtualMachineDomain.VirtualMachine { self }
-    func delete() async throws {}
-    func getIPAddress() async throws -> String { "" }
-}
-
 final class MemorySSHCredentials: VirtualMachineSSHCredentialsStore {
     var username: String?
     var password: String?
@@ -149,7 +139,9 @@ final class World {
     let suiteName = "ControlTests.\(UUID().uuidString)"
     let defaults: UserDefaults
     let settings: AppStorageSettingsStore
-    let admission = HostCapacityAdmission(snapshotProvider: FixedHost(), logger: SilentLogger())
+    let capacityHost = ControlTestHost()
+    let admission: HostCapacityAdmission
+    let runners = StubRunnerHost()
     let pools: VirtualMachinePools
     let host = FakeManualHost()
     let manualStore = FakeManualStore()
@@ -192,9 +184,26 @@ final class World {
     init() {
         defaults = UserDefaults(suiteName: suiteName)!
         settings = AppStorageSettingsStore(userDefaults: defaults)
+        admission = HostCapacityAdmission(snapshotProvider: capacityHost, logger: SilentLogger())
+        let settings = settings
+        let runners = runners
         pools = VirtualMachinePools(
-            macOS: VirtualMachineFleet(logger: SilentLogger(), admission: admission, baseVirtualMachine: IdleVirtualMachine(), maximumNumberOfMachines: 2),
-            linux: VirtualMachineFleet(logger: SilentLogger(), admission: admission, baseVirtualMachine: IdleVirtualMachine(), maximumNumberOfMachines: 12),
+            macOS: VirtualMachineFleet(
+                logger: SilentLogger(), admission: admission,
+                baseVirtualMachine: StubRunnerVirtualMachine(
+                    name: "mac-template", host: runners,
+                    templateName: { settings[pool: .macOS, \.virtualMachine].selectedTemplateName }
+                ),
+                maximumNumberOfMachines: 2
+            ),
+            linux: VirtualMachineFleet(
+                logger: SilentLogger(), admission: admission,
+                baseVirtualMachine: StubRunnerVirtualMachine(
+                    name: "linux-template", host: runners,
+                    templateName: { settings[pool: .linux, \.virtualMachine].selectedTemplateName }
+                ),
+                maximumNumberOfMachines: 12
+            ),
             customRunnerName: { _ in "" }
         )
         let library = selectedLibrary
@@ -211,6 +220,7 @@ final class World {
     }
 
     deinit {
+        runners.finishAll()
         UserDefaults().removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(at: slotsFolder)
     }
