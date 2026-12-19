@@ -1,0 +1,7 @@
+{
+  "platform": "macos",
+  "macos": {
+    "xcode": "27.2"
+  },
+  "baseInstall": "cd /tmp\n[ ! -d '/agent/repos/tartelet' ] || cd '/agent/repos/tartelet' || exit $?\nbash .cursor/base-install.sh"
+}
