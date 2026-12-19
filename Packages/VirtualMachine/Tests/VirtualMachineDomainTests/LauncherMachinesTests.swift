@@ -40,6 +40,7 @@ final class LauncherMachinesTests: XCTestCase {
             ("running (pid 4242)\n", 4242),
             ("running (pid 4242)\n{\"event\":\"ready\"}\n", 4242),
             ("starting (pid 77) waiting\n", 77),
+            ("Running (PID 42)\n", 42),
             ("running\n(pid 4242)\n", nil),
             ("running\n", nil),
             ("running (pid )\n", nil),

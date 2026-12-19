@@ -26,22 +26,22 @@ public struct RunningGuest: Equatable, Sendable {
     public var writtenBytes: UInt64?
     /// A name safe to show for a guest outside Tart, taken from QEMU's `-name` option; nil when it has none.
     public var displayName: String?
-    /// The processes that started this guest's process, nearest first, up to but not including the system's own.
+    /// The guest's own process, then the processes that started it, nearest first, stopping before the system's own.
     /// Empty when they are not known.
-    public var ancestorProcessIDs: [Int32]
+    public var processLineage: [Int32]
 
     public init(
         vmDirectory: String,
         spec: GuestSpec,
         writtenBytes: UInt64? = nil,
         displayName: String? = nil,
-        ancestorProcessIDs: [Int32] = []
+        processLineage: [Int32] = []
     ) {
         self.vmDirectory = vmDirectory
         self.spec = spec
         self.writtenBytes = writtenBytes
         self.displayName = displayName
-        self.ancestorProcessIDs = ancestorProcessIDs
+        self.processLineage = processLineage
     }
 }
 

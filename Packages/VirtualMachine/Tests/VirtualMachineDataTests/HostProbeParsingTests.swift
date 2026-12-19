@@ -50,10 +50,10 @@ final class HostProbeParsingTests: XCTestCase {
         XCTAssertEqual(result.otherGuests, [
             RunningGuest(
                 vmDirectory: "process 700", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 << 30),
-                displayName: "guest", ancestorProcessIDs: [650]
+                displayName: "guest", processLineage: [700, 650]
             ),
-            RunningGuest(vmDirectory: "process 710", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30)),
-            RunningGuest(vmDirectory: "process 720", spec: GuestSpec(os: .other, cpuCount: 1, memoryBytes: 2 << 30))
+            RunningGuest(vmDirectory: "process 710", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30), processLineage: [710]),
+            RunningGuest(vmDirectory: "process 720", spec: GuestSpec(os: .other, cpuCount: 1, memoryBytes: 2 << 30), processLineage: [720])
         ])
         XCTAssertEqual(result.unreadableProcessIDs, [])
     }
@@ -110,7 +110,10 @@ final class HostProbeParsingTests: XCTestCase {
             ("-name process=desk,debug-threads=on -accel hvf", nil),
             ("-accel hvf -name", nil),
             ("-name -accel hvf", nil),
-            ("-name guest=/tmp/Example -accel hvf", nil)
+            ("-name guest=/tmp/Example -accel hvf", nil),
+            ("-name foo /tmp/disk.qcow2 -accel hvf", "foo"),
+            ("-name guest=foo disk.img -accel hvf", "foo"),
+            ("-name guest=Example Desk disk.raw", "Example Desk")
         ]
         for (arguments, expected) in cases {
             let words = arguments.split(separator: " ")
@@ -130,10 +133,10 @@ final class HostProbeParsingTests: XCTestCase {
         let guests = Dictionary(
             uniqueKeysWithValues: HostProbeParsing.virtualMachineProcesses(processes).otherGuests.map { ($0.vmDirectory, $0) }
         )
-        XCTAssertEqual(guests["process 720"]?.ancestorProcessIDs, [710, 700], "nearest first, never the system's own process 1")
+        XCTAssertEqual(guests["process 720"]?.processLineage, [720, 710, 700], "its own process, then nearest first, never the system's own process 1")
         XCTAssertEqual(guests["process 720"]?.displayName, "Example Desk")
-        XCTAssertEqual(guests["process 730"]?.ancestorProcessIDs, [])
-        XCTAssertEqual(guests["process 740"]?.ancestorProcessIDs, [741], "a loop in the process list ends the walk")
+        XCTAssertEqual(guests["process 730"]?.processLineage, [730])
+        XCTAssertEqual(guests["process 740"]?.processLineage, [740, 741], "a loop in the process list ends the walk")
     }
 
     // Apple's limit of two virtual machines covers macOS guests only; a QEMU or Linux guest never takes one of those seats.

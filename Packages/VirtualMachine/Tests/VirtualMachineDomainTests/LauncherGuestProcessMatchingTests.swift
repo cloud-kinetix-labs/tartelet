@@ -9,13 +9,14 @@ final class LauncherGuestProcessMatchingTests: XCTestCase {
     private let otherGuest = RunningGuest(
         vmDirectory: "process 9",
         spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30),
-        displayName: "Unrelated"
+        displayName: "Unrelated",
+        processLineage: [99]
     )
 
     private func startedUnder(_ processes: [Int32], pid: Int, name: String? = "Example Desk", memory: UInt64 = 16 << 30) -> RunningGuest {
         RunningGuest(
             vmDirectory: "process \(pid)", spec: GuestSpec(os: .other, cpuCount: 8, memoryBytes: memory),
-            displayName: name, ancestorProcessIDs: processes
+            displayName: name, processLineage: processes
         )
     }
 
@@ -27,6 +28,26 @@ final class LauncherGuestProcessMatchingTests: XCTestCase {
         await world.machines.refresh()
         XCTAssertEqual(world.machines.otherGuests.map(\.displayName), ["Unrelated"], "its own guest is on its row, not listed again")
         XCTAssertEqual(world.machines.machines.first?.spec, own.spec, "the row shows the size the guest really runs with")
+    }
+
+    func testAStatusThatNamesTheGuestsOwnProcessClaimsIt() async throws {
+        let world = LauncherWorld(status: "running (pid 43)")
+        let own = startedUnder([43, 41], pid: 43)
+        world.host.otherGuests = [own, otherGuest]
+        try await world.machines.addLauncher(.example(guestName: "Example"))
+        await world.machines.refresh()
+        XCTAssertEqual(world.machines.otherGuests.map(\.displayName), ["Unrelated"], "a pid-file launcher names the guest's own process")
+        XCTAssertEqual(world.machines.machines.first?.spec, own.spec)
+    }
+
+    func testAProcessTwoVMsNameIsNotGuessedBetween() async throws {
+        let world = LauncherWorld(status: "running (pid 40)")
+        _ = world.launcher.add(.example("second-vm"), status: "running (pid 40)")
+        world.host.otherGuests = [startedUnder([40], pid: 43)]
+        try await world.machines.addLauncher(.example(guestName: "Example"))
+        try await world.machines.addLauncher(.example("second-vm", guestName: "Second"))
+        await world.machines.refresh()
+        XCTAssertEqual(world.machines.otherGuests.count, 1, "two VMs name one process, so neither owns what runs under it")
     }
 
     func testAVMWithNoDeclaredNameOwnsTheGuestStartedUnderItsProcessToo() async throws {

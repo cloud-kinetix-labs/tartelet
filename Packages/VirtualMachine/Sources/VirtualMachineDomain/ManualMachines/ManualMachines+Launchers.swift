@@ -72,8 +72,9 @@ extension ManualMachines {
 
     /// Splits the guests outside Tart into the one each launcher VM runs and the rest, which are unknown to Tartelet.
     /// A guest carrying the exact name a VM declares is that VM's. A VM whose declared name matches nothing, or that
-    /// declares none, owns the one still unclaimed guest started under the process its status line names; with two
-    /// such guests, or none, it owns nothing, so a guess never hides a guest or frees a reservation.
+    /// declares none, owns the one still unclaimed guest that is, or was started under, the process its status line
+    /// names. With two such guests, none, or a process that more than one VM names, it owns nothing, so a guess
+    /// never hides a guest.
     static func claimGuests(
         _ guests: [RunningGuest], by launchers: [LauncherMachine], processIDs: [ManualMachineID: Int32]
     ) -> (own: [ManualMachineID: RunningGuest], unclaimed: [RunningGuest]) {
@@ -85,11 +86,12 @@ extension ManualMachines {
                 own[launcher.id] = guest
             }
         }
+        let namedBy = Dictionary(grouping: processIDs.values) { $0 }
         for launcher in launchers where own[launcher.id] == nil {
-            guard let process = processIDs[launcher.id] else {
+            guard let process = processIDs[launcher.id], namedBy[process]?.count == 1 else {
                 continue
             }
-            let started = guests.filter { !claimed.contains($0.vmDirectory) && $0.ancestorProcessIDs.contains(process) }
+            let started = guests.filter { !claimed.contains($0.vmDirectory) && $0.processLineage.contains(process) }
             if started.count == 1, let guest = started.first {
                 own[launcher.id] = guest
                 claimed.insert(guest.vmDirectory)

@@ -367,7 +367,7 @@ enum HostProbeParsing {
             if let spec = process.spec {
                 result.otherGuests.append(RunningGuest(
                     vmDirectory: "process \(process.pid)", spec: spec, displayName: process.name,
-                    ancestorProcessIDs: ancestors(of: process.pid, parents: parents)
+                    processLineage: [process.pid] + ancestors(of: process.pid, parents: parents)
                 ))
             } else {
                 result.unreadableProcessIDs.append(process.pid)

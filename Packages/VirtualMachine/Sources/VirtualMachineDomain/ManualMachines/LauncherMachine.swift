@@ -123,7 +123,7 @@ public enum LauncherStatus {
     /// The process the first line names as the VM's own, as in `running (pid 4242)`; nil when it names none.
     /// A guest started under that process is this VM's, whatever the guest is called.
     public static func processID(output: String) -> Int32? {
-        guard let line = output.split(whereSeparator: \.isNewline).first, let marker = line.range(of: "(pid ") else {
+        guard let line = output.split(whereSeparator: \.isNewline).first, let marker = line.range(of: "(pid ", options: .caseInsensitive) else {
             return nil
         }
         let rest = line[marker.upperBound...]

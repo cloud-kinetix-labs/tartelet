@@ -44,13 +44,16 @@ extension HostProbeParsing {
     }
 
     /// The guest's `-name` (or its `guest=` part), only when it is a short plain name; nothing else is ever shown.
-    /// `ps` prints the arguments joined by single spaces, so a name that contains spaces runs up to the next option.
+    /// `ps` prints the arguments joined by single spaces, so a name that contains spaces runs up to the next option, or
+    /// up to a disk image given without an option.
     static func qemuDisplayName(_ arguments: [Substring]) -> String? {
         let options = arguments.map(normalizedOption)
         guard let index = options.firstIndex(of: "-name") else {
             return nil
         }
-        let parts = arguments[(index + 1)...].prefix { !$0.hasPrefix("-") }
+        let imageSuffixes = [".img", ".qcow", ".qcow2", ".raw", ".iso", ".vmdk", ".vdi"]
+        let parts = arguments[(index + 1)...]
+            .prefix { !$0.hasPrefix("-") && !$0.contains("/") && !imageSuffixes.contains(where: $0.hasSuffix) }
             .joined(separator: " ").split(separator: ",", omittingEmptySubsequences: false)
         let value = parts.first { $0.hasPrefix("guest=") }.map { $0.dropFirst("guest=".count) }
             ?? parts.first.flatMap { $0.contains("=") ? nil : $0 }
