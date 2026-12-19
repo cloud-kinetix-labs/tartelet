@@ -582,6 +582,10 @@ internal enum L10n {
       internal static let keepAwake = L10n.tr("Localizable", "settings.virtual_machine.keep_awake", fallback: "Keep this Mac Awake While Runners or Role VMs Run")
       /// Prevents idle sleep while a runner pool or a slots role VM is running. The hold is released when they stop, and when Tartelet quits.
       internal static let keepAwakeFooter = L10n.tr("Localizable", "settings.virtual_machine.keep_awake_footer", fallback: "Prevents idle sleep while a runner pool or a slots role VM is running. The hold is released when they stop, and when Tartelet quits.")
+      /// Launch the Headless Daemon at Login
+      internal static let launchAtLogin = L10n.tr("Localizable", "settings.virtual_machine.launch_at_login", fallback: "Launch the Headless Daemon at Login")
+      /// After login the daemon restores runner pools and the slots plan without opening the menu bar.
+      internal static let launchAtLoginFooter = L10n.tr("Localizable", "settings.virtual_machine.launch_at_login_footer", fallback: "After login the daemon restores runner pools and the slots plan without opening the menu bar.")
       /// Start VMs at Memory Pressure
       internal static let pressureTitle = L10n.tr("Localizable", "settings.virtual_machine.pressure.title", fallback: "Start VMs at Memory Pressure")
       /// Normal only

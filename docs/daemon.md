@@ -28,3 +28,5 @@ The daemon and the menu-bar app never own the control socket at the same time. S
 Settings and Keychain credentials saved through the daemon are the same ones the menu-bar app uses, and they persist across daemon restarts.
 
 `tartelet schema` describes `daemon start`, `daemon stop`, and the `answeringProcess` field on `status`.
+
+To start the daemon at login and restore pools and the slots plan, see [Launching the headless daemon at login](login-restore.md).
