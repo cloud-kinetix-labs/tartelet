@@ -9,6 +9,8 @@ public protocol ManualMachineHost: AnyObject, Sendable {
     /// Running `tart run` guests, by library and name, and running guests outside Tart.
     func runningGuests() async -> (tart: [ManualMachineID], other: [RunningGuest])
     func clone(_ source: String, as id: ManualMachineID) async throws
+    /// Deletes a Tart machine. Used to remove an orphaned runner clone; never used for a template, copy or manual VM.
+    func delete(_ id: ManualMachineID) async throws
     /// Starts the guest with its window and without clipboard sharing. A launched process is not yet a running guest.
     func launch(_ id: ManualMachineID) async throws -> ManualLaunch
     /// Asks the guest's own system to shut down. Never stops the virtual machine itself.
