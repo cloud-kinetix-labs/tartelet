@@ -29,7 +29,7 @@ public enum MCPServer {
     static func handle(_ line: String, client: ControlClient) -> [String: Any]? {
         guard let data = line.data(using: .utf8),
               let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return error(id: nil, code: -32700, message: "Parse error")
+            return error(id: nil, code: -32_700, message: "Parse error")
         }
         let method = message["method"] as? String
         let id = message["id"]
@@ -49,7 +49,7 @@ public enum MCPServer {
         case "tools/call":
             return call(id: id, params: message["params"] as? [String: Any] ?? [:], client: client)
         default:
-            return error(id: id, code: -32601, message: "Method not found: \(method ?? "")")
+            return error(id: id, code: -32_601, message: "Method not found: \(method ?? "")")
         }
     }
 
@@ -70,7 +70,7 @@ public enum MCPServer {
 
     private static func call(id: Any?, params: [String: Any], client: ControlClient) -> [String: Any] {
         guard let name = params["name"] as? String, let command = ControlMCP.command(named: name) else {
-            return error(id: id, code: -32602, message: "Unknown tool: \(params["name"] as? String ?? "")")
+            return error(id: id, code: -32_602, message: "Unknown tool: \(params["name"] as? String ?? "")")
         }
         let arguments = params["arguments"] as? [String: Any] ?? [:]
         let argv = ControlMCP.argv(for: command, arguments: arguments)

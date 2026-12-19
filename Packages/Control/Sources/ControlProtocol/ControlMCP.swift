@@ -162,7 +162,7 @@ public enum ControlMCP {
         let raw = value(arguments, named: flag.name) ?? arguments[flag.name]
         switch flag.kind {
         case .bool:
-            if bool(raw) == true {
+            if bool(raw) {
                 argv.append(flag.name)
             }
         case .count:
@@ -220,14 +220,14 @@ public enum ControlMCP {
         }
     }
 
-    private static func bool(_ value: Any?) -> Bool? {
+    private static func bool(_ value: Any?) -> Bool {
         switch value {
         case let flag as Bool:
             flag
         case let number as NSNumber:
             number.boolValue
         default:
-            nil
+            false
         }
     }
 }

@@ -193,7 +193,7 @@ final class MCPBinaryHarness: @unchecked Sendable {
             throw MCPHarnessError.timedOut
         }
         var fds = [pollfd(fd: stdout.fileDescriptor, events: Int16(POLLIN), revents: 0)]
-        let ready = poll(&fds, 1, Int32(remaining * 1000))
+        let ready = poll(&fds, 1, Int32(remaining * 1_000))
         if ready == 0 {
             throw MCPHarnessError.timedOut
         }

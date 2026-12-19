@@ -20,7 +20,13 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
         try await super.tearDown()
     }
 
-    private func started() async throws -> (SlotRig, CLIBinaryHarness, MCPBinaryHarness) {
+    private struct Session {
+        var rig: SlotRig
+        var cli: CLIBinaryHarness
+        var mcp: MCPBinaryHarness
+    }
+
+    private func started() async throws -> Session {
         let binary = try CLIBinaryHarness.requireBinary()
         let rig = try await SlotRig()
         rig.startServer()
@@ -30,7 +36,7 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
         let mcp = MCPBinaryHarness(binary: binary, socketPath: rig.socket)
         try await Self.offMain { try mcp.start() }
         self.mcp = mcp
-        return (rig, cli, mcp)
+        return Session(rig: rig, cli: cli, mcp: mcp)
     }
 
     private func offlineMCP() async throws -> MCPBinaryHarness {
@@ -43,11 +49,11 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
     }
 
     func testMCPServeListsOneToolPerControlCommandFromSchema() async throws {
-        let (_, cli, mcp) = try await started()
-        let schema = try await cli.run(["schema"])
+        let session = try await started()
+        let schema = try await session.cli.run(["schema"])
         CLIEnvelope.assertValid(schema)
         let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
-        let tools = try await Self.offMain { try mcp.listTools() }
+        let tools = try await Self.offMain { try session.mcp.listTools() }
 
         let expected = commands.compactMap { command -> String? in
             guard command["cliOnly"] as? Bool != true else {
@@ -86,14 +92,14 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
     }
 
     func testReadOnlyToolReturnsTheSameResultAsTheCLI() async throws {
-        let (rig, cli, mcp) = try await started()
-        try await prepareWorld(rig)
+        let session = try await started()
+        try await prepareWorld(session.rig)
 
-        let cliStatus = try await cli.run(["status"])
+        let cliStatus = try await session.cli.run(["status"])
         CLIEnvelope.assertValid(cliStatus)
         XCTAssertEqual(cliStatus.exit, 0)
 
-        let mcpStatus = try await Self.offMain { try mcp.call("status") }
+        let mcpStatus = try await Self.offMain { try session.mcp.call("status") }
         assertEnvelope(mcpStatus)
         XCTAssertEqual(mcpStatus.exit, cliStatus.exit)
         XCTAssertEqual(mcpStatus.ok, cliStatus.ok)
@@ -102,44 +108,44 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
     }
 
     func testWriteToolHonoursDryRunAndIfGenerationAndReturnsTheCLIEnvelope() async throws {
-        let (rig, cli, mcp) = try await started()
-        try await prepareSlots(rig, cli)
+        let session = try await started()
+        try await prepareSlots(session.rig, session.cli)
 
-        let before = try await cli.run(["slots"])
+        let before = try await session.cli.run(["slots"])
         let generation = try XCTUnwrap((before.result["plan"] as? [String: Any])?["generation"] as? Int)
 
-        let cliDry = try await cli.run(["slots", "set", "--pool", "1", "--dry-run"])
+        let cliDry = try await session.cli.run(["slots", "set", "--pool", "1", "--dry-run"])
         CLIEnvelope.assertValid(cliDry)
         XCTAssertEqual(cliDry.exit, 0)
         XCTAssertEqual(cliDry.result["dryRun"] as? Bool, true)
 
         let mcpDry = try await Self.offMain {
-            try mcp.call("slots_set", arguments: ["pool": 1, "dryRun": true])
+            try session.mcp.call("slots_set", arguments: ["pool": 1, "dryRun": true])
         }
         assertEnvelope(mcpDry)
         XCTAssertEqual(mcpDry.exit, cliDry.exit)
         XCTAssertEqual(mcpDry.result["dryRun"] as? Bool, true)
         XCTAssertEqual((mcpDry.result["plan"] as? [String: Any])?["pool"] as? Int, 1)
-        let afterDry = try await cli.run(["slots"])
+        let afterDry = try await session.cli.run(["slots"])
         XCTAssertEqual((afterDry.result["plan"] as? [String: Any])?["generation"] as? Int, generation, "dry-run wrote nothing")
 
-        let cliWrite = try await cli.run(["slots", "set", "--pool", "1", "--vm", "qa-1", "--if-generation", "\(generation)"])
+        let cliWrite = try await session.cli.run(["slots", "set", "--pool", "1", "--vm", "qa-1", "--if-generation", "\(generation)"])
         XCTAssertEqual(cliWrite.exit, 0, cliWrite.stdoutText)
         let next = generation + 1
 
         let stale = try await Self.offMain {
-            try mcp.call("slots_switch", arguments: ["from": "qa-1", "to": "pool", "ifGeneration": generation])
+            try session.mcp.call("slots_switch", arguments: ["from": "qa-1", "to": "pool", "ifGeneration": generation])
         }
         assertEnvelope(stale)
         XCTAssertEqual(stale.exit, 1)
         XCTAssertEqual(stale.code, "generationConflict")
         XCTAssertEqual(stale.error?["generation"] as? Int, next)
         XCTAssertTrue(stale.isError)
-        let unchanged = try await cli.run(["slots"])
+        let unchanged = try await session.cli.run(["slots"])
         XCTAssertEqual((unchanged.result["plan"] as? [String: Any])?["generation"] as? Int, next)
 
         let matched = try await Self.offMain {
-            try mcp.call("slots_set", arguments: ["pool": 2, "ifGeneration": next])
+            try session.mcp.call("slots_set", arguments: ["pool": 2, "ifGeneration": next])
         }
         assertEnvelope(matched)
         XCTAssertEqual(matched.exit, 0, matched.text)
@@ -169,14 +175,14 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
         XCTAssertEqual(reply.code, "not-running")
         XCTAssertEqual(reply.envelope["ok"] as? Bool, false)
         XCTAssertTrue(reply.isError)
-        XCTAssertEqual(reply.raw["structuredContent"] as? [String: Any] != nil, true, "exit 69 is structured content")
+        XCTAssertNotNil(reply.raw["structuredContent"], "exit 69 is structured content")
     }
 
     func testToolsAreAnnotatedReadOnlyWriteOrDestructiveMatchingTheCommandTable() async throws {
-        let (_, cli, mcp) = try await started()
-        let schema = try await cli.run(["schema"])
+        let session = try await started()
+        let schema = try await session.cli.run(["schema"])
         let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
-        let tools = try await Self.offMain { try mcp.listTools() }
+        let tools = try await Self.offMain { try session.mcp.listTools() }
         let byName = Dictionary(uniqueKeysWithValues: tools.compactMap { tool -> (String, [String: Any])? in
             guard let name = tool["name"] as? String else {
                 return nil
@@ -207,21 +213,21 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
     }
 
     func testSecretValuesNeverAppearInToolResultsOrErrors() async throws {
-        let (rig, _, mcp) = try await started()
-        rig.world.ssh[.linux]?.username = "runner"
-        rig.world.ssh[.linux]?.password = "pa55-never-printed"
-        rig.world.gitHub.appId = "424242"
-        rig.world.gitHub.privateKey = Data("-----BEGIN KEY never printed-----".utf8)
+        let session = try await started()
+        session.rig.world.ssh[.linux]?.username = "runner"
+        session.rig.world.ssh[.linux]?.password = "pa55-never-printed"
+        session.rig.world.gitHub.appId = "424242"
+        session.rig.world.gitHub.privateKey = Data("-----BEGIN KEY never printed-----".utf8)
 
-        let status = try await Self.offMain { try mcp.call("status") }
+        let status = try await Self.offMain { try session.mcp.call("status") }
         assertEnvelope(status)
         XCTAssertEqual(status.exit, 0)
-        let settings = try await Self.offMain { try mcp.call("settings_get") }
+        let settings = try await Self.offMain { try session.mcp.call("settings_get") }
         assertEnvelope(settings)
         XCTAssertEqual(settings.exit, 0)
 
         let refused = try await Self.offMain {
-            try mcp.call("settings_set", arguments: ["arguments": ["gitHub.privateKey", "-----BEGIN KEY never printed-----"]])
+            try session.mcp.call("settings_set", arguments: ["arguments": ["gitHub.privateKey", "-----BEGIN KEY never printed-----"]])
         }
         assertEnvelope(refused)
 
