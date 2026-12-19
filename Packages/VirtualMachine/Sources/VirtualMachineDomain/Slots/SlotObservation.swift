@@ -16,16 +16,20 @@ public struct SlotError: LocalizedError, Equatable {
         case notInPlan
         case alreadyInPlan
         case planChanged
+        case generationConflict
         case planUnwritable
         case storeUnreadable
     }
 
     public var code: Code
     public var message: String
+    /// The plan generation in force when a guarded write was refused.
+    public var generation: Int?
 
-    public init(_ code: Code, _ message: String) {
+    public init(_ code: Code, _ message: String, generation: Int? = nil) {
         self.code = code
         self.message = message
+        self.generation = generation
     }
 
     public var errorDescription: String? {
