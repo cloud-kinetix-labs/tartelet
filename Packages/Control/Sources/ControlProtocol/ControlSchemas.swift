@@ -37,6 +37,8 @@ enum ControlSchemas {
         "vm start": machineChange,
         "vm stop": machineChange,
         "vm exec": vmExec,
+        "vm ip": vmIP,
+        "vm wait": vmWait,
         "vm add": vmAdd,
         "vm copy": vmCopy,
         "vm remove": vmRemove,
