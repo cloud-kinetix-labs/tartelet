@@ -51,9 +51,10 @@ extension HostProbeParsing {
         guard let index = options.firstIndex(of: "-name") else {
             return nil
         }
-        let imageSuffixes = [".img", ".qcow", ".qcow2", ".raw", ".iso", ".vmdk", ".vdi"]
-        let parts = arguments[(index + 1)...]
-            .prefix { !$0.hasPrefix("-") && !$0.contains("/") && !imageSuffixes.contains(where: $0.hasSuffix) }
+        let imageSuffixes = [".img", ".qcow", ".qcow2", ".raw", ".iso", ".vmdk", ".vdi", ".vhd", ".vhdx", ".vpc", ".qed", ".dmg"]
+        let parts = arguments[(index + 1)...].prefix { word in
+            !word.hasPrefix("-") && !word.contains("/") && !imageSuffixes.contains { word.lowercased().hasSuffix($0) }
+        }
             .joined(separator: " ").split(separator: ",", omittingEmptySubsequences: false)
         let value = parts.first { $0.hasPrefix("guest=") }.map { $0.dropFirst("guest=".count) }
             ?? parts.first.flatMap { $0.contains("=") ? nil : $0 }

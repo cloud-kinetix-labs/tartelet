@@ -113,7 +113,10 @@ final class HostProbeParsingTests: XCTestCase {
             ("-name guest=/tmp/Example -accel hvf", nil),
             ("-name foo /tmp/disk.qcow2 -accel hvf", "foo"),
             ("-name guest=foo disk.img -accel hvf", "foo"),
-            ("-name guest=Example Desk disk.raw", "Example Desk")
+            ("-name guest=Example Desk disk.raw", "Example Desk"),
+            ("-name foo disk.vhdx -accel hvf", "foo"),
+            ("-name foo DISK.IMG -accel hvf", "foo"),
+            ("-name foo disk.QED", "foo")
         ]
         for (arguments, expected) in cases {
             let words = arguments.split(separator: " ")

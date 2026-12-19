@@ -87,14 +87,20 @@ extension ManualMachines {
             }
         }
         let namedBy = Dictionary(grouping: processIDs.values) { $0 }
-        for launcher in launchers where own[launcher.id] == nil {
-            guard let process = processIDs[launcher.id], namedBy[process]?.count == 1 else {
-                continue
-            }
-            let started = guests.filter { !claimed.contains($0.vmDirectory) && $0.processLineage.contains(process) }
-            if started.count == 1, let guest = started.first {
-                own[launcher.id] = guest
-                claimed.insert(guest.vmDirectory)
+        // A claim can leave another VM with exactly one candidate, so go on until a pass claims nothing, whatever the order.
+        var claimedInPass = true
+        while claimedInPass {
+            claimedInPass = false
+            for launcher in launchers where own[launcher.id] == nil {
+                guard let process = processIDs[launcher.id], namedBy[process]?.count == 1 else {
+                    continue
+                }
+                let started = guests.filter { !claimed.contains($0.vmDirectory) && $0.processLineage.contains(process) }
+                if started.count == 1, let guest = started.first {
+                    own[launcher.id] = guest
+                    claimed.insert(guest.vmDirectory)
+                    claimedInPass = true
+                }
             }
         }
         return (own, guests.filter { !claimed.contains($0.vmDirectory) })

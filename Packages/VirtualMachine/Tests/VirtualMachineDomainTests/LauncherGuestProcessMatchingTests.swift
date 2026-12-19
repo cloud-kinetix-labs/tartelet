@@ -50,6 +50,24 @@ final class LauncherGuestProcessMatchingTests: XCTestCase {
         XCTAssertEqual(world.machines.otherGuests.count, 1, "two VMs name one process, so neither owns what runs under it")
     }
 
+    func testWhichVMClaimsFirstDoesNotChangeWhoOwnsWhat() async throws {
+        let first = startedUnder([43, 40], pid: 43, name: "Example Desk", memory: 4 << 30)
+        let second = startedUnder([44, 40], pid: 44, name: "Example Lab", memory: 6 << 30)
+        for order in [["example-vm", "second-vm"], ["second-vm", "example-vm"]] {
+            let world = LauncherWorld(status: "running (pid 40)")
+            _ = world.launcher.add(.example("second-vm"), status: "running (pid 43)")
+            world.host.otherGuests = [first, second]
+            for name in order {
+                try await world.machines.addLauncher(.example(name, guestName: "Declared \(name)"))
+            }
+            await world.machines.refresh()
+            XCTAssertEqual(world.machines.otherGuests, [], "\(order): the one VM that names the app process is left with the guest the other did not take")
+            let specs = Dictionary(uniqueKeysWithValues: world.machines.machines.map { ($0.id.name, $0.spec) })
+            XCTAssertEqual(specs["second-vm"], first.spec, "\(order)")
+            XCTAssertEqual(specs["example-vm"], second.spec, "\(order)")
+        }
+    }
+
     func testAVMWithNoDeclaredNameOwnsTheGuestStartedUnderItsProcessToo() async throws {
         let world = LauncherWorld(status: "running (pid 40)")
         let own = startedUnder([40], pid: 43)
