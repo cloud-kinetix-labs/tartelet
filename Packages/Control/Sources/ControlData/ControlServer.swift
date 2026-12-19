@@ -17,6 +17,8 @@ public final class ControlServer: @unchecked Sendable {
     }
 
     public typealias Handler = @MainActor @Sendable (ControlRequest) async -> Data
+    /// Writes NDJSON for a streaming command. Nil when the request is not a stream; otherwise an error envelope, or nil when the stream ended.
+    public typealias StreamHandler = @MainActor @Sendable (ControlRequest, @escaping @Sendable (Data) -> Bool) async -> Data?
 
     private let socketPath: String
     private let logger: Logger
@@ -30,6 +32,7 @@ public final class ControlServer: @unchecked Sendable {
     /// True when at least one local user is granted read-only access, so the socket must be reachable.
     private let sharesSocket: @Sendable () -> Bool
     private let handle: Handler
+    private let stream: StreamHandler?
     private let queue = DispatchQueue(label: "dk.shape.Tartelet.control")
     private var listener: Int32 = -1
     private var source: DispatchSourceRead?
@@ -46,6 +49,7 @@ public final class ControlServer: @unchecked Sendable {
         peerUID: @escaping @Sendable (Int32) -> uid_t? = ControlServer.peerUID,
         readOnlyAccess: @escaping @Sendable (uid_t) -> Bool = { _ in false },
         sharesSocket: @escaping @Sendable () -> Bool = { false },
+        stream: StreamHandler? = nil,
         handle: @escaping Handler
     ) {
         self.socketPath = socketPath
@@ -58,6 +62,7 @@ public final class ControlServer: @unchecked Sendable {
         self.readOnlyAccess = readOnlyAccess
         self.sharesSocket = sharesSocket
         self.handle = handle
+        self.stream = stream
     }
 
     public static let peerUID: @Sendable (Int32) -> uid_t? = UnixSocket.peerUID
@@ -218,6 +223,9 @@ private extension ControlServer {
                 ))
             }
             guard request.readsStandardInput else {
+                if request.argv.first == "events", stream != nil {
+                    return respondStreaming(to: request, on: connection, access: access)
+                }
                 return respond(to: request, on: connection, access: access)
             }
             guard let withInput = input(behind: request, arrived: arrived, on: connection, reply: reply) else {
@@ -263,6 +271,45 @@ private extension ControlServer {
             close(connection)
             return nil
         }
+    }
+
+    /// Streams NDJSON until the handler ends or the client disconnects. A usage or transport error is one envelope line.
+    func respondStreaming(to request: ControlRequest, on connection: Int32, access: Access) {
+        if access == .readOnly, ControlCommands.match(request.argv)?.command.writes == true {
+            _ = UnixSocket.writeAll(
+                connection,
+                ControlJSON.failure(
+                    .forbidden, code: "readOnly",
+                    message: "The caller is granted read-only access and asked for a write. Nothing was changed."
+                )
+            )
+            close(connection)
+            return
+        }
+        guard let stream else {
+            return respond(to: request, on: connection, access: access)
+        }
+        let write: @Sendable (Data) -> Bool = { data in
+            UnixSocket.writeAll(connection, data)
+        }
+        let answer = Answer()
+        let task = Task { @MainActor in
+            answer.set(await stream(request, write) ?? Data())
+        }
+        while !task.isCancelled {
+            if UnixSocket.peerClosed(connection) {
+                task.cancel()
+                break
+            }
+            if answer.isSet {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        if let failure = answer.takeIfPresent(), !failure.isEmpty {
+            _ = UnixSocket.writeAll(connection, failure)
+        }
+        close(connection)
     }
 
     /// Runs the handler and answers when it returns. A command that went away, because it timed out or was interrupted,
@@ -351,5 +398,13 @@ private final class Answer: @unchecked Sendable {
 
     func take() -> Data {
         lock.withLock { data } ?? ControlJSON.failure(.internalError, code: "internal", message: "The app did not produce an answer")
+    }
+
+    var isSet: Bool {
+        lock.withLock { data != nil }
+    }
+
+    func takeIfPresent() -> Data? {
+        lock.withLock { data }
     }
 }

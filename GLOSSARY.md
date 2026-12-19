@@ -217,7 +217,7 @@ _Avoid_: CPU steal, hyperthreading
 ## Job history and allocation
 
 **Job History**:
-The local record of fleet lifecycle events and imported GitHub job attempts, kept in a rolling 28-day window. Recording never blocks a runner start. `tartelet history` reads what is already stored and does not import from GitHub.
+The local record of fleet lifecycle events and imported GitHub job attempts, kept in a rolling 28-day window. Recording never blocks a runner start. `tartelet history` reads what is already stored. `tartelet history import` reads eligible jobs from GitHub into that record.
 _Avoid_: audit log, metrics, Actions log
 
 **Job Record**:
@@ -252,7 +252,7 @@ The Unix socket the running app listens on, `control.sock` in its Application Su
 _Avoid_: IPC port, RPC endpoint, HTTP API
 
 **Control Protocol**:
-One JSON line from the command to the app, one JSON line back, then the connection closes. The current protocol number is 1.
+One JSON line from the command to the app, one JSON line back, then the connection closes. The current protocol number is 1. `tartelet events` is the exception: a successful stream is NDJSON, one event object per line.
 _Avoid_: REST, gRPC, JSON-RPC
 
 **`tartelet`**:
@@ -269,7 +269,7 @@ The app object that runs each forwarded command through the same pools, manual V
 _Avoid_: API server, handler
 
 **Schema**:
-The `tartelet schema` listing of commands, flags, machine-readable result and error schemas, and error codes. `mcp serve` and `completion` are listed there as CLI-only. In slots files, `schema` is also the JSON format version; a reader refuses a version it does not know.
+The `tartelet schema` listing of commands, flags, machine-readable result and error schemas, and error codes. `mcp serve`, `completion`, and `events` are listed there as CLI-only. In slots files, `schema` is also the JSON format version; a reader refuses a version it does not know.
 _Avoid_: API spec, OpenAPI
 _Not to be confused with_: **Generation**.
 

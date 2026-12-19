@@ -104,17 +104,20 @@ final class MCPBinaryHarness: @unchecked Sendable {
         stdin?.closeFile()
         stdin = nil
         if let process {
-            waitForExit(process, timeout: 2)
+            let pid = process.processIdentifier
+            waitUntilStopped(process, timeout: 2)
             if process.isRunning {
                 process.terminate()
-                waitForExit(process, timeout: 2)
+                waitUntilStopped(process, timeout: 1)
             }
             if process.isRunning {
-                kill(process.processIdentifier, SIGKILL)
-                waitForExit(process, timeout: 1)
+                kill(pid, SIGKILL)
+                waitUntilStopped(process, timeout: 1)
             }
         }
         process = nil
+        stdout?.closeFile()
+        stderr?.closeFile()
         stdout = nil
         stderr = nil
         stdinPipe = nil
@@ -122,7 +125,8 @@ final class MCPBinaryHarness: @unchecked Sendable {
         stderrPipe = nil
     }
 
-    private func waitForExit(_ process: Process, timeout: TimeInterval) {
+    /// Poll `isRunning`. `waitUntilExit` can block on the main actor after the child has exited.
+    private func waitUntilStopped(_ process: Process, timeout: TimeInterval) {
         let deadline = Date().addingTimeInterval(timeout)
         while process.isRunning, Date() < deadline {
             Thread.sleep(forTimeInterval: 0.02)

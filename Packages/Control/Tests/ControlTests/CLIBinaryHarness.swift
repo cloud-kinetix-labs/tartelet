@@ -17,6 +17,12 @@ struct CLIBinaryHarness {
         var stderr: String
         var json: [String: Any]
 
+        var lines: [[String: Any]] {
+            stdoutText.split(separator: "\n", omittingEmptySubsequences: true).compactMap {
+                (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+            }
+        }
+
         var ok: Bool { json["ok"] as? Bool ?? false }
         var envelopeExit: Int32? { (json["exit"] as? Int).flatMap(Int32.init(exactly:)) }
         var result: [String: Any] { json["result"] as? [String: Any] ?? [:] }

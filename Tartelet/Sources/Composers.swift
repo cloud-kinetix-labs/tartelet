@@ -158,7 +158,12 @@ enum Composers {
         sharesSocket: {
             !ControlAccess.names(in: ControlAccess.savedNames()).isEmpty
         },
+        stream: { request, write in await controlService.stream(request, write: write) },
         handle: { request in await controlService.handle(request) }
+    )
+
+    @MainActor static let eventLog = EventLog(
+        directory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Events")
     )
 
     @MainActor static let controlService = ControlService(
@@ -177,7 +182,9 @@ enum Composers {
         sshProbe: AppGuestSSHProbe(client: CitadelSSHClient(logger: logger(subsystem: "GuestSSH"))),
         slots: slotController,
         keepAwake: keepAwake,
-        isEditorStarted: { editor.isStarted }
+        isEditorStarted: { editor.isStarted },
+        eventLog: eventLog,
+        logsDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Logs")
     )
 
     static let gitHubCredentialsStore = KeychainGitHubCredentialsStore(
@@ -263,7 +270,12 @@ private extension Composers {
                 )
             ),
             maximumNumberOfMachines: pool == .macOS ? 2 : maximumLinuxCount,
-            recordLifecycle: { event in recordLifecycle(event, pool: pool) }
+            recordLifecycle: { event in
+                recordLifecycle(event, pool: pool)
+                Task { @MainActor in
+                    controlService.recordLifecycle(event, pool: pool)
+                }
+            }
         )
     }
 

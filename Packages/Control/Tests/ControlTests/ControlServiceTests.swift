@@ -149,7 +149,10 @@ final class ControlServiceTests: XCTestCase {
         let settingsBefore = world.defaults.dictionaryRepresentation().filter { !$0.key.hasPrefix("NS") && !$0.key.hasPrefix("Apple") }.keys.sorted()
         let valuesBefore = settingsBefore.map { String(describing: world.defaults.object(forKey: $0)) }
 
-        for argv in [["status"], ["capacity"], ["capacity", "--macos", "1"], ["history"], ["version"], ["settings", "get"]] {
+        for argv in [
+            ["status"], ["capacity"], ["capacity", "--macos", "1"], ["history"], ["version"], ["settings", "get"],
+            ["events"], ["logs", "export"], ["allocation", "check"]
+        ] {
             let data = await world.service.handle(ControlRequest(argv: argv))
             XCTAssertNotNil(try JSONSerialization.jsonObject(with: data), argv.joined(separator: " "))
         }
@@ -162,8 +165,8 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertNotNil(try JSONSerialization.jsonObject(with: images))
         XCTAssertEqual(world.manualStore.saves, 0, "images list does not add machines to the manual VM list")
         XCTAssertGreaterThan(world.host.libraryReads, 0, "images list reads the libraries Tartelet already knows")
-        XCTAssertEqual(world.historyStore.saves, 0)
         XCTAssertEqual(world.historyClient.calls, 0, "history never imports from GitHub")
+        XCTAssertTrue(world.historyStore.ledger?.jobs.isEmpty ?? true, "reads do not import or rewrite job history")
         XCTAssertEqual(settingsBefore.map { String(describing: world.defaults.object(forKey: $0)) }, valuesBefore)
     }
 
@@ -203,7 +206,8 @@ final class ControlServiceTests: XCTestCase {
             "vm exec", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher",
             "slots role add", "slots role remove", "slots set", "slots switch", "slots drain", "slots use",
             "slots cancel", "slots preset save", "slots preset remove", "settings set",
-            "auth set", "auth clear"
+            "auth set", "auth clear",
+            "history import", "allocation apply"
         ])
     }
 

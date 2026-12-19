@@ -8,9 +8,9 @@ import XCTest
 /// Read-only control access through the shipped `tartelet` binary and the CLI binary harness.
 @MainActor
 final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
-    private var rig: SlotRig?
-    private var harness: CLIBinaryHarness?
-    private var servers: [ControlServer] = []
+    fileprivate var rig: SlotRig?
+    fileprivate var harness: CLIBinaryHarness?
+    fileprivate var servers: [ControlServer] = []
 
     override func tearDown() async throws {
         servers.forEach { $0.stop() }
@@ -21,58 +21,6 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
         rig = nil
         harness = nil
         try await super.tearDown()
-    }
-
-    private func started() async throws -> (SlotRig, CLIBinaryHarness) {
-        let binary = try CLIBinaryHarness.requireBinary()
-        let rig = try await SlotRig()
-        self.rig = rig
-        let harness = CLIBinaryHarness(binary: binary, socketPath: rig.socket)
-        self.harness = harness
-        return (rig, harness)
-    }
-
-    private func serve(_ rig: SlotRig, as uid: uid_t? = nil) {
-        servers.forEach { $0.stop() }
-        servers = []
-        unlink(rig.socket)
-        let world = rig.world
-        let suiteName = world.suiteName
-        let peerUID: @Sendable (Int32) -> uid_t?
-        if let uid {
-            peerUID = { _ in uid }
-        } else {
-            peerUID = ControlServer.peerUID
-        }
-        let server = ControlServer(
-            socketPath: rig.socket, logger: rig.logs, peerUID: peerUID,
-            readOnlyAccess: { caller in
-                ControlAccess.isGranted(caller, names: ControlAccess.savedNames(suiteName: suiteName))
-            },
-            sharesSocket: {
-                !ControlAccess.names(in: ControlAccess.savedNames(suiteName: suiteName)).isEmpty
-            }
-        ) { request in
-            await world.service.handle(request)
-        }
-        XCTAssertEqual(server.start(), .listening, "control server listens at \(rig.socket)")
-        servers.append(server)
-    }
-
-    private func run(
-        _ harness: CLIBinaryHarness, _ arguments: [String], file: StaticString = #filePath, line: UInt = #line
-    ) async throws -> CLIBinaryHarness.Reply {
-        let reply = try await harness.run(arguments)
-        CLIEnvelope.assertValid(reply, file: file, line: line)
-        return reply
-    }
-
-    private var nobodyUID: uid_t {
-        getpwnam("nobody")!.pointee.pw_uid
-    }
-
-    private var daemonUID: uid_t {
-        getpwnam("daemon")!.pointee.pw_uid
     }
 
     func testReadOnlyUsersSettingIsReadableWritableAndHonoursDryRun() async throws {
@@ -129,6 +77,8 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
             XCTAssertEqual(reply.exit, 0, arguments.joined(separator: " ") + " " + reply.stdoutText)
             owner[arguments.joined(separator: " ")] = reply
         }
+        let ownerEvents = try await harness.run(["events", "--last", "20", "--duration", "0"])
+        XCTAssertEqual(ownerEvents.exit, 0, ownerEvents.stdoutText)
 
         serve(rig, as: nobodyUID)
         for arguments in Self.reads {
@@ -141,6 +91,9 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
                 "read-only \(key) matches the owner"
             )
         }
+        let grantedEvents = try await harness.run(["events", "--last", "20", "--duration", "0"])
+        XCTAssertEqual(grantedEvents.exit, 0, grantedEvents.stdoutText)
+        XCTAssertEqual(grantedEvents.stdoutText, ownerEvents.stdoutText, "read-only events matches the owner")
     }
 
     func testGrantedReadOnlyCallerWritesAreRefusedAndNothingChanges() async throws {
@@ -178,6 +131,9 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
             XCTAssertEqual(reply.exit, 77, arguments.joined(separator: " ") + " " + reply.stdoutText)
             XCTAssertEqual(reply.code, "forbidden", arguments.joined(separator: " "))
         }
+        let events = try await harness.run(["events", "--duration", "0"])
+        XCTAssertEqual(events.exit, 77, events.stdoutText)
+        XCTAssertEqual(events.code, "forbidden")
         XCTAssertEqual(rig.world.settings.cpuOvercommit, 1)
         XCTAssertFalse(rig.world.pools.fleet(.linux).isStarted)
     }
@@ -203,6 +159,13 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
                 XCTAssertFalse(reply.stderr.contains(secret), "\(arguments) logged a secret")
                 XCTAssertFalse(rig.logs.text.contains(secret), "\(arguments) logged a secret")
             }
+        }
+        let events = try await harness.run(["events", "--last", "20", "--duration", "0"])
+        XCTAssertEqual(events.exit, 0, events.stdoutText)
+        for secret in secrets {
+            XCTAssertFalse(events.stdoutText.contains(secret), "events printed a secret")
+            XCTAssertFalse(events.stderr.contains(secret), "events logged a secret")
+            XCTAssertFalse(rig.logs.text.contains(secret), "events logged a secret")
         }
         let status = try await run(harness, ["status"])
         XCTAssertEqual(((status.result["gitHub"] as? [String: Any])?["privateKey"] as? String), "set")
@@ -282,8 +245,66 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
         XCTAssertEqual(forbidden.exit, 77)
         XCTAssertEqual(forbidden.code, "forbidden")
     }
+}
 
-    private static let reads: [[String]] = [
+private extension ReadOnlyCLIBinaryHarnessTests {
+    func started() async throws -> (SlotRig, CLIBinaryHarness) {
+        let binary = try CLIBinaryHarness.requireBinary()
+        let rig = try await SlotRig()
+        self.rig = rig
+        let harness = CLIBinaryHarness(binary: binary, socketPath: rig.socket)
+        self.harness = harness
+        return (rig, harness)
+    }
+
+    func serve(_ rig: SlotRig, as uid: uid_t? = nil) {
+        servers.forEach { $0.stop() }
+        servers = []
+        unlink(rig.socket)
+        let world = rig.world
+        let suiteName = world.suiteName
+        let peerUID: @Sendable (Int32) -> uid_t?
+        if let uid {
+            peerUID = { _ in uid }
+        } else {
+            peerUID = ControlServer.peerUID
+        }
+        let server = ControlServer(
+            socketPath: rig.socket, logger: rig.logs, peerUID: peerUID,
+            readOnlyAccess: { caller in
+                ControlAccess.isGranted(caller, names: ControlAccess.savedNames(suiteName: suiteName))
+            },
+            sharesSocket: {
+                !ControlAccess.names(in: ControlAccess.savedNames(suiteName: suiteName)).isEmpty
+            },
+            stream: { request, write in
+                await world.service.stream(request, write: write)
+            },
+            handle: { request in
+                await world.service.handle(request)
+            }
+        )
+        XCTAssertEqual(server.start(), .listening, "control server listens at \(rig.socket)")
+        servers.append(server)
+    }
+
+    func run(
+        _ harness: CLIBinaryHarness, _ arguments: [String], file: StaticString = #filePath, line: UInt = #line
+    ) async throws -> CLIBinaryHarness.Reply {
+        let reply = try await harness.run(arguments)
+        CLIEnvelope.assertValid(reply, file: file, line: line)
+        return reply
+    }
+
+    var nobodyUID: uid_t {
+        getpwnam("nobody")!.pointee.pw_uid
+    }
+
+    var daemonUID: uid_t {
+        getpwnam("daemon")!.pointee.pw_uid
+    }
+
+    static let reads: [[String]] = [
         ["status"],
         ["capacity"],
         ["vm", "list"],
@@ -296,10 +317,12 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
         ["slots", "preset", "list"],
         ["settings", "get"],
         ["settings", "get", "cpuOvercommit"],
-        ["auth", "status"]
+        ["auth", "status"],
+        ["logs", "export"],
+        ["allocation", "check"]
     ]
 
-    private static let writes: [[String]] = [
+    static let writes: [[String]] = [
         ["pool", "start"],
         ["pool", "stop"],
         ["pool", "drain"],
@@ -326,10 +349,13 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
         ["settings", "set", "keepAwake", "true"],
         ["settings", "set", "control.readOnlyUsers", ""],
         ["auth", "set", "linux.sshPassword", "--env", "TARTELET_READ_ONLY_SECRET"],
-        ["auth", "clear", "linux.sshPassword"]
+        ["auth", "clear", "linux.sshPassword"],
+        ["history", "import"],
+        ["allocation", "apply"],
+        ["allocation", "apply", "--dry-run"]
     ]
 
-    private func prepareWorld(_ rig: SlotRig) async throws {
+    func prepareWorld(_ rig: SlotRig) async throws {
         rig.world.configurePoolsReady()
         rig.world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-template")
         rig.world.settings[pool: .linux, \.virtualMachine] = .virtualMachine("linux-template")
@@ -343,14 +369,21 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
     }
 
     /// History durations are measured to the moment of the read, so two reads a second apart differ only there.
-    private func comparable(_ result: [String: Any], command: String) -> [String: Any] {
-        guard command == "history" else {
-            return result
+    /// Log export includes whatever the server has written since the previous read.
+    func comparable(_ result: [String: Any], command: String) -> [String: Any] {
+        if command == "history" {
+            return strippingLiveDurations(result) as? [String: Any] ?? result
         }
-        return strippingLiveDurations(result) as? [String: Any] ?? result
+        if command == "logs export" {
+            var stripped = result
+            stripped["logs"] = ""
+            stripped["bytes"] = 0
+            return stripped
+        }
+        return result
     }
 
-    private func strippingLiveDurations(_ value: Any) -> Any {
+    func strippingLiveDurations(_ value: Any) -> Any {
         if let dictionary = value as? [String: Any] {
             return Dictionary(uniqueKeysWithValues: dictionary.map { key, nested in
                 (key, key == "seconds" || key.hasSuffix("Seconds") ? 0 : strippingLiveDurations(nested))
@@ -362,13 +395,13 @@ final class ReadOnlyCLIBinaryHarnessTests: XCTestCase {
         return value
     }
 
-    private func socketMode(_ path: String) -> Int {
+    func socketMode(_ path: String) -> Int {
         var status = stat()
         XCTAssertEqual(lstat(path, &status), 0, path)
         return Int(status.st_mode & 0o777)
     }
 
-    private func snapshot(_ rig: SlotRig) -> WorldSnapshot {
+    func snapshot(_ rig: SlotRig) -> WorldSnapshot {
         WorldSnapshot(
             cpuOvercommit: rig.world.settings.cpuOvercommit,
             readOnlyUsers: rig.world.settings.controlReadOnlyUsers,

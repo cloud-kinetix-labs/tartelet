@@ -96,6 +96,9 @@ final class SlotRig {
             },
             sharesSocket: {
                 !ControlAccess.names(in: ControlAccess.savedNames(suiteName: suiteName)).isEmpty
+            },
+            stream: { request, write in
+                await world.service.stream(request, write: write)
             }
         ) { request in
             await world.service.handle(request)
