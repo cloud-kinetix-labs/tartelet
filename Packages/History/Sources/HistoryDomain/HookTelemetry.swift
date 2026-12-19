@@ -21,13 +21,17 @@ public struct HookTelemetryLedger: Codable, Equatable, Sendable {
     }
 
     public mutating func record(_ report: CacheHookRecord) {
-        cache.append(report)
-        cache.sort(by: Self.cacheOrder)
-        trim()
+        record(cache: [report], selective: [])
     }
 
     public mutating func record(_ report: SelectiveHookRecord) {
-        selective.append(report)
+        record(cache: [], selective: [report])
+    }
+
+    public mutating func record(cache reports: [CacheHookRecord], selective extras: [SelectiveHookRecord]) {
+        cache.append(contentsOf: reports)
+        selective.append(contentsOf: extras)
+        cache.sort(by: Self.cacheOrder)
         selective.sort(by: Self.selectiveOrder)
         trim()
     }
@@ -94,12 +98,24 @@ public final class HookTelemetry {
     }
 
     public func record(_ report: ParsedHookReport) {
-        switch report {
-        case let .cache(record):
-            ledger.record(record)
-        case let .selective(record):
-            ledger.record(record)
+        record([report])
+    }
+
+    public func record(_ reports: [ParsedHookReport]) {
+        guard !reports.isEmpty else {
+            return
         }
+        var cache: [CacheHookRecord] = []
+        var selective: [SelectiveHookRecord] = []
+        for report in reports {
+            switch report {
+            case let .cache(record):
+                cache.append(record)
+            case let .selective(record):
+                selective.append(record)
+            }
+        }
+        ledger.record(cache: cache, selective: selective)
         persist()
     }
 

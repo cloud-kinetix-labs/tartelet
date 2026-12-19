@@ -37,7 +37,8 @@ enum HookOptIn {
         !repositories(in: store).isEmpty || !templates(in: store).isEmpty
     }
 
-    /// A report is collected when its repository is opted in, or its template is, or the stored job ran on an opted-in template.
+    /// A report is collected when its repository is opted in, or the stored job ran on an opted-in template.
+    /// A claimed template is used only when no stored job has that ID, so a report cannot name a template the job did not run on.
     static func accepts(
         repository: String,
         template: String?,
@@ -52,15 +53,22 @@ enum HookOptIn {
         if repos.contains(repository) {
             return true
         }
+        if let job {
+            return runnerMatches(job.runnerName, templates: temps)
+        }
         if let template, temps.contains(template) {
             return true
         }
-        if let runner = job?.runnerName {
-            for name in temps where runner == name || runner.hasPrefix(name + "-") || runner.hasPrefix(name + " ") {
-                return true
-            }
-        }
         return false
+    }
+
+    static func runnerMatches(_ runner: String?, templates: Set<String>) -> Bool {
+        guard let runner else {
+            return false
+        }
+        return templates.contains { name in
+            runner == name || runner.hasPrefix(name + "-") || runner.hasPrefix(name + " ")
+        }
     }
 
     static func templateEnabled(_ name: String?, store: some SettingsStore) -> Bool {
@@ -75,6 +83,7 @@ enum HookOptIn {
 public enum HookInbox {
     public static let folderName = "tartelet-hooks"
     static let maximumFiles = 200
+    static let maximumEntries = 5_000
 
     public static func directory(tartHome: URL) -> URL {
         tartHome.appending(path: "cache").appending(path: folderName)
@@ -118,7 +127,7 @@ public enum HookInbox {
         }
         defer { closedir(stream) }
         var names: [String] = []
-        while let entry = readdir(stream) {
+        while names.count < maximumEntries, let entry = readdir(stream) {
             names.append(withUnsafePointer(to: &entry.pointee.d_name) {
                 $0.withMemoryRebound(to: CChar.self, capacity: Int(NAME_MAX) + 1) { String(cString: $0) }
             })

@@ -100,6 +100,7 @@ public extension ControlCommands {
             summary: "Submit one cache or selective-execution hook report from standard input.",
             details: "Reads one JSON object from standard input. The report is stored only when hooks are opted in for its "
                 + "repository (`analytics.hooks.repositories`) or runner template (`analytics.hooks.templates`). "
+                + "When a stored job has that ID, template opt-in uses that job's runner name; a claimed template is used only when no stored job has that ID. "
                 + "When both settings are empty, the default, nothing is stored and the reply is accepted false with reason hooksDisabled. "
                 + "A cache report needs kind cache, repository, jobID, key, result hit|partial|miss, sizeBytes, restoreSeconds, "
                 + "saveSeconds and persistent, and may name step, stepName and template. A selective-execution report needs "

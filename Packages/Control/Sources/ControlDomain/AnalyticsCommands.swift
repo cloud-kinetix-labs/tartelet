@@ -152,6 +152,7 @@ private extension AnalyticsCommands {
         guard HookOptIn.isEnabled(store: settings) else {
             return
         }
+        var accepted: [ParsedHookReport] = []
         HookInbox.drain(inbox()) { data in
             guard case let .success(parsed) = HookReportParser.parse(data, recordedAt: Date()) else {
                 return
@@ -160,9 +161,10 @@ private extension AnalyticsCommands {
             let job = storedJob(for: identity)
             if jobMatches(identity, job: job),
                HookOptIn.accepts(repository: identity.repository, template: identity.template, job: job, store: settings) {
-                hooks.record(parsed)
+                accepted.append(parsed)
             }
         }
+        hooks.record(accepted)
     }
 
     func storedJob(for identity: HookIdentity) -> JobRecord? {

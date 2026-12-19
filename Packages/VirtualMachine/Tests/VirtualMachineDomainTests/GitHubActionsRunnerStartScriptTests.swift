@@ -170,6 +170,14 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
         XCTAssertTrue(env.contains { $0.hasPrefix("TARTELET_HOOKS_INBOX=") && $0.hasSuffix("/tartelet-hooks") })
     }
 
+    func testABlockedHookInboxDoesNotStopTheRunner() async throws {
+        for system in [GuestFixture.System.macOS, .linux] {
+            try await assertRunnerStarts(system: system, blockingInboxWith: .file)
+            try await assertRunnerStarts(system: system, blockingInboxWith: .brokenLink)
+            try await assertRunnerStarts(system: system, blockingInboxWith: .readOnlyShare)
+        }
+    }
+
     func testDiagnosticsNeverContainTheTokenOrScript() async throws {
         let fixture = try GuestFixture(system: .linux)
         try fixture.installRunner(.preinstalled)
@@ -179,5 +187,54 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
         XCTAssertFalse(diagnostics.contains(FakeGitHubClient.registrationToken))
         XCTAssertFalse(diagnostics.contains("config.sh"))
         XCTAssertFalse(fixture.record("script-output")?.contains(FakeGitHubClient.registrationToken) ?? true)
+    }
+}
+
+private extension GitHubActionsRunnerStartScriptTests {
+    enum BlockedInbox {
+        case file
+        case brokenLink
+        case readOnlyShare
+    }
+
+    func assertRunnerStarts(system: GuestFixture.System, blockingInboxWith blocked: BlockedInbox) async throws {
+        let fixture = try GuestFixture(system: system)
+        try fixture.installRunner(.preinstalled)
+        let cache = fixture.homeURL.appending(path: "cache")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let inbox = cache.appending(path: "tartelet-hooks")
+        switch blocked {
+        case .file:
+            try Data("not a folder".utf8).write(to: inbox)
+        case .brokenLink:
+            try FileManager.default.createSymbolicLink(
+                at: inbox, withDestinationURL: cache.appending(path: "missing-hooks")
+            )
+        case .readOnlyShare:
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: cache.path)
+        }
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cache.path)
+        }
+
+        var configuration = FakeRunnerConfiguration()
+        configuration.analyticsHooksEnabled = true
+        _ = try await connect(fixture, configuration: configuration)
+
+        let env = try XCTUnwrap(fixture.record("run-env")?.lines, "\(system) \(blocked)")
+        XCTAssertFalse(env.contains("TARTELET_ANALYTICS_HOOKS=1"), "\(system) \(blocked)")
+        XCTAssertFalse(env.contains { $0.hasPrefix("TARTELET_HOOKS_INBOX=") }, "\(system) \(blocked)")
+        XCTAssertEqual(fixture.record("script-status")?.trimmed, "0", "\(system) \(blocked)")
+        switch blocked {
+        case .file:
+            XCTAssertEqual(try String(contentsOf: inbox, encoding: .utf8), "not a folder")
+        case .brokenLink:
+            XCTAssertEqual(
+                try FileManager.default.destinationOfSymbolicLink(atPath: inbox.path),
+                cache.appending(path: "missing-hooks").path
+            )
+        case .readOnlyShare:
+            XCTAssertFalse(FileManager.default.fileExists(atPath: inbox.path))
+        }
     }
 }

@@ -164,6 +164,31 @@ final class CLIBinaryHarnessHookSafetyTests: HookHarnessTestCase {
         XCTAssertFalse(left.contains("z.json"))
     }
 
+    func testAStoredJobCannotClaimAnOptedInTemplateItDidNotRunOn() async throws {
+        let (rig, harness) = try await started()
+        try await seedJobs(rig, harness)
+        _ = try await run(harness, ["settings", "set", "analytics.hooks.templates", "evil-template"])
+
+        let spoofed = try await run(
+            harness, ["analytics", "report"],
+            stdin: cacheReport(jobID: 81, result: "hit", template: "evil-template")
+        )
+        XCTAssertEqual(spoofed.exit, 0, spoofed.stdoutText)
+        XCTAssertEqual(spoofed.result["accepted"] as? Bool, false)
+        XCTAssertEqual(spoofed.result["stored"] as? Bool, false)
+        XCTAssertEqual(spoofed.result["reason"] as? String, "hooksDisabled")
+        await rig.world.hooks.load()
+        XCTAssertTrue(rig.world.hooks.stored.cache.isEmpty)
+
+        _ = try await run(harness, ["settings", "set", "analytics.hooks.templates", "mac-template"])
+        let matched = try await run(harness, ["analytics", "report"], stdin: cacheReport(jobID: 81, result: "hit"))
+        XCTAssertEqual(matched.exit, 0, matched.stdoutText)
+        XCTAssertEqual(matched.result["accepted"] as? Bool, true)
+        XCTAssertEqual(matched.result["stored"] as? Bool, true)
+        await rig.world.hooks.load()
+        XCTAssertEqual(rig.world.hooks.stored.cache.map(\.jobID), [81])
+    }
+
     func testReadOnlyAnalyticsNeverRewriteTheHookStore() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "hooks-readonly-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
