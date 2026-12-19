@@ -8,9 +8,9 @@ import VirtualMachineDomain
 /// Runs each command through the objects the Settings window and the menu bar use, and answers in JSON.
 /// Reads, except `vm start` and `vm stop`, which do what the Settings window's Start and Shut Down do, `vm exec`, which
 /// runs a command inside a guest, `pool start` (the menu bar's Start), `pool drain` (the menu bar's Stop), `pool stop`
-/// (an immediate stop that deletes clones), and the slots writes, which change only the Slots folder. Nothing here saves a setting.
-/// `vm list`, `vm exec` and every slots command run the same discovery the Settings window runs, which can add running
-/// guests from other libraries to the saved list.
+/// (an immediate stop that deletes clones), `settings set`, which saves the Settings window's store, and the slots writes,
+/// which change only the Slots folder. `vm list`, `vm exec` and every slots command run the same discovery the Settings
+/// window runs, which can add running guests from other libraries to the saved list.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -22,6 +22,8 @@ public final class ControlService<Store: SettingsStore> {
     private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let gitHubCredentialsStore: GitHubCredentialsStore
     private let slots: SlotController?
+    private let isEditorStarted: @MainActor () -> Bool
+    private let beforeSettingsWrite: (@MainActor (Int) throws -> Void)?
 
     public init(
         app: ControlAppInfo,
@@ -32,7 +34,9 @@ public final class ControlService<Store: SettingsStore> {
         readCapacity: @escaping @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading,
         sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
         gitHubCredentialsStore: GitHubCredentialsStore,
-        slots: SlotController? = nil
+        slots: SlotController? = nil,
+        isEditorStarted: @escaping @MainActor () -> Bool = { false },
+        beforeSettingsWrite: (@MainActor (Int) throws -> Void)? = nil
     ) {
         self.app = app
         self.settingsStore = settingsStore
@@ -43,6 +47,8 @@ public final class ControlService<Store: SettingsStore> {
         self.sshCredentialsStores = sshCredentialsStores
         self.gitHubCredentialsStore = gitHubCredentialsStore
         self.slots = slots
+        self.isEditorStarted = isEditorStarted
+        self.beforeSettingsWrite = beforeSettingsWrite
     }
 
     public func handle(_ request: ControlRequest) async -> Data {
@@ -78,6 +84,11 @@ public final class ControlService<Store: SettingsStore> {
         case ["history"]:
             jobHistory.refreshReport()
             return reply(HistoryProjection(jobHistory))
+        case ["settings", "get"], ["settings", "set"]:
+            return SettingsCommands(
+                store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
+                isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
+            ).handle(invocation)
         case ["version"]:
             return reply(Empty())
         case let words where words.first == "slots":

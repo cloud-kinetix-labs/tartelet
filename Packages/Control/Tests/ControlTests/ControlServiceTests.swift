@@ -149,7 +149,7 @@ final class ControlServiceTests: XCTestCase {
         let settingsBefore = world.defaults.dictionaryRepresentation().filter { !$0.key.hasPrefix("NS") && !$0.key.hasPrefix("Apple") }.keys.sorted()
         let valuesBefore = settingsBefore.map { String(describing: world.defaults.object(forKey: $0)) }
 
-        for argv in [["status"], ["capacity"], ["capacity", "--macos", "1"], ["history"], ["version"]] {
+        for argv in [["status"], ["capacity"], ["capacity", "--macos", "1"], ["history"], ["version"], ["settings", "get"]] {
             let data = await world.service.handle(ControlRequest(argv: argv))
             XCTAssertNotNil(try JSONSerialization.jsonObject(with: data), argv.joined(separator: " "))
         }
@@ -195,7 +195,7 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertEqual(ControlCommands.all.filter(\.writes).map(\.name), [
             "vm start", "vm stop", "pool start", "pool stop", "pool drain",
             "vm exec", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain", "slots use",
-            "slots cancel", "slots preset save", "slots preset remove"
+            "slots cancel", "slots preset save", "slots preset remove", "settings set"
         ])
     }
 
