@@ -216,7 +216,11 @@ final class SSHConfigCLIBinaryHarnessTests: XCTestCase {
         let target = dotfiles.appending(path: "config")
         let original = "Host keep-me\n  User alice\n"
         try original.write(to: target, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: target.path)
         try FileManager.default.createSymbolicLink(at: rig.world.userSSHConfig, withDestinationURL: target)
+        func mode(of url: URL) throws -> Int {
+            try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int)
+        }
 
         let installed = try await run(harness, ["ssh-config", "--install"])
         XCTAssertEqual(installed.exit, 0, installed.stdoutText)
@@ -227,6 +231,7 @@ final class SSHConfigCLIBinaryHarnessTests: XCTestCase {
         )
         XCTAssertTrue(try contents(of: target).contains(include), "the include lands in the file the link points at")
         XCTAssertTrue(try contents(of: target).contains("Host keep-me"))
+        XCTAssertEqual(try mode(of: target), 0o640, "the file keeps its own permissions, not the link's")
 
         let removed = try await run(harness, ["ssh-config", "--uninstall"])
         XCTAssertEqual(removed.exit, 0, removed.stdoutText)
@@ -235,6 +240,7 @@ final class SSHConfigCLIBinaryHarnessTests: XCTestCase {
             "uninstall keeps the link too"
         )
         XCTAssertEqual(try contents(of: target), original, "the rest of the file is unchanged")
+        XCTAssertEqual(try mode(of: target), 0o640)
     }
 
     func testUninstallStripsTheIncludeFromAnEmptyFileASymlinkedUserConfigPointsAt() async throws {

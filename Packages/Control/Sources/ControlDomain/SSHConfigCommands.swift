@@ -260,7 +260,7 @@ private extension SSHConfigCommands {
     }
 
     func existingMode(of url: URL) -> Int? {
-        let path = url.path(percentEncoded: false)
+        let path = Self.resolvingLinks(url).path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else {
             return nil
         }
