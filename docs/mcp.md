@@ -8,7 +8,7 @@ Tools are generated from the same command table as `tartelet schema`. Each tool 
 
 A tool call runs the matching command: `schema`, `version`, and `help` are answered locally; every other tool goes over the control socket. The tool result is the same JSON envelope the CLI would print, including `exit`. When the app is not running, a socket-backed tool returns exit `69` and `not-running` as structured content.
 
-`mcp serve` itself is CLI-only: `schema` lists it, and it is not a tool. A streaming command, if one is added later, is marked `streaming` and `cliOnly` in `schema` and stays off the tool list.
+`mcp serve` itself is CLI-only: `schema` lists it, and it is not a tool. `completion` is also CLI-only: success prints a shell script, not the CLI envelope, and it is not a tool. A streaming command, if one is added later, is marked `streaming` and `cliOnly` in `schema` and stays off the tool list.
 
 ## Annotations
 

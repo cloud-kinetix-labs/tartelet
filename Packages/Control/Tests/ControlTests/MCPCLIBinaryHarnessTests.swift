@@ -64,6 +64,7 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
         let listed = tools.compactMap { $0["name"] as? String }
         XCTAssertEqual(Set(listed), Set(expected.map(MCPTools.name(for:))), "one tool per control command that is not CLI-only")
         XCTAssertFalse(listed.contains("mcp_serve"), "mcp serve is the server, not a tool")
+        XCTAssertFalse(listed.contains("completion"), "completion prints a script, not a tool")
 
         let byName = Dictionary(uniqueKeysWithValues: tools.compactMap { tool -> (String, [String: Any])? in
             guard let name = tool["name"] as? String else {

@@ -36,6 +36,8 @@ jobs:
           submodules: recursive
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: Install Fish
+        run: brew install fish
       - name: Build, sign and verify the app and its embedded command
         run: scripts/ci/run --only signed-app-build
       - name: Run the CLI binary harness
