@@ -145,4 +145,50 @@ final class CLIBinaryHarnessFleetHostsTests: XCTestCase {
         XCTAssertEqual(reply.code, "hostsFile")
         XCTAssertTrue((reply.error?["message"] as? String ?? "").contains("local"), reply.stdoutText)
     }
+
+    func testHostsAreAskedTogetherAndEachAskCarriesKeepaliveFlags() async throws {
+        let (rig, harness) = try await started()
+        let first = try await FleetHarness.peer(name: "first", host: "First Mac", jobs: [job(201, hour: 11)])
+        let second = try await FleetHarness.peer(name: "second", host: "Second Mac", jobs: [job(202, hour: 12)])
+        peers += [first, second]
+        scratch = try FleetHarness.configure(rig, entries: [
+            FleetEntry(name: "first", ssh: "fleet-first@127.0.0.1", socket: first.socket, behavior: .meet),
+            FleetEntry(name: "second", ssh: "fleet-second@127.0.0.1", socket: second.socket, behavior: .meet)
+        ], scratch: scratch)
+
+        let reply = try await fleet(harness)
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        let hosts = FleetHarness.hostsByName(reply.result)
+        XCTAssertEqual(hosts["first"]?["status"] as? String, "ok", "each host was asked while the other was still being asked")
+        XCTAssertEqual(hosts["second"]?["status"] as? String, "ok", reply.stdoutText)
+        XCTAssertEqual(totals(reply)["jobCount"] as? Int, 2)
+        let asks = FleetHarness.sshRuns(in: try XCTUnwrap(scratch)).filter { !$0.contains("-G") }
+        XCTAssertEqual(asks.count, 2, asks.joined(separator: "\n"))
+        for ask in asks {
+            XCTAssertTrue(ask.contains("ServerAliveInterval=5") && ask.contains("ServerAliveCountMax=2"), ask)
+        }
+    }
+
+    func testAHostThatNeverAnswersIsReportedUnreachableAtItsDeadline() async throws {
+        let (rig, harness) = try await started()
+        rig.world.fleetSource.deadline = 2
+        let studio = try await FleetHarness.peer(name: "studio", host: "Studio Mac", jobs: [job(202, hour: 14)])
+        peers.append(studio)
+        scratch = try FleetHarness.configure(rig, entries: [
+            FleetEntry(name: "studio", ssh: "fleet-studio@127.0.0.1", socket: studio.socket),
+            FleetEntry(name: "stuck", ssh: "fleet-stuck@127.0.0.1", behavior: .hang(seconds: 20))
+        ], scratch: scratch)
+
+        let begun = Date()
+        let reply = try await harness.run(["analytics", "fleet"], environment: ["TARTELET_CONTROL_TIMEOUT": "15"])
+        let elapsed = Date().timeIntervalSince(begun)
+        CLIEnvelope.assertValid(reply)
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        XCTAssertLessThan(elapsed, 12, "the stuck host is cut off at its deadline, not waited for")
+        let hosts = FleetHarness.hostsByName(reply.result)
+        XCTAssertEqual(hosts["stuck"]?["status"] as? String, "unreachable", reply.stdoutText)
+        XCTAssertEqual(hosts["studio"]?["status"] as? String, "ok", reply.stdoutText)
+        XCTAssertEqual(reply.result["partial"] as? Bool, true)
+        XCTAssertEqual(totals(reply)["jobCount"] as? Int, 1, "the host that answered still counts")
+    }
 }

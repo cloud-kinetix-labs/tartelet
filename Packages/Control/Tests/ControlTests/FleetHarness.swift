@@ -212,7 +212,7 @@ enum FleetHarness {
         esac
         if [ -n "$meet" ]; then
           touch "$dir/started-${dest//[^A-Za-z0-9]/_}"
-          for _ in $(seq 1 100); do
+          for _ in $(seq 1 50); do
             ready=1
             for name in \(meeting); do
               [ -e "$dir/$name" ] || ready=""
@@ -220,6 +220,10 @@ enum FleetHarness {
             [ -n "$ready" ] && break
             sleep 0.1
           done
+          if [ -z "$ready" ]; then
+            echo "ssh: the other hosts were never asked while this one waited" >&2
+            exit 255
+          fi
         fi
         if [ -z "$socket" ]; then
           echo "ssh: connect to host $dest port 22: Connection refused" >&2

@@ -147,11 +147,18 @@ private extension AnalyticsCommands {
         return reply(FleetProjection(report))
     }
 
-    /// Asks every listed Mac, then keeps exactly the listed ones. A listed name that answers as this Mac is dropped.
+    /// Asks every listed Mac at once, then keeps exactly the listed ones. A listed name that answers as this Mac is dropped.
     func importHosts(_ hosts: [FleetHost], thisMac: String) async {
-        var answers: [(host: FleetHost, fetch: FleetFetch)] = []
-        for host in hosts {
-            answers.append((host, await fleetSource.fetchSnapshot(from: host)))
+        let source = fleetSource
+        let answers = await withTaskGroup(of: (Int, FleetFetch).self) { group in
+            for (index, host) in hosts.enumerated() {
+                group.addTask { (index, await source.fetchSnapshot(from: host)) }
+            }
+            var collected: [(Int, FleetFetch)] = []
+            for await answer in group {
+                collected.append(answer)
+            }
+            return collected.sorted { $0.0 < $1.0 }.map { (host: hosts[$0.0], fetch: $0.1) }
         }
         let others = answers.filter { answer in
             if case let .snapshot(snapshot) = answer.fetch {

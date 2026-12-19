@@ -33,15 +33,19 @@ public final class SSHFleetSnapshotSource: FleetSnapshotSource, @unchecked Senda
     public var hostsFile: () -> URL
     public var sshExecutable: () -> String
     public var tarteletCommand: String
+    /// Seconds one host may take to answer before its ssh is stopped and the host is reported unreachable.
+    public var deadline: TimeInterval
 
     public init(
         hostsFile: @escaping () -> URL,
         sshExecutable: @escaping () -> String = { "/usr/bin/ssh" },
-        tarteletCommand: String = "tartelet"
+        tarteletCommand: String = "tartelet",
+        deadline: TimeInterval = 30
     ) {
         self.hostsFile = hostsFile
         self.sshExecutable = sshExecutable
         self.tarteletCommand = tarteletCommand
+        self.deadline = deadline
     }
 
     public func configuredHosts() async -> Result<[FleetHost], FleetFetch> {
@@ -70,11 +74,18 @@ public final class SSHFleetSnapshotSource: FleetSnapshotSource, @unchecked Senda
         guard LocalNetwork.isLocalSSHDestination(host.ssh) else {
             return .nonLocal
         }
-        let command = ([host.tartelet, "analytics", "snapshot"].map(Self.shellWord)).joined(separator: " ")
-        let outcome = Self.run(
+        let command = "\(host.tartelet) analytics snapshot"
+        let outcome = await BoundedProcess.run(
             sshExecutable(),
-            ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", host.ssh, command]
+            [
+                "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+                "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "--", host.ssh, command
+            ],
+            deadline: deadline
         )
+        if outcome.timedOut {
+            return .unreachable("no answer within \(Int(deadline)) seconds")
+        }
         let lastLine = String(decoding: outcome.stdout, as: UTF8.self).split(separator: "\n").last
         guard let line = lastLine,
               let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -97,49 +108,6 @@ public final class SSHFleetSnapshotSource: FleetSnapshotSource, @unchecked Senda
             return .unreachable("the snapshot could not be read: \(error.localizedDescription)")
         }
     }
-
-    static func shellWord(_ word: String) -> String {
-        "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    }
-
-    struct ProcessOutcome {
-        var exit: Int32
-        var stdout: Data
-        var stderr: Data
-    }
-
-    static func run(_ executable: String, _ arguments: [String]) -> ProcessOutcome {
-        let process = Process()
-        let output = Pipe()
-        let errors = Pipe()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = errors
-        do {
-            try process.run()
-        } catch {
-            return ProcessOutcome(
-                exit: 127, stdout: Data(),
-                stderr: Data("\(executable) could not be run: \(error.localizedDescription)\n".utf8)
-            )
-        }
-        let kept = PipeDrain()
-        let drained = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
-            kept.errors = errors.fileHandleForReading.readDataToEndOfFile()
-            drained.signal()
-        }
-        let out = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        drained.wait()
-        return ProcessOutcome(exit: process.terminationStatus, stdout: out, stderr: kept.errors)
-    }
-}
-
-private final class PipeDrain: @unchecked Sendable {
-    var errors = Data()
 }
 
 private struct HostsFile: Decodable {
