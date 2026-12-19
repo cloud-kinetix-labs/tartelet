@@ -49,14 +49,27 @@ struct StatusProjection: Encodable {
     var tartHome: String?
     var selectedLibrary: String
     var startPoolsAtLaunch: Bool
+    /// True when the headless daemon is set to start at login.
+    var launchAtLogin: Bool
     var highestStartPressure: String
     var cpuOvercommit: Int
     /// True while Tartelet holds the Mac awake because `keepAwake` is on and a pool or role VM is running.
     var keepAwakeHold: Bool
     /// `daemon` or `menuBar`: the process that owns the control socket.
     var answeringProcess: String
+    /// True when this run restored runner pools after a login-time start.
+    var restoredPools: Bool
+    /// True when this run kept the saved slots plan in force after a login-time start.
+    var restoredPlan: Bool
+    /// Starts a login restore could not carry out, with the reasons a normal start would name.
+    var restoreBlocked: [RestoreBlockProjection]
     var pools: [String: Pool]
     var gitHub: GitHub
+}
+
+struct RestoreBlockProjection: Encodable {
+    var target: String
+    var reasons: [String]
 }
 
 struct SpecProjection: Encodable {

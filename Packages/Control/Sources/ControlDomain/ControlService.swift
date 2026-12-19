@@ -37,6 +37,8 @@ public final class ControlService<Store: SettingsStore> {
     private let sshConfig: SSHConfigFiles?
     private let slots: SlotController?
     private let keepAwake: KeepAwakeController?
+    private let loginRestore: LoginRestoreController<Store>?
+    private let applyLaunchAtLogin: (@MainActor (Bool) throws -> Void)?
     private let answeringProcess: AnsweringProcess
     private let requestShutdown: (@MainActor () -> Void)?
     private let isEditorStarted: @MainActor () -> Bool
@@ -64,6 +66,8 @@ public final class ControlService<Store: SettingsStore> {
         sshConfig: SSHConfigFiles? = nil,
         slots: SlotController? = nil,
         keepAwake: KeepAwakeController? = nil,
+        loginRestore: LoginRestoreController<Store>? = nil,
+        applyLaunchAtLogin: (@MainActor (Bool) throws -> Void)? = nil,
         answeringProcess: AnsweringProcess = .menuBar,
         requestShutdown: (@MainActor () -> Void)? = nil,
         isEditorStarted: @escaping @MainActor () -> Bool = { false },
@@ -87,6 +91,8 @@ public final class ControlService<Store: SettingsStore> {
         self.sshConfig = sshConfig
         self.slots = slots
         self.keepAwake = keepAwake
+        self.loginRestore = loginRestore
+        self.applyLaunchAtLogin = applyLaunchAtLogin
         self.answeringProcess = answeringProcess
         self.requestShutdown = requestShutdown
         self.isEditorStarted = isEditorStarted
@@ -176,6 +182,7 @@ public final class ControlService<Store: SettingsStore> {
                 maximumCounts: maximumCounts
             ).handle(invocation)
             emitPool(invocation, reply: reply)
+            recordPoolIntent(invocation, reply: reply)
             return trackPool(reply)
         case ["capacity"]:
             return await capacity(invocation.counts)
@@ -225,6 +232,7 @@ public final class ControlService<Store: SettingsStore> {
                 isEditorStarted: isEditorStarted, app: app
             ).handle(invocation, input: request.standardInput)
         case ["daemon", "stop"]:
+            loginRestore?.freeze()
             return await DaemonCommands(
                 app: app, answeringProcess: answeringProcess, pools: pools, requestShutdown: requestShutdown
             ).stop()
@@ -273,6 +281,18 @@ public final class ControlService<Store: SettingsStore> {
            (object["result"] as? [String: Any])?["changed"] as? Bool == true {
             let keys = invocation.arguments.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }
             emit("settingsChanged", data: ["keys": keys.joined(separator: ",")])
+            if invocation.arguments.contains("launchAtLogin") {
+                do {
+                    try applyLaunchAtLogin?(settingsStore.launchAtLogin)
+                } catch {
+                    settingsStore.launchAtLogin.toggle()
+                    return ControlJSON.failure(
+                        .internalError, code: "writeFailed",
+                        message: "The settings write did not finish; the previous settings were restored.",
+                        app: app
+                    )
+                }
+            }
         }
         return reply
     }
@@ -483,6 +503,20 @@ private extension ControlService {
         )
     }
 
+    func recordPoolIntent(_ invocation: ControlInvocation, reply: Data) {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true else {
+            return
+        }
+        switch invocation.command.words {
+        case ["pool", "start"]:
+            loginRestore?.recordStarted(RunnerPool.allCases.filter { pools.fleet($0).isStarted })
+        case ["pool", "stop"], ["pool", "drain"]:
+            loginRestore?.recordStopped()
+        default:
+            break
+        }
+    }
+
     func emitPool(_ invocation: ControlInvocation, reply: Data) {
         guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true else {
             return
@@ -545,10 +579,16 @@ private extension ControlService {
             tartHome: settingsStore.tartHomeFolderURL?.path(percentEncoded: false),
             selectedLibrary: ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library,
             startPoolsAtLaunch: settingsStore.startVirtualMachinesOnLaunch,
+            launchAtLogin: settingsStore.launchAtLogin,
             highestStartPressure: settingsStore.highestStartPressure.rawValue,
             cpuOvercommit: settingsStore.cpuOvercommit,
             keepAwakeHold: keepAwake?.isHolding ?? false,
             answeringProcess: answeringProcess.rawValue,
+            restoredPools: loginRestore?.restoredPools ?? false,
+            restoredPlan: loginRestore?.restoredPlan ?? false,
+            restoreBlocked: (loginRestore?.restoreBlocked ?? []).map {
+                RestoreBlockProjection(target: $0.target, reasons: $0.reasons)
+            },
             pools: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { pool in
                 let fleet = pools.fleet(pool)
                 let sshCredentials = sshCredentialsStores[pool]

@@ -45,10 +45,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await Composers.slotController.run(every: .seconds(15))
         }
         Composers.keepAwake.start()
+        try? LaunchAtLoginInstaller.apply(Composers.settingsStore.launchAtLogin)
+        beginObservingLaunchAtLogin()
+        Composers.loginRestore.beginRun()
         if Composers.settingsStore.startVirtualMachinesOnLaunch && !Composers.settingsStore.runnersServedElsewhere {
             for pool in RunnerPool.allCases {
                 Composers.pools.start(pool, numberOfMachines: Composers.settingsStore[pool: pool, \.numberOfVirtualMachines])
             }
+            Composers.loginRestore.recordStarted(RunnerPool.allCases.filter { Composers.pools.fleet($0).isStarted })
         }
 
         // If Tartelet is launched as a login item, we can keep the window hidden
@@ -65,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Composers.loginRestore.freeze()
         Composers.telemetryRecorder.stop()
         Composers.keepAwake.release()
         Composers.controlServer.stop()
@@ -76,6 +81,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 private extension AppDelegate {
+    private func beginObservingLaunchAtLogin() {
+        withObservationTracking {
+            _ = settingsStore.launchAtLogin
+        } onChange: {
+            DispatchQueue.main.async {
+                try? LaunchAtLoginInstaller.apply(self.settingsStore.launchAtLogin)
+                self.beginObservingLaunchAtLogin()
+            }
+        }
+    }
+
     private func beginObservingAppIconVisibility() {
         withObservationTracking {
             _ = settingsStore.applicationUIMode

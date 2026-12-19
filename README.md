@@ -27,6 +27,8 @@ To reach a manual VM or role VM over SSH by name, see [SSH configuration by manu
 
 To run Tartelet without the menu-bar UI, see [Headless daemon mode](docs/daemon.md).
 
+To start the headless daemon at login and restore pools and the slots plan, see [Launching the headless daemon at login](docs/login-restore.md).
+
 To read per-job and host resource samples, step timings, test summaries and wait decomposition, see [Analytics](docs/analytics.md).
 
 To run a saved host command when a pool, runner or `slots` event happens, see [Host lifecycle hooks](docs/hooks.md).

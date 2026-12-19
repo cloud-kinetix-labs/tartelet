@@ -172,6 +172,17 @@ enum Composers {
         slots: slotController
     )
 
+    /// Remembers which pools the operator left started, and restores them with the slots plan at login.
+    @MainActor static let loginRestore = LoginRestoreController(
+        settings: settingsStore,
+        pools: pools,
+        poolStateFile: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "PoolState/pool-state.json"),
+        readCapacity: { try await admission.read(templates: $0) },
+        sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
+        gitHubCredentialsStore: gitHubCredentialsStore,
+        slots: slotController
+    )
+
     /// The agent command's socket. Every command runs through the objects the Settings window and menu bar use.
     @MainActor static let controlServer = ControlServer(
         socketPath: ControlSocket.resolvedPath(
@@ -214,6 +225,8 @@ enum Composers {
         sshConfig: SSHConfigFiles.production(applicationSupport: DiskFileSystem().applicationSupportDirectoryURL),
         slots: slotController,
         keepAwake: keepAwake,
+        loginRestore: loginRestore,
+        applyLaunchAtLogin: { try LaunchAtLoginInstaller.apply($0) },
         answeringProcess: answeringProcess,
         requestShutdown: {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
