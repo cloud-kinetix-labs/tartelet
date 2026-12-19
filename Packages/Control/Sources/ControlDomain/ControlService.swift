@@ -10,10 +10,13 @@ import VirtualMachineDomain
 /// runs a command inside a manual VM or slots role VM, `pool start` (the menu bar's Start), `pool drain` (the menu bar's Stop), `pool stop`
 /// (an immediate stop that deletes clones), `vm add`, `vm copy`, `vm remove`, `vm protect` and `vm launcher`, which
 /// change the same manual VM list the Settings window edits, `settings set`, which saves the Settings window's store,
-/// `auth set` and `auth clear`, which write the same Keychain stores the Settings window uses, and the slots writes,
-/// which change only the Slots folder. `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
+/// `auth set` and `auth clear`, which write the same Keychain stores the Settings window uses, the slots writes,
+/// which change only the Slots folder, `history import`, which reads GitHub into the local ledger, and
+/// `allocation apply`, which saves the reviewed pool counts.
+/// `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
 /// `vm list`, `vm exec`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
-/// add running guests from other libraries to the saved list. `images list` reads the same libraries and saves nothing.
+/// add running guests from other libraries to the saved list. `images list`, `events`, `logs export` and
+/// `allocation check` read and save nothing.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
     private let app: ControlAppInfo
@@ -29,6 +32,8 @@ public final class ControlService<Store: SettingsStore> {
     private let keepAwake: KeepAwakeController?
     private let isEditorStarted: @MainActor () -> Bool
     private let beforeSettingsWrite: (@MainActor (Int) throws -> Void)?
+    public let eventLog: EventLog
+    private let logsDirectory: URL
 
     public init(
         app: ControlAppInfo,
@@ -43,7 +48,9 @@ public final class ControlService<Store: SettingsStore> {
         slots: SlotController? = nil,
         keepAwake: KeepAwakeController? = nil,
         isEditorStarted: @escaping @MainActor () -> Bool = { false },
-        beforeSettingsWrite: (@MainActor (Int) throws -> Void)? = nil
+        beforeSettingsWrite: (@MainActor (Int) throws -> Void)? = nil,
+        eventLog: EventLog? = nil,
+        logsDirectory: URL? = nil
     ) {
         self.app = app
         self.settingsStore = settingsStore
@@ -58,6 +65,8 @@ public final class ControlService<Store: SettingsStore> {
         self.keepAwake = keepAwake
         self.isEditorStarted = isEditorStarted
         self.beforeSettingsWrite = beforeSettingsWrite
+        self.eventLog = eventLog ?? EventLog(directory: nil)
+        self.logsDirectory = logsDirectory ?? FileManager.default.temporaryDirectory.appending(path: "tartelet-logs")
     }
 
     public func handle(_ request: ControlRequest) async -> Data {
@@ -80,12 +89,16 @@ public final class ControlService<Store: SettingsStore> {
         switch command.words {
         case ["status"]:
             return reply(status())
+        case ["events"]:
+            return ControlJSON.failure(.usage, code: "usage", message: "events is a stream; the control server writes NDJSON.", app: app)
         case let words where words.first == "pool":
-            return await PoolCommands(
+            let reply = await PoolCommands(
                 app: app, settingsStore: settingsStore, pools: pools, readCapacity: readCapacity,
                 sshCredentialsStores: sshCredentialsStores, gitHubCredentialsStore: gitHubCredentialsStore,
                 maximumCounts: maximumCounts
             ).handle(invocation)
+            emitPool(invocation, reply: reply)
+            return reply
         case ["capacity"]:
             return await capacity(invocation.counts)
         case ["images", "list"]:
@@ -94,8 +107,10 @@ public final class ControlService<Store: SettingsStore> {
             await manualMachines.refresh()
             return reply(ManualMachinesProjection(manualMachines))
         case ["vm", "start"]:
+            emit("vmStarting", data: ["name": invocation.arguments[0]])
             return await change(invocation.arguments[0], starting: true)
         case ["vm", "stop"]:
+            emit("vmStopping", data: ["name": invocation.arguments[0]])
             return await change(invocation.arguments[0], starting: false)
         case ["vm", "exec"]:
             return await exec(invocation, input: request.standardInput)
@@ -113,11 +128,19 @@ public final class ControlService<Store: SettingsStore> {
         case ["history"]:
             jobHistory.refreshReport()
             return reply(HistoryProjection(jobHistory))
+        case ["history", "import"], ["logs", "export"], ["allocation", "check"], ["allocation", "apply"]:
+            return await ops().handle(invocation)
         case ["settings", "get"], ["settings", "set"]:
-            return SettingsCommands(
+            let reply = SettingsCommands(
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
                 isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
             ).handle(invocation)
+            if invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
+               let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
+               (object["result"] as? [String: Any])?["changed"] as? Bool == true {
+                emit("settingsChanged", data: ["keys": invocation.arguments.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }.joined(separator: ",")])
+            }
+            return reply
         case ["auth", "status"], ["auth", "set"], ["auth", "clear"]:
             return AuthCommands(
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
@@ -129,21 +152,97 @@ public final class ControlService<Store: SettingsStore> {
             guard let slots else {
                 return ControlJSON.failure(.usage, code: "usage", message: "This app does not keep slots", app: app)
             }
-            return await SlotsCommands(controller: slots, app: app).handle(invocation)
+            let reply = await SlotsCommands(controller: slots, app: app).handle(invocation)
+            await emitSlots(invocation, reply: reply, controller: slots)
+            return reply
         default:
             return ControlJSON.failure(.usage, code: "usage", message: "\(command.name) is not answered by this app", app: app)
         }
     }
 
     /// The fleets' own limits, which the Settings window also offers as each count's maximum.
-    private var maximumCounts: [RunnerPool: Int] {
+    var maximumCounts: [RunnerPool: Int] {
         Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, pools.fleet($0).maximumNumberOfMachines) })
+    }
+
+    public func stream(_ request: ControlRequest, write: (Data) -> Bool) async -> Data? {
+        let invocation: ControlInvocation
+        do {
+            invocation = try ControlCommands.parse(request.argv)
+        } catch let error as ControlUsageError {
+            return ControlJSON.failure(.usage, code: "usage", message: error.message, app: app)
+        } catch {
+            return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
+        }
+        guard invocation.command.words == ["events"] else {
+            return await handle(request)
+        }
+        return await ops().streamEvents(invocation, write: write)
+    }
+
+    public func recordLifecycle(_ event: VirtualMachineLifecycleEvent, pool: RunnerPool) {
+        switch event.kind {
+        case .fleetStarted:
+            emit("poolStarted", data: ["pool": pool.rawValue, "count": event.detail ?? ""])
+        case .fleetStopped:
+            emit("poolStopped", data: ["pool": pool.rawValue])
+        case .started:
+            emit("runnerStarting", data: ["pool": pool.rawValue, "slot": event.slot ?? "", "template": event.template])
+        case .exited, .deleted:
+            emit("runnerStopping", data: ["pool": pool.rawValue, "slot": event.slot ?? "", "template": event.template])
+        default:
+            break
+        }
+    }
+
+    public func emit(_ type: String, data: [String: String] = [:]) {
+        eventLog.emit(type: type, data: data, redactor: SecretRedactor(ssh: sshCredentialsStores, gitHub: gitHubCredentialsStore))
     }
 }
 
 private extension ControlService {
     func reply(_ result: some Encodable) -> Data {
         ControlJSON.line(ControlReply(app: app, result: result))
+    }
+
+    func ops() -> OpsCommands<Store> {
+        OpsCommands(
+            app: app, settingsStore: settingsStore, pools: pools, manualMachines: manualMachines, jobHistory: jobHistory,
+            slots: slots, eventLog: eventLog, logsDirectory: logsDirectory, readCapacity: readCapacity,
+            sshCredentialsStores: sshCredentialsStores, gitHubCredentialsStore: gitHubCredentialsStore,
+            maximumCounts: maximumCounts, status: { self.status() }, history: { HistoryProjection(self.jobHistory) },
+            vmList: {
+                await self.manualMachines.refresh()
+                return ManualMachinesProjection(self.manualMachines)
+            },
+            capacity: { await self.capacity([:]) }
+        )
+    }
+
+    func emitPool(_ invocation: ControlInvocation, reply: Data) {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true else {
+            return
+        }
+        switch invocation.command.words {
+        case ["pool", "drain"]:
+            emit("poolDraining", data: ["state": "draining"])
+        default:
+            break
+        }
+    }
+
+    func emitSlots(_ invocation: ControlInvocation, reply: Data, controller: SlotController) async {
+        guard invocation.command.writes, !invocation.switches.contains("--dry-run"),
+              let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true else {
+            return
+        }
+        let generation = ((object["result"] as? [String: Any])?["plan"] as? [String: Any])?["generation"] as? Int
+        if let generation {
+            emit("slotsGenerationSaved", data: ["generation": String(generation)])
+        }
+        if let observation = try? await controller.observe(), observation.isCarriedOut, let generation = observation.plan?.generation {
+            emit("slotsGenerationSettled", data: ["generation": String(generation)])
+        }
     }
 
     func status() -> StatusProjection {

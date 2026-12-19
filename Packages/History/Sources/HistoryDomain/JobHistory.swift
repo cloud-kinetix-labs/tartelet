@@ -72,15 +72,17 @@ public final class JobHistory {
         }
     }
 
-    public func importJobs() async {
+    @discardableResult
+    public func importJobs() async -> JobHistoryImportSummary {
         guard !isImporting else {
-            return
+            return JobHistoryImportSummary(added: 0, updated: 0, jobs: ledger.jobs.count, outcome: ledger.lastImport?.outcome ?? .complete)
         }
         isImporting = true
         defer {
             isImporting = false
         }
         await load()
+        let before = Dictionary(uniqueKeysWithValues: ledger.jobs.map { (JobIdentity($0), $0) })
         let result = await JobHistoryImporter(client: client).fetch(
             after: ledger,
             runnerScope: runnerScope(),
@@ -90,6 +92,18 @@ public final class JobHistory {
         ledger.apply(result)
         persist()
         refreshReport()
+        var added = 0
+        var updated = 0
+        for job in result.jobs {
+            if let previous = before[JobIdentity(job)] {
+                if previous != job {
+                    updated += 1
+                }
+            } else {
+                added += 1
+            }
+        }
+        return JobHistoryImportSummary(added: added, updated: updated, jobs: ledger.jobs.count, outcome: result.outcome)
     }
 
     /// What a replay reads, taken now; the replay itself runs on demand and away from the main actor.
@@ -144,5 +158,43 @@ private extension JobHistory {
         if storageProblem?.hasPrefix("History could not be saved") == true {
             storageProblem = nil
         }
+    }
+}
+
+/// How many stored attempts one import added or changed.
+public struct JobHistoryImportSummary: Equatable, Sendable {
+    public var added: Int
+    public var updated: Int
+    public var jobs: Int
+    public var outcome: ImportOutcome
+
+    public init(added: Int, updated: Int, jobs: Int, outcome: ImportOutcome) {
+        self.added = added
+        self.updated = updated
+        self.jobs = jobs
+        self.outcome = outcome
+    }
+
+    public var state: String {
+        switch outcome {
+        case .complete:
+            "complete"
+        case .partial:
+            "partial"
+        case .permissionNotGranted:
+            "permissionNotGranted"
+        case .failed:
+            "failed"
+        }
+    }
+}
+
+private struct JobIdentity: Hashable {
+    var repository: String
+    var jobID: Int
+
+    init(_ job: JobRecord) {
+        repository = job.repository
+        jobID = job.jobID
     }
 }
