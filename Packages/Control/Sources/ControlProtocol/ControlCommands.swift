@@ -242,6 +242,7 @@ public enum ControlCommands {
             answeredLocally: true, cliOnly: true
         )
     ] + pool + exec + guest + vmManagement + slots + settings + auth + daemon + mcp + events + logs + historyImport + allocation
+        + analytics
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {

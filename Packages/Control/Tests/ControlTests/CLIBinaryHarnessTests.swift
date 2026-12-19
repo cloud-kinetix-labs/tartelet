@@ -2,6 +2,8 @@ import ControlData
 import ControlProtocol
 import Darwin
 import Foundation
+import GitHubDomain
+import HistoryDomain
 import VirtualMachineData
 import VirtualMachineDomain
 import XCTest
@@ -160,6 +162,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["history", "import"],
             ["allocation", "check"],
             ["allocation", "apply", "--dry-run"],
+            ["analytics", "job", "1"],
+            ["analytics", "host"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -176,6 +180,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
             ["auth", "status"], ["auth", "clear", "gitHub.appID"], ["daemon", "stop"],
             ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
+            ["analytics", "job", "1"], ["analytics", "host"],
             ["events", "--duration", "0"]
         ] {
             let reply = try await harness.run(arguments)
@@ -304,6 +309,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["allocation", "check", "--nope"], command: "allocation check")
         try await check(["allocation", "apply", "--dry-run"], command: "allocation apply")
         try await check(["allocation", "apply", "--nope"], command: "allocation apply")
+        try await CLIAnalyticsSchema.check(rig, check: check)
 
         let authSet = try await harness.run(["auth", "set", "linux.sshUsername", "--stdin"], stdin: Data("runner\n".utf8))
         CLIEnvelope.assertValid(authSet)
@@ -372,6 +378,36 @@ final class CLIBinaryHarnessTests: XCTestCase {
     }
 }
 
+/// Seeds a stored job and one sample so `analytics job` can succeed against its schema.
+@MainActor
+private enum CLIAnalyticsSchema {
+    static func check(
+        _ rig: SlotRig,
+        check: ([String], String, StaticString, UInt) async throws -> Void
+    ) async throws {
+        try await check(["analytics", "host"], "analytics host", #filePath, #line)
+        try await check(["analytics", "host", "--since", "nope"], "analytics host", #filePath, #line)
+        try await check(["analytics", "job", "999999"], "analytics job", #filePath, #line)
+        rig.world.historyClient.tokenError = nil
+        let analyticsNow = Date()
+        rig.world.historyClient.jobs = [
+            GitHubWorkflowJob(
+                id: 76, runID: 76, runAttempt: 1, workflowName: "CI", status: "completed", conclusion: "success",
+                createdAt: analyticsNow.addingTimeInterval(-60), startedAt: analyticsNow.addingTimeInterval(-50),
+                completedAt: analyticsNow.addingTimeInterval(-5), labels: ["tartelet"], runnerName: "mac-template-1"
+            )
+        ]
+        try await check(["history", "import"], "history import", #filePath, #line)
+        await rig.world.telemetry.load()
+        rig.world.telemetry.record(JobTelemetrySample(
+            date: analyticsNow, host: "Example Mac", pool: .macOS, runner: "mac-template-1", jobID: 76,
+            cpuPercent: 18, memoryUsedBytes: 1 << 30, vcpus: 3, memoryBytes: 4 << 30
+        ))
+        try await check(["analytics", "job", "76"], "analytics job", #filePath, #line)
+        rig.world.historyClient.tokenError = GitHubJobHistoryError.permissionNotGranted
+    }
+}
+
 private enum CLISchemaContracts {
     static func assertListed(_ command: [String: Any], file: StaticString = #filePath, line: UInt = #line) throws {
         let name = (command["words"] as? [String])?.joined(separator: " ") ?? "?"
@@ -421,7 +457,7 @@ private enum CLISchemaContracts {
             XCTAssertEqual(command["streaming"] as? Bool, true, file: file, line: line)
             XCTAssertEqual(command["cliOnly"] as? Bool, true, file: file, line: line)
         }
-        if ["logs export", "history import", "allocation check", "allocation apply"].contains(name) {
+        if ["logs export", "history import", "allocation check", "allocation apply", "analytics job", "analytics host"].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(
@@ -525,6 +561,7 @@ private enum CLIBinaryHarnessCatalog {
         "auth status", "auth set", "auth clear",
         "daemon start", "daemon stop",
         "mcp serve",
-        "events", "logs export", "history import", "allocation check", "allocation apply"
+        "events", "logs export", "history import", "allocation check", "allocation apply",
+        "analytics job", "analytics host"
     ]
 }

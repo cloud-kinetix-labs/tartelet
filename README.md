@@ -25,6 +25,8 @@ To keep the Mac from idle sleep while pools or role VMs run, see [Keeping the Ma
 
 To run Tartelet without the menu-bar UI, see [Headless daemon mode](docs/daemon.md).
 
+To read per-job and host resource samples, see [Resource telemetry](docs/analytics.md).
+
 ## 👨‍🔧 How does it work?
 
 ![Screenshot of Tartelet running two virtual machines](screenshot.jpg)

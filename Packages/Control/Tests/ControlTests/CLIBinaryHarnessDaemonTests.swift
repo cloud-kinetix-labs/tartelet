@@ -179,6 +179,10 @@ final class CLIBinaryHarnessDaemonTests: XCTestCase {
 
         let roles = try await run(harness, ["slots", "roles"])
         XCTAssertEqual(roles.exit, 0, roles.stdoutText)
+
+        let analytics = try await run(harness, ["analytics", "host"])
+        XCTAssertEqual(analytics.exit, 0, analytics.stdoutText)
+        XCTAssertNotNil(analytics.result["host"])
     }
 
     func testDaemonStopEndsTheDaemonAndLaterCommandsExit69() async throws {

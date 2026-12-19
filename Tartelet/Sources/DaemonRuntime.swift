@@ -23,6 +23,7 @@ final class DaemonDelegate: NSObject, NSApplicationDelegate {
         observeTerminationSignals()
         Task { @MainActor in
             await Composers.jobHistory.load()
+            await Composers.resourceTelemetry.load()
             // After the load, so the first `tartelet history` reads the saved history rather than an empty one.
             switch Composers.controlServer.start() {
             case .listening:
@@ -38,6 +39,7 @@ final class DaemonDelegate: NSObject, NSApplicationDelegate {
                 FileHandle.standardError.write(Data("Tartelet could not open the control socket: \(reason)\n".utf8))
                 exit(1)
             }
+            Composers.telemetryRecorder.start()
         }
         Task { @MainActor in
             await Composers.slotController.run(every: .seconds(15))
@@ -74,6 +76,7 @@ final class DaemonDelegate: NSObject, NSApplicationDelegate {
 
     private func drainAndRelease() {
         MainActor.assumeIsolated {
+            Composers.telemetryRecorder.stop()
             Composers.keepAwake.release()
             Composers.controlServer.stop()
             Composers.editor.stop()

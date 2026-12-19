@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         beginObservingAppIconVisibility()
         Task { @MainActor in
             await Composers.jobHistory.load()
+            await Composers.resourceTelemetry.load()
             // After the load, so the first `tartelet history` reads the saved history rather than an empty one.
             switch Composers.controlServer.start() {
             case .listening:
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 FileHandle.standardError.write(Data("Tartelet could not open the control socket: \(reason)\n".utf8))
                 exit(1)
             }
+            Composers.telemetryRecorder.start()
         }
         Task { @MainActor in
             await Composers.slotController.run(every: .seconds(15))
@@ -55,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Composers.telemetryRecorder.stop()
         Composers.keepAwake.release()
         Composers.controlServer.stop()
         Composers.editor.stop()
