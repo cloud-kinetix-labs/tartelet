@@ -90,8 +90,14 @@ public struct ControlClient: Sendable {
             if argv.first == "completion" {
                 return completion(argv)
             }
+            if argv.starts(with: ["daemon", "start"]) {
+                return startDaemon(argv)
+            }
             if let host = Self.host(in: argv) {
                 return remote(argv, host: host)
+            }
+            if argv.starts(with: ["daemon", "stop"]) {
+                return waitUntilDaemonStops(waiting(argv) ?? forward(argv))
             }
             return waiting(argv) ?? forward(argv)
         }
@@ -102,7 +108,7 @@ public struct ControlClient: Sendable {
     }
 }
 
-private extension ControlClient {
+extension ControlClient {
     enum Exchange {
         case reply(Data)
         case failure(ControlExit, code: String, message: String)
@@ -322,7 +328,7 @@ private extension ControlClient {
     }
 
     /// The input read for a request, which is nil when there is none; too much of it is refused here, unsent.
-    func carried(_ input: (() throws -> Data?)?) -> Carried {
+    fileprivate func carried(_ input: (() throws -> Data?)?) -> Carried {
         do {
             guard let data = try input?(), !data.isEmpty else {
                 return .input(nil)

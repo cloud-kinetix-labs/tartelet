@@ -147,7 +147,8 @@ public enum ControlCommands {
             ["status"],
             summary: "Settings, both pools and their readiness.",
             details: "Readiness is the menu bar's check, which reads the Keychain. Secrets are reported only as set or unset. "
-                + "`keepAwakeHold` is true while Tartelet is keeping the Mac from idle sleep."
+                + "`keepAwakeHold` is true while Tartelet is keeping the Mac from idle sleep. "
+                + "`answeringProcess` is `daemon` or `menuBar`, naming the process that owns the control socket."
         ),
         ControlCommand(
             ["capacity"],
@@ -229,7 +230,7 @@ public enum ControlCommands {
                 + "manual VM, role, preset and --host names complete when they can be read.",
             answeredLocally: true
         )
-    ] + pool + exec + vmManagement + slots + settings + auth
+    ] + pool + exec + vmManagement + slots + settings + auth + daemon
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -334,7 +335,8 @@ public enum ControlCommands {
         let lines = all.map { "  " + $0.name.padding(toLength: width, withPad: " ", startingAt: 0) + "  " + $0.summary }
         let exits = ControlExit.allCases.map { "  \($0.rawValue)  \($0.meaning)" }
         return ([
-            "tartelet asks the running Tartelet app, over a private socket, and never launches it.",
+            "tartelet asks the running Tartelet process, over a private socket. `daemon start` launches the headless daemon; "
+                + "every other command never launches the menu-bar app.",
             "Only commands marked as writes in `schema` change anything.",
             "",
             "Usage: tartelet <command> [flags]",
@@ -354,6 +356,7 @@ public enum ControlCommands {
             "A slots write with --if-generation N goes ahead only while the plan is still generation N; a mismatch exits 1.",
             "pool start, pool stop and pool drain return once the change is asked for; --wait S stays until the requested state is reached.",
             "auth set reads a secret from --stdin or --env NAME, never from a command-line argument.",
+            "daemon start runs Tartelet without the menu-bar UI; daemon stop drains pools and releases the control socket.",
             "",
             "A read can wait on macOS: status reads the Keychain, and capacity, vm list and images list run tart against each Tart library,",
             "which can raise a Files & Folders prompt. While such a prompt waits on a locked screen, the command ends with 75."

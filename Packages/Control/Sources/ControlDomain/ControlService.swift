@@ -26,6 +26,8 @@ public final class ControlService<Store: SettingsStore> {
     private let gitHubCredentialsStore: GitHubCredentialsStore
     private let slots: SlotController?
     private let keepAwake: KeepAwakeController?
+    private let answeringProcess: AnsweringProcess
+    private let requestShutdown: (@MainActor () -> Void)?
     private let isEditorStarted: @MainActor () -> Bool
     private let beforeSettingsWrite: (@MainActor (Int) throws -> Void)?
 
@@ -40,6 +42,8 @@ public final class ControlService<Store: SettingsStore> {
         gitHubCredentialsStore: GitHubCredentialsStore,
         slots: SlotController? = nil,
         keepAwake: KeepAwakeController? = nil,
+        answeringProcess: AnsweringProcess = .menuBar,
+        requestShutdown: (@MainActor () -> Void)? = nil,
         isEditorStarted: @escaping @MainActor () -> Bool = { false },
         beforeSettingsWrite: (@MainActor (Int) throws -> Void)? = nil
     ) {
@@ -53,6 +57,8 @@ public final class ControlService<Store: SettingsStore> {
         self.gitHubCredentialsStore = gitHubCredentialsStore
         self.slots = slots
         self.keepAwake = keepAwake
+        self.answeringProcess = answeringProcess
+        self.requestShutdown = requestShutdown
         self.isEditorStarted = isEditorStarted
         self.beforeSettingsWrite = beforeSettingsWrite
     }
@@ -112,6 +118,16 @@ public final class ControlService<Store: SettingsStore> {
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
                 isEditorStarted: isEditorStarted, app: app
             ).handle(invocation, input: request.standardInput)
+        case ["daemon", "stop"]:
+            return await DaemonCommands(
+                app: app, answeringProcess: answeringProcess, pools: pools, requestShutdown: requestShutdown
+            ).stop()
+        case ["daemon", "start"]:
+            return ControlJSON.failure(
+                .usage, code: "usage",
+                message: "daemon start is answered by the command itself, not by the running process.",
+                app: app
+            )
         case ["version"]:
             return reply(Empty())
         case let words where words.first == "slots":
@@ -143,6 +159,7 @@ private extension ControlService {
             highestStartPressure: settingsStore.highestStartPressure.rawValue,
             cpuOvercommit: settingsStore.cpuOvercommit,
             keepAwakeHold: keepAwake?.isHolding ?? false,
+            answeringProcess: answeringProcess.rawValue,
             pools: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { pool in
                 let fleet = pools.fleet(pool)
                 let sshCredentials = sshCredentialsStores[pool]

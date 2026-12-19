@@ -53,6 +53,8 @@ struct StatusProjection: Encodable {
     var cpuOvercommit: Int
     /// True while Tartelet holds the Mac awake because `keepAwake` is on and a pool or role VM is running.
     var keepAwakeHold: Bool
+    /// `daemon` or `menuBar`: the process that owns the control socket.
+    var answeringProcess: String
     var pools: [String: Pool]
     var gitHub: GitHub
 }

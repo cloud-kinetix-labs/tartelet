@@ -248,7 +248,7 @@ _Avoid_: wizard, optimizer
 ## Control plane
 
 **Control Socket**:
-The Unix socket the running app listens on, `control.sock` in its Application Support folder. `TARTELET_CONTROL_SOCKET` overrides the path. Only the user the app runs as may connect.
+The Unix socket the running Tartelet process listens on, `control.sock` in its Application Support folder. `TARTELET_CONTROL_SOCKET` overrides the path. Only the user the process runs as may connect. The **Daemon** and the menu-bar app never own it at the same time.
 _Avoid_: IPC port, RPC endpoint, HTTP API
 
 **Control Protocol**:
@@ -256,13 +256,18 @@ One JSON line from the command to the app, one JSON line back, then the connecti
 _Avoid_: REST, gRPC, JSON-RPC
 
 **`tartelet`**:
-The command embedded in the app bundle at `Contents/Helpers/tartelet`. It answers `help`, `schema`, `version`, and `completion` itself and forwards every other command over the **Control Socket**.
+The command embedded in the app bundle at `Contents/Helpers/tartelet`. It answers `help`, `schema`, `version`, `completion`, and `daemon start` itself and forwards every other command over the **Control Socket**.
 _Avoid_: CLI tool, agent, daemon
-_Not to be confused with_: the **Tartelet** app.
+_Not to be confused with_: the **Tartelet** app, or the **Daemon**.
 
 **Tartelet**:
-The macOS app. It owns the pools, manual VMs, slots plan, settings, and the control server.
+The macOS app. It owns the pools, manual VMs, slots plan, settings, and the control server. The same binary can run as the menu-bar app or as the **Daemon**.
 _Avoid_: the service, the backend
+
+**Daemon**:
+Tartelet running with `--daemon`: no menu-bar UI, the same **Control Socket**, pools, settings, and credentials as the menu-bar app. `tartelet daemon start` launches it; `tartelet daemon stop` drains pools and releases the socket.
+_Avoid_: service, agent, background app
+_Not to be confused with_: the `tartelet` command.
 
 **Control Service**:
 The app object that runs each forwarded command through the same pools, manual VMs, history, and slots objects the Settings window and menu bar use.

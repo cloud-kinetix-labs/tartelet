@@ -11,11 +11,16 @@ extension ControlSchemas {
             "highestStartPressure": .string(),
             "cpuOvercommit": .integer(),
             "keepAwakeHold": .bool(description: "True while Tartelet is keeping the Mac from idle sleep."),
+            "answeringProcess": .string(
+                description: "Whether the headless daemon or the menu-bar app answered.",
+                enum: ["daemon", "menuBar"]
+            ),
             "pools": .dictionary(pool),
             "gitHub": gitHub
         ],
         required: [
-            "selectedLibrary", "startPoolsAtLaunch", "highestStartPressure", "cpuOvercommit", "keepAwakeHold", "pools", "gitHub"
+            "selectedLibrary", "startPoolsAtLaunch", "highestStartPressure", "cpuOvercommit", "keepAwakeHold",
+            "answeringProcess", "pools", "gitHub"
         ]
     )
 

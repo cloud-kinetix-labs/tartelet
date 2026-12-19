@@ -1,3 +1,4 @@
+import AppKit
 import ControlData
 import ControlDomain
 import ControlProtocol
@@ -19,6 +20,9 @@ import VirtualMachineData
 import VirtualMachineDomain
 
 enum Composers {
+    /// Set before `controlService` is first used. The menu-bar app leaves the default.
+    static var answeringProcess: AnsweringProcess = .menuBar
+
     static let settingsStore = AppStorageSettingsStore()
 
     static let hostSnapshots = TartHostSnapshotProvider(
@@ -150,7 +154,9 @@ enum Composers {
 
     /// The agent command's socket. Every command runs through the objects the Settings window and menu bar use.
     @MainActor static let controlServer = ControlServer(
-        socketPath: ControlSocket.path(bundleIdentifier: Bundle.main.bundleIdentifier ?? ControlSocket.defaultBundleIdentifier),
+        socketPath: ControlSocket.resolvedPath(
+            bundleIdentifier: Bundle.main.bundleIdentifier ?? ControlSocket.defaultBundleIdentifier
+        ),
         logger: logger(subsystem: "ControlServer"),
         handle: { request in await controlService.handle(request) }
     )
@@ -170,6 +176,12 @@ enum Composers {
         gitHubCredentialsStore: gitHubCredentialsStore,
         slots: slotController,
         keepAwake: keepAwake,
+        answeringProcess: answeringProcess,
+        requestShutdown: {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                NSApp.terminate(nil)
+            }
+        },
         isEditorStarted: { editor.isStarted }
     )
 

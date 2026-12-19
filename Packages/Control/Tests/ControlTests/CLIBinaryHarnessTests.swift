@@ -177,6 +177,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["images", "list"],
             ["auth", "status"],
             ["auth", "clear", "linux.sshPassword"],
+            ["daemon", "start"],
+            ["daemon", "stop"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -190,7 +192,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
             ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"],
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
-            ["auth", "status"], ["auth", "clear", "gitHub.appID"]
+            ["auth", "status"], ["auth", "clear", "gitHub.appID"], ["daemon", "stop"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -317,8 +319,15 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ControlJSONSchemaCheck.assertValid(try XCTUnwrap(authSet.json["result"]), schema: schema)
         }
         try await check(["auth", "set", "linux.sshUsername"], command: "auth set")
+        try await check(["daemon", "start"], command: "daemon start")
+        try await check(["daemon", "start", "--nope"], command: "daemon start")
+        try await check(["daemon", "stop"], command: "daemon stop")
+        try await check(["daemon", "stop", "--nope"], command: "daemon stop")
 
-        XCTAssertEqual(sawSuccess, CLIBinaryHarnessCatalog.listedCommands, "every command produced a success reply")
+        XCTAssertEqual(
+            sawSuccess, CLIBinaryHarnessCatalog.listedCommands.subtracting(["daemon start", "daemon stop"]),
+            "every command except the daemon lifecycle produced a success reply against this server"
+        )
         XCTAssertEqual(sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
 
         let current = try await run(harness, ["slots"])
@@ -415,7 +424,11 @@ private enum CLIBinaryHarnessCatalog {
         (["auth", "status"], "auth status"),
         (["auth", "status", "--nope"], "auth status"),
         (["auth", "clear", "linux.sshUsername"], "auth clear"),
-        (["auth", "clear", "no-such-credential"], "auth clear")
+        (["auth", "clear", "no-such-credential"], "auth clear"),
+        (["daemon", "start"], "daemon start"),
+        (["daemon", "start", "--nope"], "daemon start"),
+        (["daemon", "stop"], "daemon stop"),
+        (["daemon", "stop", "--nope"], "daemon stop")
     ]
 
     static let listedCommands: Set<String> = [
@@ -425,6 +438,7 @@ private enum CLIBinaryHarnessCatalog {
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
         "settings get", "settings set",
-        "auth status", "auth set", "auth clear"
+        "auth status", "auth set", "auth clear",
+        "daemon start", "daemon stop"
     ]
 }

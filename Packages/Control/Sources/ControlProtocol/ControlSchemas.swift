@@ -63,7 +63,9 @@ enum ControlSchemas {
         "settings set": settingsSet,
         "auth status": authStatus,
         "auth set": authChange,
-        "auth clear": authChange
+        "auth clear": authChange,
+        "daemon start": daemonStart,
+        "daemon stop": daemonStop
     ]
 
     static let version = ControlJSONSchema.object(
