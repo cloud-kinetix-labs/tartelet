@@ -142,10 +142,12 @@ extension ControlJSONSchema {
             "generation": .integer(
                 description: "The plan generation in force when a `--if-generation` write was refused.",
                 minimum: 0
-            )
+            ),
+            "id": .string(description: "The operation id, when a wait ended while the app was still carrying the change out.")
         ],
         required: ["code", "message"],
-        description: "The error object of a reply whose ok is false. A generation conflict includes `generation`."
+        description: "The error object of a reply whose ok is false. A generation conflict includes `generation`. "
+            + "A stillPending wait includes the operation `id`."
     )
 
     static let app = object(

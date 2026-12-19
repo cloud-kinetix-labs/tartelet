@@ -118,11 +118,15 @@ final class CountingHistoryClient: GitHubJobHistoryClient, @unchecked Sendable {
     private(set) var calls = 0
     var tokenError: Error? = GitHubJobHistoryError.permissionNotGranted
     var unreachable = false
+    var delayNanoseconds: UInt64 = 0
     var repositories = ["example-org/app"]
     var jobs: [GitHubWorkflowJob] = []
 
     func getHistoryAccessToken(runnerScope: GitHubRunnerScope) async throws -> GitHubAppAccessToken {
         calls += 1
+        if delayNanoseconds > 0 {
+            try await Task.sleep(nanoseconds: delayNanoseconds)
+        }
         if unreachable {
             throw URLError(.notConnectedToInternet)
         }

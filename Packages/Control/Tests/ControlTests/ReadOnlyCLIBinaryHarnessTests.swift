@@ -319,7 +319,9 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["settings", "get", "cpuOvercommit"],
         ["auth", "status"],
         ["logs", "export"],
-        ["allocation", "check"]
+        ["allocation", "check"],
+        ["tasks"],
+        ["tasks", "--all"]
     ]
 
     static let writes: [[String]] = [
