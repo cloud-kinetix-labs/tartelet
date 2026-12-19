@@ -10,7 +10,7 @@ import XCTest
 /// answers as it is told to, while a local app runs that must not be asked.
 final class ExecHostTests: XCTestCase {
     private static let reply = [
-        #"{"app":{"build":"9","pid":1,"version":"1.0"},"exit":7,"ok":true,"result":{"#,
+        #"{"app":{"build":"9","pid":1,"version":"1.0"},"exit":0,"ok":true,"result":{"#,
         #""exitCode":7,"stderr":"","stdout":"far","stderrTruncated":false,"stdoutTruncated":false,"vm":"ci-mac"}}"#
     ].joined()
     private var folder: URL!
@@ -79,9 +79,10 @@ final class ExecHostTests: XCTestCase {
         let input = Data("going\nover\n".utf8)
         client.standardInput = { input }
         let result = client.run(["vm", "exec", "ci-mac", "--host", "studio", "--timeout", "5", "--", "sh", "-c", "echo \"hi there\"; echo $HOME"])
-        XCTAssertEqual(result.exit, 7, result.stdout + result.stderr)
+        XCTAssertEqual(result.exit, 0, result.stdout + result.stderr)
         let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any])
-        XCTAssertEqual(reply["exit"] as? Int, 7)
+        XCTAssertEqual(reply["exit"] as? Int, 0)
+        XCTAssertEqual((reply["result"] as? [String: Any])?["exitCode"] as? Int, 7)
         XCTAssertEqual((reply["app"] as? [String: Any])?["build"] as? String, "9", "the reply is the other Mac's app's")
         XCTAssertEqual(result.stderr, "")
         XCTAssertEqual(try said(), [
@@ -146,7 +147,7 @@ final class ExecHostTests: XCTestCase {
         setenv("HOST_TEST_SAYS", "", 1)
         setenv("HOST_TEST_REPLY", Self.reply, 1)
         let endedSo = client.run(["vm", "exec", "ci-mac", "--host", "studio", "--", "sh", "-c", "exit 255"])
-        XCTAssertEqual(endedSo.exit, 7, "the reply's own exit, not ssh's")
+        XCTAssertEqual(endedSo.exit, 0, "the reply's own exit, not ssh's")
         XCTAssertEqual((try json(endedSo.stdout)["ok"] as? Bool), true)
 
         client.sshExecutable = "/usr/bin/false"

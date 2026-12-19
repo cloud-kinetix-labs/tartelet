@@ -171,7 +171,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         rig.stopServer()
         for arguments in [
             ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
-            ["vm", "ip", "ci-mac"], ["vm", "wait", "ci-mac"],
+            ["vm", "ip", "ci-mac"], ["vm", "wait", "ci-mac"], ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
             ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
             ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"],
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
