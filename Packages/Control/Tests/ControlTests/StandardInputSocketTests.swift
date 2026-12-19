@@ -106,6 +106,25 @@ final class StandardInputSocketTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(ran.isRaised, "an input too large to carry is not sent at all")
 
+        // Heard by an app that only listens: not even the request line reaches it before the command refuses.
+        let earPath = path + ".ear"
+        defer { unlink(earPath) }
+        let ear = UnixSocket.make()
+        defer { close(ear) }
+        XCTAssertEqual(UnixSocket.withAddress(earPath) { Darwin.bind(ear, $0, $1) }, 0)
+        XCTAssertEqual(listen(ear, 1), 0)
+        var deaf = ControlClient(socketPath: earPath, version: .init(version: "1.0", build: "7"), timeout: .seconds(10))
+        deaf.standardInput = { Data(repeating: 1, count: ControlRequest.maximumStandardInputBytes + 1) }
+        let asking = Task.detached { deaf.run(["vm", "exec", "qa-1", "--", "cat"]) }
+        let heard = accept(ear, nil, nil)
+        guard case let .complete(arrived) = UnixSocket.read(heard, until: .now.advanced(by: .seconds(30)), limit: 2 << 20) else {
+            close(heard)
+            return XCTFail("the command closes its connection")
+        }
+        close(heard)
+        _ = await asking.value
+        XCTAssertEqual(arrived, Data(), "nothing was written to the app")
+
         // The app keeps its own limit, for a command that sends more than it read.
         let fd = try connectAndSend(ControlRequest(argv: ["vm", "exec", "qa-1", "--", "cat"], readsStandardInput: true))
         XCTAssertTrue(UnixSocket.writeAll(fd, Data(repeating: 1, count: ControlRequest.maximumStandardInputBytes + 1)))
