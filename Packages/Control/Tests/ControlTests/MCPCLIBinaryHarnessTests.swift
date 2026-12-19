@@ -217,6 +217,8 @@ final class MCPCLIBinaryHarnessTests: XCTestCase {
         XCTAssertEqual(byName["status"]?["annotations"].flatMap { ($0 as? [String: Any])?["readOnlyHint"] as? Bool }, true)
         XCTAssertEqual(byName["slots_set"]?["annotations"].flatMap { ($0 as? [String: Any])?["readOnlyHint"] as? Bool }, false)
         XCTAssertEqual(byName["vm_stop"]?["annotations"].flatMap { ($0 as? [String: Any])?["destructiveHint"] as? Bool }, true)
+        XCTAssertEqual(byName["pool_stop"]?["annotations"].flatMap { ($0 as? [String: Any])?["destructiveHint"] as? Bool }, true)
+        XCTAssertEqual(byName["pool_drain"]?["annotations"].flatMap { ($0 as? [String: Any])?["destructiveHint"] as? Bool }, true)
     }
 
     func testSecretValuesNeverAppearInToolResultsOrErrors() async throws {
