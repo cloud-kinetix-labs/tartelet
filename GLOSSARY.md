@@ -217,7 +217,7 @@ _Avoid_: CPU steal, hyperthreading
 ## Job history and allocation
 
 **Job History**:
-The local record of fleet lifecycle events and imported GitHub job attempts, kept in a rolling 28-day window. Recording never blocks a runner start. `tartelet history` reads what is already stored and does not import from GitHub.
+The local record of fleet lifecycle events and imported GitHub job attempts, kept in a rolling 28-day window. Recording never blocks a runner start. `tartelet history` reads what is already stored. `tartelet history import` reads eligible jobs from GitHub into that record.
 _Avoid_: audit log, metrics, Actions log
 
 **Job Record**:
@@ -252,7 +252,7 @@ The Unix socket the running app listens on, `control.sock` in its Application Su
 _Avoid_: IPC port, RPC endpoint, HTTP API
 
 **Control Protocol**:
-One JSON line from the command to the app, one JSON line back, then the connection closes. The current protocol number is 1.
+One JSON line from the command to the app, one JSON line back, then the connection closes. The current protocol number is 1. `tartelet events` is the exception: a successful stream is NDJSON, one event object per line.
 _Avoid_: REST, gRPC, JSON-RPC
 
 **`tartelet`**:

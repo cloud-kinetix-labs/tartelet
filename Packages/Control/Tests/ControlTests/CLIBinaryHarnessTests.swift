@@ -172,6 +172,10 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["images", "list"],
             ["auth", "status"],
             ["auth", "clear", "linux.sshPassword"],
+            ["logs", "export"],
+            ["history", "import"],
+            ["allocation", "check"],
+            ["allocation", "apply", "--dry-run"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -185,7 +189,9 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
             ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"],
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
-            ["auth", "status"], ["auth", "clear", "gitHub.appID"]
+            ["auth", "status"], ["auth", "clear", "gitHub.appID"],
+            ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
+            ["events", "--duration", "0"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -297,6 +303,12 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
         try await check(["images", "list"], command: "images list")
         try await check(["images", "list", "--nope"], command: "images list")
+        try await check(["logs", "export"], command: "logs export")
+        try await check(["logs", "export", "--nope"], command: "logs export")
+        try await check(["allocation", "check"], command: "allocation check")
+        try await check(["allocation", "check", "--nope"], command: "allocation check")
+        try await check(["allocation", "apply", "--dry-run"], command: "allocation apply")
+        try await check(["allocation", "apply", "--nope"], command: "allocation apply")
 
         let authSet = try await harness.run(["auth", "set", "linux.sshUsername", "--stdin"], stdin: Data("runner\n".utf8))
         CLIEnvelope.assertValid(authSet)
@@ -307,6 +319,25 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ControlJSONSchemaCheck.assertValid(try XCTUnwrap(authSet.json["result"]), schema: schema)
         }
         try await check(["auth", "set", "linux.sshUsername"], command: "auth set")
+
+        let imported = try await harness.run(["history", "import"])
+        CLIEnvelope.assertValid(imported)
+        sawError.insert("history import")
+        ControlJSONSchemaCheck.assertValid(imported.json["error"] as Any, schema: try XCTUnwrap(byName["history import"]?["errorSchema"] as? [String: Any]))
+        rig.world.historyClient.tokenError = nil
+        try await check(["history", "import"], command: "history import")
+
+        let streamed = try await harness.run(["events", "--duration", "0"])
+        XCTAssertEqual(streamed.exit, 0, streamed.stdoutText)
+        sawSuccess.insert("events")
+        let eventSchema = try XCTUnwrap(byName["events"]?["resultSchema"] as? [String: Any])
+        for line in streamed.lines {
+            ControlJSONSchemaCheck.assertValid(line, schema: eventSchema)
+        }
+        let badEvents = try await harness.run(["events", "--last", "nope"])
+        CLIEnvelope.assertValid(badEvents)
+        sawError.insert("events")
+        ControlJSONSchemaCheck.assertValid(badEvents.json["error"] as Any, schema: try XCTUnwrap(byName["events"]?["errorSchema"] as? [String: Any]))
 
         XCTAssertEqual(sawSuccess, CLIBinaryHarnessCatalog.listedCommands, "every command produced a success reply")
         XCTAssertEqual(sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]), "every command except help produced an error reply")
@@ -414,6 +445,7 @@ private enum CLIBinaryHarnessCatalog {
         "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
         "settings get", "settings set",
-        "auth status", "auth set", "auth clear"
+        "auth status", "auth set", "auth clear",
+        "events", "logs export", "history import", "allocation check", "allocation apply"
     ]
 }
