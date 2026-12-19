@@ -370,6 +370,45 @@ extension CLIBinaryHarnessAuditTests {
         _ = rig
     }
 
+    func testCommandsThatCarryFreeTextAreRecordedWithoutThatText() async throws {
+        let (rig, harness) = try await started()
+        rig.world.host.libraries[rig.world.selectedLibrary, default: [:]]["ci-mac"] = .running
+        let id = ManualMachineID(library: rig.world.selectedLibrary, name: "ci-mac")
+        if !rig.world.host.running.contains(id) {
+            rig.world.host.running.append(id)
+        }
+        let header = "Authorization: token \(planted)"
+
+        let exec = try await run(
+            harness, ["vm", "exec", "ci-mac", "--timeout", "9", "--", "curl", "-H", header, "https://example.test"]
+        )
+        XCTAssertEqual(exec.exit, 0, exec.stdoutText)
+        XCTAssertEqual(rig.world.host.execCommands.last?.command.arguments.contains(header), true, "the guest still gets the full command")
+        let hook = try await run(harness, ["hooks", "set", "poolStarted", "curl -H '\(header)' https://example.test"])
+        XCTAssertEqual(hook.exit, 0, hook.stdoutText)
+        let malformed = try await run(harness, ["vm", "exec", "ci-mac", "--no-such-flag", "--", "curl", "-H", header])
+        XCTAssertEqual(malformed.exit, 2, malformed.stdoutText)
+
+        let audit = try await run(harness, ["audit"])
+        XCTAssertEqual(audit.exit, 0, audit.stdoutText)
+        XCTAssertFalse(audit.stdoutText.contains(planted), "audit entries must not hold what a command said")
+        let recorded = try entries(audit)
+        func arguments(of command: String, outcome: String) throws -> [String] {
+            let entry = try XCTUnwrap(
+                recorded.last { $0["command"] as? String == command && $0["outcome"] as? String == outcome }, command
+            )
+            return try XCTUnwrap(entry["arguments"] as? [String])
+        }
+        XCTAssertEqual(try arguments(of: "vm exec", outcome: "ok"), ["ci-mac", "--timeout", "9", "--", "curl", "[not recorded]"])
+        XCTAssertEqual(try arguments(of: "hooks set", outcome: "ok"), ["poolStarted", "[not recorded]"])
+        XCTAssertEqual(try arguments(of: "vm exec", outcome: "refused"), ["ci-mac", "[not recorded]"], "a line that did not parse is cut the same way")
+
+        let events = try await harness.run(["events", "--type", "audit", "--last", "20", "--duration", "0"])
+        XCTAssertEqual(events.exit, 0, events.stdoutText)
+        XCTAssertFalse(events.stdoutText.contains(planted), "audit events must not hold what a command said")
+        XCTAssertFalse(rig.logs.text.contains(planted))
+    }
+
     func testReadOnlyRefusedWritesAreRecorded() async throws {
         let binary = try CLIBinaryHarness.requireBinary()
         let (rig, harness) = try await started()

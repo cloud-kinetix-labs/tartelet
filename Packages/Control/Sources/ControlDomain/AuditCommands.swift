@@ -38,8 +38,11 @@ struct AuditCommands {
 }
 
 enum AuditArguments {
+    static let notRecorded = "[not recorded]"
+
     /// Non-secret arguments: parsed flags and values when the line parsed, otherwise a redacted tail that never
-    /// keeps an `auth set` secret pasted on the command line.
+    /// keeps an `auth set` secret pasted on the command line. What a command tells the guest or the host to run is free
+    /// text that can hold a token, and `audit` is readable by read-only callers, so only what it acts on is recorded.
     static func recorded(
         argv: [String], command: ControlCommand, invocation: ControlInvocation?, redactor: SecretRedactor
     ) -> [String] {
@@ -50,11 +53,21 @@ enum AuditArguments {
         if command.words.first == "auth" {
             return redactor.redact(authSafe(tail, command: command))
         }
+        if carriesFreeText(command) {
+            return redactor.redact(Array(tail.prefix(1)) + (tail.count > 1 ? [notRecorded] : []))
+        }
         return redactor.redact(tail)
+    }
+
+    private static func carriesFreeText(_ command: ControlCommand) -> Bool {
+        command.words == ["vm", "exec"] || command.words == ["hooks", "set"]
     }
 
     private static func fromInvocation(_ invocation: ControlInvocation) -> [String] {
         var values = invocation.arguments
+        if invocation.command.words == ["hooks", "set"], values.count > 1 {
+            values[1] = notRecorded
+        }
         for flag in invocation.command.flags {
             if invocation.switches.contains(flag.name) {
                 values.append(flag.name)
@@ -70,7 +83,14 @@ enum AuditArguments {
         }
         if !invocation.rest.isEmpty {
             values.append("--")
-            values.append(contentsOf: invocation.rest)
+            if invocation.command.words == ["vm", "exec"] {
+                values.append(invocation.rest[0])
+                if invocation.rest.count > 1 {
+                    values.append(notRecorded)
+                }
+            } else {
+                values.append(contentsOf: invocation.rest)
+            }
         }
         return values
     }

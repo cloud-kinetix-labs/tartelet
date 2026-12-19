@@ -22,8 +22,9 @@ public extension ControlCommands {
                 + "plan generation before and after. Read-only commands are not recorded. `--last N` keeps the most recent N "
                 + "entries; `--since TIME` keeps entries at or after that ISO 8601 timestamp. Both may be given: `--since` "
                 + "filters first, then `--last` keeps the newest of those. Entries are always oldest first. A negative or "
-                + "non-numeric N, or a TIME that is not ISO 8601, exits 2. Secret values never appear. The app keeps the most "
-                + "recent \(auditRetention) entries across restarts.",
+                + "non-numeric N, or a TIME that is not ISO 8601, exits 2. Secret values never appear. For `vm exec` an entry "
+                + "keeps the VM, the flags and the program name, and for `hooks set` the event; the rest of the command "
+                + "line shows as `[not recorded]`. The app keeps the most recent \(auditRetention) entries across restarts.",
             result: "{entries:[{timestamp, command, arguments, caller:{pid, uid, name}, outcome, errorCode?, "
                 + "generationBefore?, generationAfter?}], retention}",
             errors: []
