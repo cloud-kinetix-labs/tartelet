@@ -9,6 +9,7 @@ struct SettingsSnapshot: Equatable {
     var applicationUIMode: ApplicationUIMode
     var tartHome: String?
     var startPoolsAtLaunch: Bool
+    var launchAtLogin: Bool
     var keepAwake: Bool
     var runnersServedElsewhere: Bool
     var highestStartPressure: MemoryPressure
@@ -43,6 +44,7 @@ struct SettingsSnapshot: Equatable {
             "applicationUIMode": .string(applicationUIMode.rawValue),
             "tartHome": tartHome.map(SettingsJSON.string) ?? .null,
             "startPoolsAtLaunch": .bool(startPoolsAtLaunch),
+            "launchAtLogin": .bool(launchAtLogin),
             "keepAwake": .bool(keepAwake),
             "runnersServedElsewhere": .bool(runnersServedElsewhere),
             "highestStartPressure": .string(highestStartPressure.rawValue),
@@ -78,6 +80,7 @@ struct SettingsSnapshot: Equatable {
         applicationUIMode = store.applicationUIMode
         tartHome = store.tartHomeFolderURL?.path(percentEncoded: false)
         startPoolsAtLaunch = store.startVirtualMachinesOnLaunch
+        launchAtLogin = store.launchAtLogin
         keepAwake = store.keepAwake
         runnersServedElsewhere = store.runnersServedElsewhere
         highestStartPressure = store.highestStartPressure
@@ -182,6 +185,8 @@ extension SettingsSnapshot {
             tartHome = try Self.folder(raw, key: key)
         case "startPoolsAtLaunch":
             startPoolsAtLaunch = try Self.bool(raw, key: key)
+        case "launchAtLogin":
+            launchAtLogin = try Self.bool(raw, key: key)
         case "keepAwake":
             keepAwake = try Self.bool(raw, key: key)
         case "runnersServedElsewhere":
@@ -341,6 +346,8 @@ private extension SettingsSnapshot {
             store.tartHomeFolderURL = tartHome.map { URL(fileURLWithPath: $0, isDirectory: true) }
         case "startPoolsAtLaunch":
             store.startVirtualMachinesOnLaunch = startPoolsAtLaunch
+        case "launchAtLogin":
+            store.launchAtLogin = launchAtLogin
         case "keepAwake":
             store.keepAwake = keepAwake
         case "runnersServedElsewhere":
