@@ -357,6 +357,8 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["vm", "protect", "ci-mac", "on"],
         ["vm", "launcher", "qa-1"],
         ["vm", "launcher", "qa-1", "--cpus", "2"],
+        ["vm", "prune"],
+        ["vm", "prune", "--dry-run"],
         ["slots", "role", "add", "linux-1"],
         ["slots", "role", "remove", "qa-1"],
         ["slots", "set", "--pool", "1"],

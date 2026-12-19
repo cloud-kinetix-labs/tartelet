@@ -20,6 +20,9 @@ public final class FakeManualHost: ManualMachineHost {
     public var broughtForward: [ManualMachineID] = []
     public var shutdownRequests: [ManualMachineID] = []
     public var clones: [ManualMachineID] = []
+    public private(set) var deleted: [ManualMachineID] = []
+    /// Names whose delete throws, as a Tart delete that refuses would.
+    public var deleteFailures: [String: String] = [:]
     public var launchFailure: String?
     public var shutdownFailure: String?
     public var stopOnShutdown = false
@@ -81,6 +84,15 @@ public final class FakeManualHost: ManualMachineHost {
     public func clone(_ source: String, as id: ManualMachineID) async throws {
         clones.append(id)
         libraries[id.library]?[id.name] = .stopped
+    }
+
+    public func delete(_ id: ManualMachineID) async throws {
+        if let message = deleteFailures[id.name] {
+            throw FakeHostError(message: message)
+        }
+        deleted.append(id)
+        libraries[id.library]?[id.name] = nil
+        running.removeAll { $0 == id }
     }
 
     public func launch(_ id: ManualMachineID) async throws -> ManualLaunch {

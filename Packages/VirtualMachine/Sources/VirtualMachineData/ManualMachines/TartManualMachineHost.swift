@@ -138,6 +138,10 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
         }
     }
 
+    public func delete(_ id: ManualMachineID) async throws {
+        try await tart(["delete", id.name], library: id.library)
+    }
+
     /// Refuses rather than share the operator's clipboard when Tart cannot be shown to support turning it off.
     public func launch(_ id: ManualMachineID) async throws -> ManualLaunch {
         let runHelp = try? await tart(["run", "--help"], library: id.library)
