@@ -46,20 +46,25 @@ private extension TartManualMachineHost {
         let scratch = (directory as NSString).appendingPathComponent(".tartelet-copy-\(UUID().uuidString)")
         // The new item and the old destination each get a folder of their own, so neither can be named like the other.
         let unpackedFolder = (scratch as NSString).appendingPathComponent("new")
+        let previous = ((scratch as NSString).appendingPathComponent("previous") as NSString).appendingPathComponent(name)
         do {
             try await guestRun(id, ["/bin/mkdir", "--", scratch, unpackedFolder, (scratch as NSString).appendingPathComponent("previous")])
             let extracted = try await guestExec(id, [tar, "-C", unpackedFolder, "-xf", "-"], stdinFile: archive.tar)
             try throwIfGuestFailed(extracted, id: id, doing: "write \(guest)")
             try await placeOnGuest(
-                id, from: (unpackedFolder as NSString).appendingPathComponent(name), to: guest, scratch: scratch,
-                previous: ((scratch as NSString).appendingPathComponent("previous") as NSString).appendingPathComponent(name),
-                overwrite: request.overwrite
+                id, from: (unpackedFolder as NSString).appendingPathComponent(name), to: guest,
+                previous: previous, overwrite: request.overwrite
             )
             try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch], cancellable: false)
         } catch let kept as PreviousKept {
             throw kept.error
         } catch {
             if error is CancellationError || !(error is GuestCopyProcessError) {
+                do {
+                    try await putBackMovedAside(id, guest: guest, previous: previous)
+                } catch let kept as PreviousKept {
+                    throw kept.error
+                }
                 try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch], cancellable: false)
             }
             throw error
@@ -72,29 +77,43 @@ private extension TartManualMachineHost {
         var error: GuestCopyError
     }
 
-    /// Whatever was there before stays until the new copy has been unpacked, and goes back if the move into place fails.
+    /// Whatever was there before stays until the new copy has been unpacked, and goes back if the move into place fails
+    /// or the copy is cancelled after the old destination has been moved aside.
     func placeOnGuest(
-        _ id: ManualMachineID, from unpacked: String, to guest: String, scratch: String, previous: String, overwrite: Bool
+        _ id: ManualMachineID, from unpacked: String, to guest: String, previous: String, overwrite: Bool
     ) async throws {
-        var movedAside = false
-        if overwrite, try await guestExists(id, guest) {
-            try await guestRun(id, ["/bin/mv", "--", guest, previous])
-            movedAside = true
-        }
         do {
+            if overwrite, try await guestExists(id, guest) {
+                try await guestRun(id, ["/bin/mv", "--", guest, previous])
+            }
             try await guestRun(id, ["/bin/mv", "--", unpacked, guest])
         } catch {
-            guard movedAside else {
-                throw error
-            }
-            do {
-                try await guestRun(id, ["/bin/mv", "--", previous, guest], cancellable: false)
-            } catch {
-                throw PreviousKept(error: GuestCopyError(
-                    .copyFailed, "The copy to \(guest) in \(id.name) failed, and the previous \(guest) could not be put back. It is at \(previous)."
-                ))
-            }
+            try await putBackMovedAside(id, guest: guest, previous: previous)
             throw error
+        }
+    }
+
+    /// The move aside can finish even when its Tart process then reports that the copy was cancelled.
+    func putBackMovedAside(_ id: ManualMachineID, guest: String, previous: String) async throws {
+        let previousThere: Bool
+        let guestThere: Bool
+        do {
+            previousThere = try await guestExists(id, previous, cancellable: false)
+            guestThere = try await guestExists(id, guest, cancellable: false)
+        } catch {
+            throw PreviousKept(error: GuestCopyError(
+                .copyFailed, "The copy to \(guest) in \(id.name) failed, and whether the previous \(guest) is still at \(previous) could not be checked."
+            ))
+        }
+        guard previousThere, !guestThere else {
+            return
+        }
+        do {
+            try await guestRun(id, ["/bin/mv", "--", previous, guest], cancellable: false)
+        } catch {
+            throw PreviousKept(error: GuestCopyError(
+                .copyFailed, "The copy to \(guest) in \(id.name) failed, and the previous \(guest) could not be put back. It is at \(previous)."
+            ))
         }
     }
 
@@ -166,9 +185,9 @@ private extension TartManualMachineHost {
         return ((path as NSString).deletingLastPathComponent, name)
     }
 
-    func guestExists(_ id: ManualMachineID, _ path: String) async throws -> Bool {
+    func guestExists(_ id: ManualMachineID, _ path: String, cancellable: Bool = true) async throws -> Bool {
         let probe = path.hasPrefix("-") ? "./\(path)" : path
-        let result = try await guestExec(id, ["/bin/test", "-e", probe])
+        let result = try await guestExec(id, ["/bin/test", "-e", probe], cancellable: cancellable)
         if result.exitCode == 0 {
             return true
         }
