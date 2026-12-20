@@ -1,4 +1,4 @@
-# Analytics (`analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`, `analytics selective`, `analytics snapshot`, `analytics fleet`)
+# Analytics (`analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`, `analytics selective`, `analytics snapshot`, `analytics fleet`, `analytics diagnose`)
 
 Tartelet samples host and runner-VM resources continuously and keeps the samples beside job history. History import also stores each job's name, requested labels, step timings, and a JUnit summary when a job uploaded a test-report artifact. Each Mac can export an analytics snapshot; one local fleet store combines snapshots from every configured host.
 
@@ -63,7 +63,7 @@ When a pool template is opted in, or any repository is opted in, the guest start
 
 ## Fleet snapshots
 
-`tartelet analytics snapshot` exports this host's analytics snapshot: jobs that ran here, queue wait, duration, resource summaries, hourly utilization and idle time, coverage, and a stable `hostID` for this Mac. Schema version is 1. The snapshot includes no secrets.
+`tartelet analytics snapshot` exports this host's analytics snapshot: jobs that ran here, queue wait, duration, resource summaries, each job's VM vCPU count and RAM, hourly utilization and idle time, coverage, each pool's size, VM limit and template, and a stable `hostID` for this Mac. Schema version is 1. A snapshot from an older version has no VM size or pool sizes; it still imports, and `analytics diagnose` withholds the advice that needs them. The snapshot includes no secrets.
 
 `tartelet analytics fleet [--group-by repo,workflow,job-name,runner-label,host,hour]` imports a snapshot from this host and from each Mac named in `~/.config/tartelet/hosts.json`, over ssh on the local network. Jobs are matched across hosts by repository and job ID, so a second import does not duplicate them. Each record keeps its originating host. Hours are matched by `hostID` and hour, so a Mac that two names reach counts once, and two Macs that share a localized name stay distinct. The reply has cross-host p50/p90/p95/p99 for queue wait and duration, utilization, idle time and job counts. `--group-by hour` shows demand and queue wait by time of day; `--group-by host` and `--group-by hour` list every host and hour that has capacity, with zero demand where nothing ran. A group that names neither host nor hour has no utilization or idle time of its own, so those fields are null. Each host's last snapshot time and coverage are listed. Host status is `ok`, `unreachable`, `stale`, `unreachableAndStale`, or `nonLocal`. A stored snapshot is stale when it was imported more than an hour ago. Partial fleet data is labelled `partial`. `storageProblem` is null, or says that the fleet store could not be read or saved.
 
@@ -71,7 +71,7 @@ Hosts are asked at the same time. A Mac that does not answer within 30 seconds i
 
 A destination outside the local network is not contacted. The check runs `ssh -G` for the destination, so it follows `~/.ssh/config`: a `HostName` that is a private, loopback, link-local or `.local` address is local, and a name that ssh_config maps elsewhere is not. A destination reached through `ProxyJump` or `ProxyCommand` is `nonLocal`, because the route past the first hop is not known, and so is one for which ssh prints no host name. Addresses in 100.64.0.0/10 (carrier-grade NAT and overlay networks) are not the local network.
 
-Job, host, steps, tests, cache, selective and snapshot commands are read-only. `analytics report` writes one hook report. `analytics fleet` writes the local fleet store and changes no pool, VM or setting. An unknown job ID exits `2` with `notFound`. A stored job with no samples exits `1` with `noSamples`. A bad `--since` exits `2` with `invalidSince`. A bad `--group-by` exits `2` with `invalidGroupBy`. When the app is not running the command exits `69`.
+Job, host, steps, tests, cache, selective, snapshot and diagnose commands are read-only. `analytics report` writes one hook report. `analytics fleet` writes the local fleet store and changes no pool, VM or setting. An unknown job ID exits `2` with `notFound`. A stored job with no samples exits `1` with `noSamples`. A bad `--since` exits `2` with `invalidSince`. A bad `--group-by` exits `2` with `invalidGroupBy`. When the app is not running the command exits `69`.
 
 ## Hosts file
 
@@ -87,3 +87,48 @@ Fleet import reads the same local file as `--host`:
 ```
 
 The app reads the file, not the `tartelet` command, so `TARTELET_HOSTS_FILE` overrides the path only in the environment the app was started with; setting it in the shell that runs `tartelet analytics fleet` has no effect. Snapshot exchange stays on the local network and uses no external hosted service.
+
+## Diagnose
+
+`tartelet analytics diagnose [--since D] [--host H]` returns ranked recommendations as JSON. It is advisory: it reads the stored fleet store, this Mac's job history and its hook reports, and changes nothing. It contacts no Mac and imports nothing, so run `analytics fleet` first for fresh fleet data. It reads the stores as saved, once any pending save finishes, without loading them: the reply depends on the files as they are now, not on what the app found when it last loaded them. So it saves nothing, expires nothing, leaves an unreadable store where it is, and does not drain the hook inbox. `--since` defaults to `28d`, the retention window, and a longer window is cut to it.
+
+Each recommendation has:
+
+- `type` and `target`: the host, pool, repository, workflow, job name, cache key or hours it is about;
+- `summary` and `evidence`: the numbers behind it, as `{metric, value}`;
+- `confidence`: 0.25 to 1;
+- `estimatedQueueWaitChange` and `estimatedUtilizationChange`: `{metric, current, estimated, change}`, or null when no defensible estimate exists;
+- `estimatedSavedSeconds`: queue or runner seconds the change would have saved over the window, or null;
+- `changes`: what would change, from and to;
+- `apply`: the route (`settings set`, `allocation apply` or `workflow PR`), the fleet name of the Mac to run it on, the settings keys it changes, and the command. A `TEMPLATE` placeholder stands for a template you prepare; Tartelet has no setting for VM size, which comes from the template.
+
+Recommendations are ranked by confidence, then by estimated seconds saved, then by type and target. Confidence is half sample size (from the type's minimum to three times it) and half signal strength (how far past its threshold), capped where the evidence is indirect.
+
+| Type | Reads | Recommends when | Route |
+|---|---|---|---|
+| `vmRightSize` | fleet store | A host, pool and VM size with 10 or more jobs peaks (p90 of each job's p95 CPU) at 40% or less of its vCPUs, or 90% or more; or, where 10 or more of those jobs read the VM's memory, the VM process peaks at 50% or less of RAM of 8 GiB or more, or 90% or more. Shrinking targets 70% CPU and 1.3× the largest memory peak; growing adds half again. Host memory pressure is reported as evidence but never grows a VM, because a bigger VM would add to it. | `settings set <pool>.template` |
+| `poolRebalance` | fleet store | A pool with 20 or more jobs on Macs that report their pool sizes waits 120 s or more at p90. A Mac below that pool's VM limit with 10 or more of its own jobs waiting 120 s or more, and 10 or more jobs of its other pool waiting 10 s or less, gets `allocation apply`; that review picks the counts, so its estimates are null. Otherwise the least busy fresh Mac averaging 40% or less over three or more days of readings, with that pool's template and room under its VM limit, gets one more VM; queue wait and pool busy time are estimated to scale with pool size. With `--host`, only that Mac is a candidate. | `allocation apply`, or `settings set <pool>.count` |
+| `timeOfDayShift` | fleet store | Three or more days of hourly readings and 30 or more jobs; an hour with 5 or more jobs waiting 120 s or more at p90, and hours below 30% busy with quiet queues. Names the workflow with the most jobs queued in the busy hours, counting only hours where its own jobs waited 120 s or more at p90, and names those hours alone. Capped at 0.6, because whether it runs on a schedule is not known. | workflow PR |
+| `redundantCI` | job history | The same named job of the same workflow starts again from a different run within 120 s, 3 or more times, counting only completed runs that were not cancelled or skipped. Capped at 0.6, because history keeps no commit, so two quick pushes look the same as a duplicate trigger. | workflow PR |
+| `selectiveTests` | job history, hook reports | A repository with 10 or more jobs whose JUnit reports hold at least one test passes every test in 90% or more of them and sends no selective-execution reports. Capped at 0.7. | workflow PR |
+| `cacheKey` | hook reports | A cache key with 10 or more reports hits less than half the time. | workflow PR |
+| `preinstalledTemplate` | hook reports, job history | A cache key with 10 or more reports hits 80% or more of the time, takes 30 s or more at p50 to restore, and is not persistent; the pool comes from 5 or more of its jobs in this Mac's job history, and without them the type is withheld. | `settings set <pool>.template` |
+
+`coverage` lists every type once, as `recommended`, `noFinding` (enough data, nothing past a threshold), or `withheld` with a reason:
+
+| Reason | Meaning |
+|---|---|
+| `noFleetData` | The fleet store is empty, or has no snapshot for `--host`. |
+| `fleetStoreUnreadable` | The fleet store could not be read; `storageProblem` says why. |
+| `jobHistoryUnreadable` | This Mac's saved job history cannot be read. Tartelet moves the file aside to `job-history.unreadable.json` when it loads job history; `tartelet history import` then reads the jobs again. |
+| `hookStoreUnreadable` | This Mac's saved hook reports cannot be read. Tartelet moves the file aside to `hooks.unreadable.json` when it loads hook reports, as any other analytics command does. `selectiveTests` is withheld for this too, because a repository that already reports selective execution would look like one that does not. |
+| `staleFleetData` | No host, or not the `--host` one, has a snapshot imported within the last hour. |
+| `noVMSpec` | No job in the window has CPU samples with its VM's vCPU count and RAM. |
+| `noPoolCounts` | No fresh snapshot carries its pool sizes. |
+| `tooFewJobs`, `tooFewDays`, `tooFewReports` | Below the type's minimum. |
+| `noJobHistory` | No imported job falls in the window, or too few to name the pool of a cache that would qualify for a template. |
+| `noTestData` | No job in the window uploaded a JUnit report with at least one test. |
+| `noHookData` | No cache hook report falls in the window. |
+| `localDataOnly` | `--host` names another Mac; job history and hook reports are kept per Mac. |
+
+Only hosts whose snapshot is fresh are used; `hosts` lists each with its status and whether it was used. `--host` filters by fleet name: `local` for this Mac, or a name `analytics fleet` stored. Two names that reach the same Mac (the same `hostID`) count it once, under `local` when that is one of them and otherwise under the first name; `--host` with either name diagnoses that Mac, and both are listed as used. `storageProblem` is null, or says which of the fleet store, job history and hook reports could not be read. Unlike `vm exec --host`, it is not sent over ssh. Given the same stored data, `--since`, `--host` and moment, the reply is the same, byte for byte; the window and freshness are measured back from the current time, so a host turns stale an hour after its import. A bad `--since` exits `2` with `invalidSince`. An unknown `--host` exits `2` with `unknownHost`. When the app is not running the command exits `69`.

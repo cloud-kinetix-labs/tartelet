@@ -6,7 +6,15 @@ import VirtualMachineDomain
 public protocol JobHistoryStore: Sendable {
     /// Nil when nothing has been saved yet.
     func load() async throws -> JobHistoryLedger?
+    /// What is saved, without changing the file: nothing expires, nothing is written, and an unreadable file stays put.
+    func read() async throws -> JobHistoryLedger?
     func save(_ ledger: JobHistoryLedger) async throws
+}
+
+public extension JobHistoryStore {
+    func read() async throws -> JobHistoryLedger? {
+        try await load()
+    }
 }
 
 /// The app's job history: records fleet lifecycle events as they happen and imports GitHub jobs
@@ -139,6 +147,20 @@ public final class JobHistory {
             .max { ($0.startedAt ?? .distantPast) < ($1.startedAt ?? .distantPast) }
     }
 
+    /// Imported jobs as saved: once pending saves finish, the file is read without expiring, saving or moving it, so
+    /// the answer depends on what is stored now and not on what the app found when it loaded. Callers that must change
+    /// nothing read this instead of calling `load()`. The problem says why the saved file could not be read.
+    public func savedJobs() async -> (jobs: [JobRecord], problem: String?) {
+        await saving?.value
+        do {
+            return (try await store.read()?.jobs ?? [], nil)
+        } catch {
+            return ([], "\(Self.readProblemPrefix): \(error.localizedDescription)")
+        }
+    }
+
+    private static let readProblemPrefix = "Saved history could not be read"
+
     public func refreshReport() {
         report = JobHistoryReport(ledger: ledger, now: now())
     }
@@ -155,7 +177,7 @@ private extension JobHistory {
             storageProblem = nil
         } catch {
             // An unreadable file is set aside by the store rather than blocking history; say so once.
-            storageProblem = "Saved history could not be read: \(error.localizedDescription)"
+            storageProblem = "\(Self.readProblemPrefix): \(error.localizedDescription)"
         }
         isLoaded = true
         ledger.expire(now: now())
