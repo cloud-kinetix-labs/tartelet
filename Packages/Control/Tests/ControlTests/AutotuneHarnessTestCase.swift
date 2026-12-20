@@ -137,12 +137,14 @@ class AutotuneHarnessTestCase: DiagnoseHarnessTestCase {
 
     /// Finished Linux jobs a runner of this Mac ran, one a minute from `start`, each queued `queue` seconds, as GitHub
     /// returns them to `history import`.
-    func linuxJobs(from start: Date, count: Int, queue: Double, failures: Int = 0, firstID: Int) -> [GitHubWorkflowJob] {
+    func linuxJobs(
+        from start: Date, count: Int, queue: Double, failures: Int = 0, conclusion: String = "failure", firstID: Int
+    ) -> [GitHubWorkflowJob] {
         (0 ..< count).map { index in
             let created = start.addingTimeInterval(Double(index) * 60)
             return GitHubWorkflowJob(
                 id: firstID + index, runID: firstID + index, runAttempt: 1, workflowName: "CI", status: "completed",
-                conclusion: index < failures ? "failure" : "success", createdAt: created, startedAt: created.addingTimeInterval(queue),
+                conclusion: index < failures ? conclusion : "success", createdAt: created, startedAt: created.addingTimeInterval(queue),
                 completedAt: created.addingTimeInterval(queue + 30), labels: ["self-hosted", "Linux"], runnerName: "linux-template-1"
             )
         }
