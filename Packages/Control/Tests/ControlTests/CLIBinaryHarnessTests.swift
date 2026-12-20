@@ -40,6 +40,56 @@ final class CLIBinaryHarnessTests: XCTestCase {
         return reply
     }
 
+    func testHelpShowsOnlyTheRequestedCommandOffline() async throws {
+        let harness = CLIBinaryHarness(binary: try CLIBinaryHarness.requireBinary(), socketPath: nil)
+        for command in ControlCommands.all {
+            let direct = try await run(harness, command.words + ["--help"])
+            let topic = try await run(harness, ["help"] + command.words)
+            XCTAssertEqual(topic.exit, 0, command.name)
+            XCTAssertEqual(topic.stdout, direct.stdout, command.name)
+            XCTAssertEqual(topic.result["command"] as? String, command.name)
+            let text = try XCTUnwrap(topic.result["text"] as? String)
+            XCTAssertTrue(text.hasPrefix("Usage: tartelet \(command.usage)\n"), command.name)
+            let listed = try XCTUnwrap(topic.result["commands"] as? [[String: Any]])
+            XCTAssertEqual(listed.count, 1, command.name)
+            XCTAssertEqual(listed.first?["name"] as? String, command.name)
+            if command.words.count > 1 {
+                let quoted = try await run(harness, ["help", command.name])
+                XCTAssertEqual(quoted.stdout, direct.stdout, command.name)
+            }
+        }
+    }
+
+    func testUnknownHelpTopicIsAUsageErrorOffline() async throws {
+        let harness = CLIBinaryHarness(binary: try CLIBinaryHarness.requireBinary(), socketPath: nil)
+        for words in [["bogus"], ["vm", "bogus"], ["status", "bogus"]] {
+            let reply = try await run(harness, ["help"] + words)
+            XCTAssertEqual(reply.exit, 2, words.joined(separator: " "))
+            XCTAssertEqual(reply.code, "usage")
+            XCTAssertFalse(reply.json.keys.contains("result"))
+        }
+    }
+
+    func testFailedDaemonStartReportsItsStartupDiagnostic() async throws {
+        let binary = try CLIBinaryHarness.requireBinary()
+        let app = testDirectory.appending(path: "FailedStart.app")
+        defer { try? FileManager.default.removeItem(at: app) }
+        let helper = app.appending(path: "Contents/Helpers/tartelet")
+        let daemon = app.appending(path: "Contents/MacOS/Tartelet")
+        for executable in [helper, daemon] {
+            try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        try FileManager.default.copyItem(at: binary, to: helper)
+        try Data("#!/bin/sh\necho 'startup diagnostic' >&2\nexit 1\n".utf8).write(to: daemon)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: daemon.path)
+        let harness = CLIBinaryHarness(binary: helper, socketPath: testDirectory.appending(path: "failed.sock").path)
+        let reply = try await run(harness, ["daemon", "start"])
+        XCTAssertEqual(reply.exit, 1)
+        XCTAssertEqual(reply.code, "launchFailed")
+        let message = try XCTUnwrap(reply.error?["message"] as? String)
+        XCTAssertTrue(message.contains("startup diagnostic"), message)
+    }
+
     func testSchemaSucceedsOfflineWhenNoAppIsRunningAndWhenTheSocketIsUnset() async throws {
         let binary = try CLIBinaryHarness.requireBinary()
         let missing = "/tmp/tt-cli-missing-\(UUID().uuidString.prefix(8)).sock"
@@ -232,6 +282,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         XCTAssertEqual(completion.exit, 0)
         XCTAssertTrue(completion.stdoutText.contains("tartelet"))
         sawSuccess.insert("completion")
+        try await check(["help", "bogus"], command: "help")
         try await check(["completion", "powershell"], command: "completion")
         try await check(["images", "list"], command: "images list")
         try await check(["images", "list", "--nope"], command: "images list")
@@ -281,8 +332,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
             "every command except the daemon lifecycle and mcp serve produced a success reply against this server"
         )
         XCTAssertEqual(
-            sawError, CLIBinaryHarnessCatalog.listedCommands.subtracting(["help"]),
-            "every command except help produced an error reply"
+            sawError, CLIBinaryHarnessCatalog.listedCommands,
+            "every command produced an error reply"
         )
 
         try await checkGenerationConflict(harness, byName: byName, envelope: envelope, sawError: &sawError)
@@ -371,7 +422,7 @@ private enum CLIGuestSchema {
         rig.world.host.ipAddresses["ci-mac"] = "192.168.64.21"
         try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
         try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
-        let copySource = FileManager.default.temporaryDirectory.appending(path: "tt-schema-copy-\(UUID().uuidString.prefix(8)).txt")
+        let copySource = testDirectory.appending(path: "tt-schema-copy-\(UUID().uuidString.prefix(8)).txt")
         try Data("schema-copy".utf8).write(to: copySource)
         defer { try? FileManager.default.removeItem(at: copySource) }
         try await check(

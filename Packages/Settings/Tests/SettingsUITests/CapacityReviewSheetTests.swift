@@ -2,6 +2,7 @@ import AppKit
 import GitHubDomain
 import HistoryDomain
 import SettingsData
+import SettingsTestSupport
 @testable import SettingsUI
 import SwiftUI
 import VirtualMachineDomain
@@ -18,7 +19,7 @@ final class CapacityReviewSheetTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        suiteName = "CapacityReviewSheetTests-\(UUID().uuidString)"
+        suiteName = TestWorkspace.suiteName("CapacityReviewSheetTests")
         defaults = UserDefaults(suiteName: suiteName)
     }
 

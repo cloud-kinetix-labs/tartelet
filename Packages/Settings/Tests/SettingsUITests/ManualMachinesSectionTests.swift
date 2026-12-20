@@ -1,5 +1,6 @@
 import AppKit
 import SettingsData
+import SettingsTestSupport
 @testable import SettingsUI
 import SwiftUI
 import VirtualMachineDomain
@@ -19,7 +20,7 @@ final class ManualMachinesSectionTests: XCTestCase {
     }
 
     func testManualVMsSitBelowThePoolsWithStatusOwnershipAndReasons() async throws {
-        let suite = "ManualMachinesSectionTests.\(UUID().uuidString)"
+        let suite = TestWorkspace.suiteName("ManualMachinesSectionTests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let host = FakeManualHost.synthetic()

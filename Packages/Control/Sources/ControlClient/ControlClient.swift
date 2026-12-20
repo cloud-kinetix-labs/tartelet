@@ -73,8 +73,18 @@ public struct ControlClient: Sendable {
     }
 
     public func run(_ argv: [String]) -> ControlClientResult {
-        if argv.isEmpty || ["help", "--help", "-h"].contains(argv[0]) {
-            return help(for: Array(argv.dropFirst()))
+        if argv.isEmpty || argv == ["help"] {
+            return help(for: [])
+        }
+        if argv.first == "help" {
+            if argv == ["help", "--help"] || argv == ["help", "-h"] {
+                return help(for: ["help"])
+            }
+            let topic = argv.dropFirst().joined(separator: " ")
+            guard let command = ControlCommands.all.first(where: { $0.name == topic }) else {
+                return failure(.usage, code: "usage", message: "Unknown command. Run `tartelet help` for the list.")
+            }
+            return help(for: command.words)
         }
         // After `--` a `--help` is a command's own argument, as in `vm exec qa-1 -- git --help`.
         let own = Array(argv.prefix(while: { $0 != "--" }))

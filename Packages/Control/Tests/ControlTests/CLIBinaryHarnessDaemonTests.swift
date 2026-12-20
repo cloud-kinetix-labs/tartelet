@@ -18,8 +18,8 @@ final class CLIBinaryHarnessDaemonTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        socketPath = "/tmp/tt-d-\(UUID().uuidString.prefix(8)).sock"
-        home = "/tmp/tt-h-\(UUID().uuidString.prefix(8))"
+        socketPath = "\(testDirectory.path)/tt-d-\(UUID().uuidString.prefix(8)).sock"
+        home = "\(testDirectory.path)/tt-h-\(UUID().uuidString.prefix(8))"
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
         previousKeychains = Self.userKeychains()
         isolatedKeychain = try prepareIsolatedKeychain()

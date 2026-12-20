@@ -8,20 +8,17 @@ final class WorldCleanupTests: XCTestCase {
     private static let stableFor: TimeInterval = 2
 
     func testReleasingAWorldRemovesItsHostsFileOpsFolderAndPreferences() async throws {
-        var suite = ""
+        var plist = URL(fileURLWithPath: "/")
         var hosts = URL(fileURLWithPath: "/")
         var ops = URL(fileURLWithPath: "/")
         var replacement: URL?
-        let preferences: (String) -> URL = {
-            FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Preferences/\($0).plist")
-        }
         do {
             let world = World()
-            suite = world.suiteName
+            plist = URL(fileURLWithPath: world.suiteName + ".plist")
             hosts = world.fleetHostsURL
             ops = world.opsFolder
             world.configurePoolsReady()
-            let moved = FileManager.default.temporaryDirectory
+            let moved = testDirectory
                 .appending(path: "ControlTests-hosts-moved-\(UUID().uuidString).json")
             try Data(#"{"hosts":{}}"#.utf8).write(to: moved)
             world.fleetHostsURL = moved
@@ -29,7 +26,7 @@ final class WorldCleanupTests: XCTestCase {
 
             let held = await settle(until: Self.deadline, stableFor: 0) {
                 world.defaults.synchronize()
-                return Self.preferenceKeys(at: preferences(suite)) > 0 ? [] : ["suite never held preferences"]
+                return Self.preferenceKeys(at: plist) > 0 ? [] : ["suite never held preferences"]
             }
             XCTAssertEqual(held, [], "the leak check below would pass vacuously")
         }
@@ -39,12 +36,11 @@ final class WorldCleanupTests: XCTestCase {
             }
         }
 
-        let plist = preferences(suite)
         let stayed = await settle(until: Self.deadline, stableFor: Self.stableFor) {
             var stayed: [String] = []
             if FileManager.default.fileExists(atPath: hosts.path) { stayed.append("original hosts file stayed") }
             if FileManager.default.fileExists(atPath: ops.path) { stayed.append("ops folder stayed") }
-            if Self.preferenceKeys(at: plist) > 0 { stayed.append("preference suite stayed") }
+            if FileManager.default.fileExists(atPath: plist.path) { stayed.append("preference file stayed") }
             if let replacement, FileManager.default.fileExists(atPath: replacement.path) {
                 stayed.append("moved hosts file stayed")
             }
@@ -78,7 +74,6 @@ final class WorldCleanupTests: XCTestCase {
         }
     }
 
-    /// cfprefsd re-creates an empty suite file a few seconds after release, so only keys count as a leak.
     private static func preferenceKeys(at plist: URL) -> Int {
         guard let data = try? Data(contentsOf: plist) else {
             return FileManager.default.fileExists(atPath: plist.path) ? 1 : 0

@@ -157,7 +157,7 @@ final class CLIHarnessServer {
     private let server: ControlServer
 
     init(
-        path: String = "/tmp/tt-cli-\(UUID().uuidString.prefix(8)).sock",
+        path: String = "\(testDirectory.path)/tt-cli-\(UUID().uuidString.prefix(8)).sock",
         requestTimeout: Duration = .seconds(5),
         answerLimit: Duration = .seconds(600),
         peerUID: @escaping @Sendable (Int32) -> uid_t? = ControlServer.peerUID,

@@ -1,5 +1,6 @@
 import SettingsData
 import SettingsDomain
+import SettingsTestSupport
 import VirtualMachineDomain
 import XCTest
 
@@ -9,7 +10,7 @@ final class AppStorageSettingsStoreTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        suiteName = "AppStorageSettingsStoreTests-\(UUID().uuidString)"
+        suiteName = TestWorkspace.suiteName("AppStorageSettingsStoreTests")
         defaults = UserDefaults(suiteName: suiteName)
     }
 
