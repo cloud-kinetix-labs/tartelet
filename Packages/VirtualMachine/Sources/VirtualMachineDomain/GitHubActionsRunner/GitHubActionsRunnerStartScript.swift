@@ -107,13 +107,15 @@ struct GitHubActionsRunnerStartScript {
         """
     }
 
-    /// Tells the job where to drop hook reports on the cache share. A blocked inbox is skipped so the runner still starts.
+    /// Tells the job where to drop hook reports on the cache share. Only a folder on the host's shared filesystem counts,
+    /// because the host never reads a plain `cache` folder inside the guest. A blocked inbox is skipped so the runner still starts.
     var hookEnvironment: String {
         """
         guest_root="${TARTELET_GUEST_ROOT:-}"
         for candidate in "$guest_root/Volumes/My Shared Files/cache" "$guest_root/mnt/shared/cache" "$guest_root/mnt/cache" \\
           "$guest_root/Volumes/cache" "$HOME/cache"; do
-          if [ -d "$candidate" ]; then
+          if [ -d "$candidate" ] \\
+            && [ "$(df -P "$candidate" 2>/dev/null | awk 'NR==2 {print $1}')" = "com.apple.virtio-fs.automount" ]; then
             if [ ! -L "$candidate/tartelet-hooks" ] && mkdir -p "$candidate/tartelet-hooks" 2>/dev/null; then
               printf '%s\\n' "TARTELET_ANALYTICS_HOOKS=1" >> "$ENV_FILE"
               printf '%s\\n' "TARTELET_HOOKS_INBOX=$candidate/tartelet-hooks" >> "$ENV_FILE"
