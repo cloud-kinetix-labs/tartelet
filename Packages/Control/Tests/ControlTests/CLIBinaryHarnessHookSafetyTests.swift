@@ -228,4 +228,31 @@ final class CLIBinaryHarnessHookSafetyTests: HookHarnessTestCase {
         XCTAssertEqual(after.fileNumber, written.fileNumber, "a read replaced hooks.json")
         XCTAssertEqual(after.contents, written.contents)
     }
+
+    func testAFailedSaveIsReportedInsteadOfClaimedAsStored() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "hooks-unsaved-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let serve = try await serveHooks(folder: folder)
+        defer { serve.stop() }
+        _ = try await serve.harness.run(["settings", "set", "analytics.hooks.repositories", "example-org/app"])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        let failed = try await serve.harness.run(["analytics", "report"], stdin: cacheReport(jobID: 91, result: "hit"))
+        XCTAssertEqual(failed.exit, 0, failed.stdoutText)
+        XCTAssertEqual(failed.result["accepted"] as? Bool, true)
+        XCTAssertEqual(failed.result["stored"] as? Bool, false, "claimed a report stored that never reached the disk")
+        XCTAssertEqual(failed.result["reason"] as? String, "saveFailed")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        let saved = try await serve.harness.run(["analytics", "report"], stdin: cacheReport(jobID: 92, result: "hit"))
+        XCTAssertEqual(saved.result["stored"] as? Bool, true, saved.stdoutText)
+        XCTAssertNil(saved.result["reason"] as? String)
+        XCTAssertTrue(storedJSON(folder, named: "hooks.json", contains: 91), "the unsaved report is saved with the next one")
+        XCTAssertTrue(storedJSON(folder, named: "hooks.json", contains: 92))
+        await serve.finish()
+    }
 }
