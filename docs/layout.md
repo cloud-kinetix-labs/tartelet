@@ -65,7 +65,7 @@ It reads the machines `images list` reads, adds nothing to the manual VM list, a
 ```
 
 - `follows` is true only when every name follows the convention, a dev VM and a ci template exist, and the macOS count is within the limit.
-- `nonConforming[].suggestion` is a conforming name for that VM. The role comes from the name (`ci`, `agt`), else a pool template is a `ci` template, else the VM is a `dev` VM; the number is the next free one. A VM whose system Tartelet cannot read, such as a launcher VM, gets no suggestion.
+- `nonConforming[].suggestion` is a conforming name for that VM. The role is `ci` for a pool template or a name that says `ci`, `runner` or `template`, `agt` for a name that says `agt` or `agent`, and `dev` for any other VM that is in use; the number is the next free one. A VM whose system Tartelet cannot read, such as a launcher VM, and an image nothing uses whose name says nothing, such as a base image, get no suggestion.
 - `missing` lists `dev` when no `dev-` VM exists and `ci` when no `ci-` template exists. An `agt-` VM is never missing.
 - `macOS.holders` are the macOS VMs the layout expects to run: each dev and agt VM, each ci template, and any other macOS VM that is in use as a manual VM, a role or a pool template. Linux guests are not counted. `overLimit` is true when they outnumber the limit of two. The count is by VM, not by the pool's saved runner count; `tartelet capacity` judges that.
 
@@ -80,13 +80,13 @@ It reads the machines `images list` reads, adds nothing to the manual VM list, a
   ],
   "create": [{"name": "dev-mac-01", "role": "dev", "system": "mac"}],
   "macOS": {"seats": 2, "limit": 2, "overLimit": false, "holders": ["ci-mac-01", "dev-mac-01"]},
-  "notes": ["No system is known for qa-1, so no name is suggested; rename it by hand if it should follow the convention."]
+  "notes": ["No name is suggested for qa-1: its system is not known, or nothing uses it and its name says nothing about a role. Rename it by hand if it should follow the convention."]
 }
 ```
 
 - `renames` are steps for you to take: rename the machine with Tart, then `vm add` it again. `references` says what else names the old VM: a saved pool setting, the slots plan, or the manual VM list.
 - `create` lists the dev VM or ci template the Mac would still lack after the renames, on macOS while a seat is free and on Linux after.
-- `notes` flag a layout with several dev VMs or several ci templates for one system, a macOS count over the limit, and a VM whose system is unknown.
+- `notes` flag a layout with several dev VMs or several ci templates for one system, a macOS count over the limit, and a VM left without a suggested name.
 - `macOS` is the count after the plan. `nothingToDo` is true when there are no renames, no new VMs and no notes.
 
 ### Exit codes and errors

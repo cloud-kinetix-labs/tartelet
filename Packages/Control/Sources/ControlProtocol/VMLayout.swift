@@ -97,7 +97,8 @@ public enum VMLayout {
         var text = "`\(name)` does not follow the VM naming convention \(pattern) (role dev, ci or agt; os mac or lnx)."
         if let system {
             var names = taken
-            text += " A conforming name would be `\(nextName(role: role(named: name), system: system, taken: &names))`."
+            let role = role(named: name, use: .manualVM) ?? .dev
+            text += " A conforming name would be `\(nextName(role: role, system: system, taken: &names))`."
         }
         return text + " The name is kept; `tartelet help layout` has the convention."
     }
@@ -117,8 +118,9 @@ public enum VMLayout {
         return name
     }
 
-    /// The role a machine most likely plays: what its name says, else a pool template is a ci template, else a dev VM.
-    static func role(named name: String, use: Use = .unused) -> Role {
+    /// The role a machine most likely plays: a pool template is a ci template, else what its name says, else a VM in use is
+    /// a dev VM. A machine nothing uses and whose name says nothing, such as a base image, has no role to suggest.
+    static func role(named name: String, use: Use) -> Role? {
         if use == .poolTemplate {
             return .ci
         }
@@ -129,7 +131,10 @@ public enum VMLayout {
         if !words.isDisjoint(with: ["ci", "runner", "template"]) {
             return .ci
         }
-        return .dev
+        if words.contains("dev") || use != .unused {
+            return .dev
+        }
+        return nil
     }
 
     private static func digits(_ text: Substring) -> Int? {

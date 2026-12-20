@@ -4,21 +4,11 @@ import XCTest
 /// The naming convention, the check of a Mac's VMs against it, and the dry-run plan to reach the minimal layout.
 final class VMLayoutTests: XCTestCase {
     private func machine(_ name: String, _ guest: VMLayout.Guest, _ use: VMLayout.Use) -> VMLayout.Machine {
-        VMLayout.Machine(name: name, guest: guest, use: use)
+        VMLayoutFixtures.machine(name, guest, use)
     }
 
-    /// A Mac as it looks before the convention: pool templates, a runner clone, a role, a manual VM, a launcher VM.
     private var oldLayout: [VMLayout.Machine] {
-        [
-            machine("mac-template", .darwin, .poolTemplate),
-            machine("linux-template", .linux, .poolTemplate),
-            machine("mac-template-1", .darwin, .runnerClone),
-            machine("ci-mac", .darwin, .slotsRole),
-            machine("linux-1", .linux, .manualVM),
-            machine("base", .darwin, .unused),
-            machine("qa-1", .other, .slotsRole),
-            machine("lab-2", .darwin, .manualVM)
-        ]
+        VMLayoutFixtures.oldLayout
     }
 
     func testParseAcceptsRoleOsAndTwoDigitNumber() {
@@ -85,8 +75,8 @@ final class VMLayoutTests: XCTestCase {
         XCTAssertEqual(suggestions["ci-mac"], "ci-mac-01", "the name says ci")
         XCTAssertEqual(suggestions["mac-template"], "ci-mac-02", "a pool template is a ci template")
         XCTAssertEqual(suggestions["linux-template"], "ci-lnx-01")
-        XCTAssertEqual(suggestions["base"], "dev-mac-01", "a machine with no other sign is a dev VM")
-        XCTAssertEqual(suggestions["lab-2"], "dev-mac-02", "numbers run on from the names already suggested")
+        XCTAssertNil(suggestions["base"], "an image nothing uses and whose name says nothing has no role to suggest")
+        XCTAssertEqual(suggestions["lab-2"], "dev-mac-01", "a VM in use with no other sign is a dev VM")
         XCTAssertEqual(suggestions["linux-1"], "dev-lnx-01")
         XCTAssertNil(suggestions["qa-1"], "a launcher VM has no known system, so no name is invented")
     }
@@ -98,7 +88,7 @@ final class VMLayoutTests: XCTestCase {
     }
 
     func testCheckNumbersRunPastNamesAlreadyOnTheMac() {
-        let layout = [machine("dev-mac-01", .darwin, .manualVM), machine("scratch", .darwin, .unused)]
+        let layout = [machine("dev-mac-01", .darwin, .manualVM), machine("scratch", .darwin, .manualVM)]
         let report = VMLayout.check(layout)
         XCTAssertEqual(report.conforming, ["dev-mac-01"])
         XCTAssertEqual(report.nonConforming.first?.suggestion, "dev-mac-02")
@@ -174,88 +164,6 @@ final class VMLayoutTests: XCTestCase {
     func testAnUnusedMacOSMachineHoldsNoSeatUnlessItsNameSaysItIsOne() {
         let layout = [machine("scratch", .darwin, .unused), machine("ci-mac-01", .darwin, .unused)]
         XCTAssertEqual(VMLayout.check(layout).macOS.holders, ["ci-mac-01"])
-    }
-
-    func testPlanRenamesEachSuggestionAndNamesWhatReferencesTheOldName() throws {
-        let plan = VMLayout.plan(oldLayout)
-        XCTAssertTrue(plan.dryRun)
-        XCTAssertFalse(plan.nothingToDo)
-        let byFrom = Dictionary(uniqueKeysWithValues: plan.renames.map { ($0.from, $0) })
-        XCTAssertEqual(byFrom["mac-template"]?.to, "ci-mac-02")
-        XCTAssertTrue(try XCTUnwrap(byFrom["mac-template"]?.references).contains("pool"), "a pool setting names a template")
-        XCTAssertTrue(try XCTUnwrap(byFrom["ci-mac"]?.references).contains("slots"), "the slots plan names a role")
-        XCTAssertNil(byFrom["base"]?.references)
-        XCTAssertNil(byFrom["qa-1"], "no system is known, so no rename is invented")
-        XCTAssertTrue(plan.create.isEmpty, "the renames already give the Mac a dev VM and a ci template")
-    }
-
-    func testPlanAddsEachMissingRoleAsANewVMOnAnEmptyMac() {
-        let plan = VMLayout.plan([])
-        XCTAssertFalse(plan.nothingToDo)
-        XCTAssertTrue(plan.renames.isEmpty)
-        XCTAssertEqual(plan.create.map(\.name), ["dev-mac-01", "ci-mac-01"])
-        XCTAssertEqual(plan.create.map(\.role), ["dev", "ci"])
-        XCTAssertEqual(plan.create.map(\.system), ["mac", "mac"])
-        XCTAssertEqual(plan.macOS.seats, 2)
-        XCTAssertFalse(plan.macOS.overLimit)
-    }
-
-    func testPlanPutsANewVMOnLinuxWhenMacOSSeatsAreFull() {
-        let layout = [machine("agt-mac-01", .darwin, .manualVM), machine("agt-mac-02", .darwin, .manualVM)]
-        let plan = VMLayout.plan(layout)
-        XCTAssertEqual(plan.create.map(\.name), ["dev-lnx-01", "ci-lnx-01"])
-        XCTAssertEqual(plan.macOS.seats, 2)
-    }
-
-    func testPlanOfAMacThatFollowsTheConventionHasNothingToDo() {
-        let layout = [machine("dev-mac-01", .darwin, .manualVM), machine("ci-mac-01", .darwin, .poolTemplate)]
-        let plan = VMLayout.plan(layout)
-        XCTAssertTrue(plan.nothingToDo)
-        XCTAssertTrue(plan.renames.isEmpty)
-        XCTAssertTrue(plan.create.isEmpty)
-        XCTAssertTrue(plan.notes.isEmpty)
-    }
-
-    func testPlanSaysWhenTheMinimalLayoutWantsOneVMWhereTheMacHasSeveral() {
-        let layout = [machine("dev-mac-01", .darwin, .manualVM), machine("dev-mac-02", .darwin, .manualVM), machine("ci-lnx-01", .linux, .poolTemplate)]
-        let plan = VMLayout.plan(layout)
-        XCTAssertFalse(plan.nothingToDo)
-        XCTAssertTrue(plan.notes.contains { $0.contains("dev") && $0.contains("one") }, "\(plan.notes)")
-    }
-
-    func testPlanSaysWhenTheLayoutIsOverTheMacOSLimit() {
-        let layout = [
-            machine("dev-mac-01", .darwin, .manualVM),
-            machine("agt-mac-01", .darwin, .manualVM),
-            machine("ci-mac-01", .darwin, .poolTemplate)
-        ]
-        let plan = VMLayout.plan(layout)
-        XCTAssertFalse(plan.nothingToDo)
-        XCTAssertTrue(plan.macOS.overLimit)
-        XCTAssertTrue(plan.notes.contains { $0.contains("macOS") }, "\(plan.notes)")
-    }
-
-    /// The example `docs/layout.md` shows for `layout check` and `layout plan --dry-run`.
-    func testTheDocumentedExampleIsWhatTheCodeReports() {
-        let layout = [machine("ci-mac", .darwin, .slotsRole), machine("qa-1", .other, .slotsRole)]
-        let report = VMLayout.check(layout)
-        XCTAssertEqual(report.nonConforming.map(\.name), ["ci-mac", "qa-1"])
-        XCTAssertEqual(report.nonConforming.map(\.suggestion), ["ci-mac-01", nil])
-        XCTAssertEqual(report.missing, ["dev", "ci"])
-        XCTAssertEqual([report.macOS.seats, report.macOS.limit], [1, 2])
-        XCTAssertFalse(report.macOS.overLimit)
-        XCTAssertEqual(report.macOS.holders, ["ci-mac"])
-
-        let plan = VMLayout.plan(layout)
-        XCTAssertEqual(plan.renames.map(\.to), ["ci-mac-01"])
-        XCTAssertEqual(plan.renames.first?.references, "The slots plan and role list name it; tag the renamed VM as a role and update the plan.")
-        XCTAssertEqual(plan.create.map(\.name), ["dev-mac-01"])
-        XCTAssertEqual(plan.create.map(\.role), ["dev"])
-        XCTAssertEqual(plan.create.map(\.system), ["mac"])
-        XCTAssertEqual([plan.macOS.seats, plan.macOS.limit], [2, 2])
-        XCTAssertFalse(plan.macOS.overLimit)
-        XCTAssertEqual(plan.macOS.holders, ["ci-mac-01", "dev-mac-01"])
-        XCTAssertEqual(plan.notes, ["No system is known for qa-1, so no name is suggested; rename it by hand if it should follow the convention."])
     }
 
     func testTheConventionNamesEveryRoleAndSystemAndTheLimit() {

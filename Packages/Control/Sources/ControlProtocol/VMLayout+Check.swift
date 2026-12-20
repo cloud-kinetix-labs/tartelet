@@ -58,8 +58,8 @@ public extension VMLayout {
                 continue
             }
             var suggestion: String?
-            if let system = machine.guest.system {
-                suggestion = nextName(role: role(named: machine.name, use: machine.use), system: system, taken: &taken)
+            if let system = machine.guest.system, let role = role(named: machine.name, use: machine.use) {
+                suggestion = nextName(role: role, system: system, taken: &taken)
             }
             nonConforming.append(Unconforming(
                 name: machine.name, system: machine.guest.rawValue, use: machine.use.rawValue, suggestion: suggestion
@@ -183,8 +183,8 @@ private extension VMLayout {
         }
         if !unnamed.isEmpty {
             notes.append(
-                "No system is known for \(unnamed.joined(separator: ", ")), so no name is suggested; "
-                    + "rename it by hand if it should follow the convention."
+                "No name is suggested for \(unnamed.joined(separator: ", ")): its system is not known, or nothing uses it and its "
+                    + "name says nothing about a role. Rename it by hand if it should follow the convention."
             )
         }
         return notes

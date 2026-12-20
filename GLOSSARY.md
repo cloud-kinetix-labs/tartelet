@@ -119,6 +119,15 @@ _Not to be confused with_: **Tart**, or a Tart machine the launcher happens to r
 A Tart machine left off the manual list because a **Launcher VM** claims its name. When the claim may be a different machine, the listing says so instead of dropping it silently.
 _Avoid_: duplicate, alias
 
+**VM layout**:
+The recommended way to name and arrange a Mac's VMs: names of the form `<role>-<os>-<NN>`, one `dev-` VM, one `ci-` template and an `agt-` VM only when an agent must not see the operator's keys. `tartelet help layout` prints it, `tartelet layout check` compares a Mac with it, and `tartelet layout plan --dry-run` lists the steps to reach it. A name outside it is never refused.
+_Avoid_: naming policy, standard (when the advice is meant)
+_Not to be confused with_: a **Plan** of seats.
+
+**Layout role**:
+The `dev`, `ci` or `agt` in a VM's name under the **VM layout**: interactive work, a **Template** whose per-job copies run CI, or an autonomous agent kept away from the operator's keys.
+_Not to be confused with_: a slots **Role**, a VM tagged so a **Plan** can give it a **Seat**. A VM can be both.
+
 **Protection**:
 A mark on a **Manual VM**, **Launcher VM** or **Template** that makes `vm remove` refuse to drop it. `tartelet vm protect` sets and clears the mark. A **Role** that holds a **Seat**, and a template a saved pool setting names, are refused even without the mark.
 _Avoid_: lock, pin
@@ -408,6 +417,8 @@ _Not to be confused with_: **Cloud macOS**. This repository does not name a host
 | **Allocation** | A history-based suggestion of pool counts | A capacity **Reservation** |
 | **Drain** | A **Runner Pool** finishing jobs with no replacement | `slots drain`, unless that command is named |
 | **Shut Down** | Asking a **Manual VM** to stop, never killing it | Draining a runner pool |
+| **Role** | A VM tagged so a **Plan** can give it a **Seat** | A **Layout role** (`dev`, `ci`, `agt`) |
+| **Layout role** | The `dev`, `ci` or `agt` in a VM's name | A slots **Role** |
 | **Launcher VM** | A VM driven by saved shell commands | Tart itself |
 | **Guest** | A running VM | A stopped template or a manual-VM reference |
 | **Cloud macOS** | A Mac VM that cannot run Tart guests | The `xcode-27` image name |

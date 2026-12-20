@@ -28,9 +28,10 @@ public extension ControlCommands {
             flags: [dryRun],
             summary: "The renames and new VMs that would reach the minimal layout. Dry run only; it writes nothing.",
             details: "Needs `--dry-run`: there is no write mode yet, so the plan is only described. A rename is a step you take with Tart "
-                + "and then `vm add`; `references` says what else names the old VM. `create` lists the dev VM or ci template the Mac "
-                + "would still lack, on macOS while a seat is free and on Linux after. `notes` flags a layout with several dev VMs, an "
-                + "over-limit macOS count, or a VM whose system is unknown.",
+                + "and then `vm add`; `references` says what else names the old VM. An image nothing uses whose name says nothing, "
+                + "such as a base image, is left alone. `create` lists the dev VM or ci template the Mac would still lack, on macOS "
+                + "while a seat is free and on Linux after. `notes` flags a layout with several dev VMs, an over-limit macOS count, "
+                + "or a VM left without a suggested name.",
             result: "{dryRun, nothingToDo, renames:[{from, to, references?}], create:[{name, role, system}], "
                 + "macOS:{seats, limit, overLimit, holders:[name]}, notes:[text]}",
             errors: LayoutErrors.reads

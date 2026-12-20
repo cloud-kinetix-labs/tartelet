@@ -21,7 +21,10 @@ extension ControlSchemas {
                     "name": .string(),
                     "system": .string(enum: ["darwin", "linux", "other"]),
                     "use": .string(enum: ["poolTemplate", "slotsRole", "manualVM", "runnerClone", "unused"]),
-                    "suggestion": .string(description: "A conforming name; absent when the VM's system is not known.")
+                    "suggestion": .string(
+                        description: "A conforming name; absent when the VM's system is not known, "
+                            + "or nothing uses it and its name says nothing about a role."
+                    )
                 ],
                 required: ["name", "system", "use"]
             )),

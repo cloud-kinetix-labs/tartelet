@@ -21,7 +21,7 @@ import VirtualMachineDomain
 /// commands rewrite that file from the listed machines without discovering guests. A read-only caller never rewrites it.
 /// `vm list`, `vm exec`, `vm copy-file`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export`, `hooks list` and
-/// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`,
+/// `allocation check`, `layout check`, `layout plan`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`,
 /// `analytics selective`, `analytics snapshot`, `audit` and `tasks` read and save nothing.
 /// `analytics report` stores one hook report in the analytics store.
 /// Every write, including a refused one, is recorded in the audit log.
