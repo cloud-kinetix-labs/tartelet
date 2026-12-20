@@ -245,21 +245,29 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
     }
 
     func testAPlainCacheFolderDoesNotHideTheRealShare() async throws {
-        let fixture = try GuestFixture(system: .linux)
-        try fixture.installRunner(.preinstalled)
-        fixture.environment["TARTELET_GUEST_ROOT"] = fixture.rootURL.path(percentEncoded: false)
-        let plain = fixture.rootURL.appending(path: "mnt/shared/cache")
-        let share = fixture.rootURL.appending(path: "mnt/cache")
-        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
-        try fixture.mountSharedFolders(at: share)
-        var configuration = FakeRunnerConfiguration()
-        configuration.analyticsHooksEnabled = true
-        _ = try await connect(fixture, configuration: configuration)
+        for (system, plainPath, sharePath) in [
+            (GuestFixture.System.linux, "mnt/shared/cache", "mnt/cache"),
+            (.macOS, "Volumes/My Shared Files/cache", "Volumes/cache")
+        ] {
+            let fixture = try GuestFixture(system: system)
+            try fixture.installRunner(.preinstalled)
+            fixture.environment["TARTELET_GUEST_ROOT"] = fixture.rootURL.path(percentEncoded: false)
+            let plain = fixture.rootURL.appending(path: plainPath)
+            let share = fixture.rootURL.appending(path: sharePath)
+            try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+            try fixture.mountSharedFolders(at: share)
+            var configuration = FakeRunnerConfiguration()
+            configuration.analyticsHooksEnabled = true
+            _ = try await connect(fixture, configuration: configuration)
 
-        let env = try XCTUnwrap(fixture.record("run-env")?.lines)
-        XCTAssertTrue(env.contains("TARTELET_ANALYTICS_HOOKS=1"), "\(env)")
-        XCTAssertTrue(env.contains("TARTELET_HOOKS_INBOX=\(share.path(percentEncoded: false))/tartelet-hooks"), "\(env)")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: plain.appending(path: "tartelet-hooks").path))
+            let env = try XCTUnwrap(fixture.record("run-env")?.lines, "\(system)")
+            XCTAssertTrue(env.contains("TARTELET_ANALYTICS_HOOKS=1"), "\(system): \(env)")
+            XCTAssertTrue(
+                env.contains("TARTELET_HOOKS_INBOX=\(share.path(percentEncoded: false))/tartelet-hooks"),
+                "\(system): \(env)"
+            )
+            XCTAssertFalse(FileManager.default.fileExists(atPath: plain.appending(path: "tartelet-hooks").path))
+        }
     }
 
     func testABlockedHookInboxDoesNotStopTheRunner() async throws {

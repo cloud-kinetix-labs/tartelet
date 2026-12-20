@@ -100,6 +100,7 @@ final class GuestFixture {
             "FIXTURE_RECORDS": recordsURL.path(percentEncoded: false),
             "FIXTURE_UNAME_S": unameSystem,
             "FIXTURE_UNAME_M": unameMachine,
+            "FIXTURE_GUEST": system == .macOS ? "macos" : "linux",
             // A nix-darwin /etc/zshenv resets PATH in every zsh, which would let the scripts
             // reach the host's real open, curl and sudo.
             "__ETC_ZSHENV_SOURCED": "1",
@@ -153,7 +154,7 @@ private struct GuestFixtureUnsafeError: LocalizedError {
 }
 
 private extension GuestFixture {
-    static let stubbedTools = ["uname", "curl", "sleep", "sudo", "open", "loginctl", "systemd-run", "df"]
+    static let stubbedTools = ["uname", "curl", "sleep", "sudo", "open", "loginctl", "systemd-run", "df", "mount"]
 
     // The scripts under test end with `sudo -n shutdown -h now`. Never run them unless every
     // tool they call resolves to a stub, both in `shell -c` and in a script with the guest's shebang.
@@ -201,15 +202,44 @@ private extension GuestFixture {
         "$3" > "$FIXTURE_RECORDS/script-output" 2>&1
         echo "$?" > "$FIXTURE_RECORDS/script-status"
         """)
+        // What `df -P` and `mount` print for a shared folder differs by guest: a Linux guest names the
+        // file system `com.apple.virtio-fs.automount`, a macOS guest shows `/dev/disk0` and the type `AppleVirtIOFS`.
         try writeStub("df", """
         [ "$1" = "-P" ] || exit 64
-        filesystem=/dev/fixture
+        if [ "$FIXTURE_GUEST" = macos ]; then
+          filesystem=/dev/disk3s5
+          mount_point=/System/Volumes/Data
+        else
+          filesystem=/dev/vda1
+          mount_point=/
+        fi
         IFS=:
         for mount in $FIXTURE_VIRTIOFS; do
-          case "$2" in "$mount" | "$mount"/*) filesystem=com.apple.virtio-fs.automount ;; esac
+          case "$2" in
+            "$mount" | "$mount"/*)
+              mount_point=$mount
+              if [ "$FIXTURE_GUEST" = macos ]; then filesystem=/dev/disk0; else filesystem=com.apple.virtio-fs.automount; fi
+              ;;
+          esac
         done
         printf '%s\\n' "Filesystem 512-blocks Used Available Capacity Mounted on"
-        printf '%s\\n' "$filesystem 100 1 99 1% /"
+        printf '%s\\n' "$filesystem 100 1 99 1% $mount_point"
+        """)
+        try writeStub("mount", """
+        if [ "$FIXTURE_GUEST" = macos ]; then
+          printf '%s\\n' "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)"
+          printf '%s\\n' "/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)"
+        else
+          printf '%s\\n' "/dev/vda1 on / type ext4 (rw,relatime)"
+        fi
+        IFS=:
+        for mount in $FIXTURE_VIRTIOFS; do
+          if [ "$FIXTURE_GUEST" = macos ]; then
+            printf '%s\\n' "/dev/disk0 on $mount (AppleVirtIOFS, local, nodev, nosuid, automounted)"
+          else
+            printf '%s\\n' "com.apple.virtio-fs.automount on $mount type virtiofs (rw,relatime)"
+          fi
+        done
         """)
         try writeStub("loginctl", "printf '%s\\n' \"${FIXTURE_LINGER:-yes}\"")
         try writeStub("systemd-run", """
