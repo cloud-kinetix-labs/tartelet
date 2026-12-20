@@ -148,13 +148,20 @@ public final class JobHistory {
     }
 
     /// Imported jobs without loading: the ledger in memory once loaded, else the saved file read without expiring,
-    /// saving or moving it. Callers that must change nothing read this instead of calling `load()`.
-    public func savedJobs() async -> [JobRecord] {
+    /// saving or moving it. Callers that must change nothing read this instead of calling `load()`. The problem says
+    /// why the saved file could not be read.
+    public func savedJobs() async -> (jobs: [JobRecord], problem: String?) {
         if isLoaded {
-            return ledger.jobs
+            return (ledger.jobs, storageProblem.flatMap { $0.hasPrefix(Self.readProblemPrefix) ? $0 : nil })
         }
-        return (try? await store.read())?.jobs ?? []
+        do {
+            return (try await store.read()?.jobs ?? [], nil)
+        } catch {
+            return ([], "\(Self.readProblemPrefix): \(error.localizedDescription)")
+        }
     }
+
+    private static let readProblemPrefix = "Saved history could not be read"
 
     public func refreshReport() {
         report = JobHistoryReport(ledger: ledger, now: now())
@@ -172,7 +179,7 @@ private extension JobHistory {
             storageProblem = nil
         } catch {
             // An unreadable file is set aside by the store rather than blocking history; say so once.
-            storageProblem = "Saved history could not be read: \(error.localizedDescription)"
+            storageProblem = "\(Self.readProblemPrefix): \(error.localizedDescription)"
         }
         isLoaded = true
         ledger.expire(now: now())

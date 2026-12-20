@@ -120,6 +120,8 @@ Recommendations are ranked by confidence, then by estimated seconds saved, then 
 |---|---|
 | `noFleetData` | The fleet store is empty, or has no snapshot for `--host`. |
 | `fleetStoreUnreadable` | The fleet store could not be read; `storageProblem` says why. |
+| `jobHistoryUnreadable` | This Mac's saved job history could not be read, and no job in the window is in memory. Tartelet moves the file aside to `job-history.unreadable.json` when it loads job history; `tartelet history import` then reads the jobs again. |
+| `hookStoreUnreadable` | This Mac's saved hook reports could not be read, and none in the window are in memory. Tartelet moves the file aside to `hooks.unreadable.json` when it loads hook reports, as any other analytics command does. `selectiveTests` is withheld for this too, because a repository that already reports selective execution would look like one that does not. |
 | `staleFleetData` | No host, or not the `--host` one, has a snapshot imported within the last hour. |
 | `noVMSpec` | No job in the window has CPU samples with its VM's vCPU count and RAM. |
 | `noPoolCounts` | No fresh snapshot carries its pool sizes. |
@@ -129,4 +131,4 @@ Recommendations are ranked by confidence, then by estimated seconds saved, then 
 | `noHookData` | No cache hook report falls in the window. |
 | `localDataOnly` | `--host` names another Mac; job history and hook reports are kept per Mac. |
 
-Only hosts whose snapshot is fresh are used; `hosts` lists each with its status and whether it was used. `--host` filters by fleet name: `local` for this Mac, or a name `analytics fleet` stored. Unlike `vm exec --host`, it is not sent over ssh. Given the same stored data, `--since`, `--host` and moment, the reply is the same, byte for byte; the window and freshness are measured back from the current time, so a host turns stale an hour after its import. A bad `--since` exits `2` with `invalidSince`. An unknown `--host` exits `2` with `unknownHost`. When the app is not running the command exits `69`.
+Only hosts whose snapshot is fresh are used; `hosts` lists each with its status and whether it was used. `--host` filters by fleet name: `local` for this Mac, or a name `analytics fleet` stored. Two names that reach the same Mac (the same `hostID`) count it once, under `local` when that is one of them and otherwise under the first name; `--host` with either name diagnoses that Mac, and both are listed as used. `storageProblem` is null, or says which of the fleet store, job history and hook reports could not be read. Unlike `vm exec --host`, it is not sent over ssh. Given the same stored data, `--since`, `--host` and moment, the reply is the same, byte for byte; the window and freshness are measured back from the current time, so a host turns stale an hour after its import. A bad `--since` exits `2` with `invalidSince`. An unknown `--host` exits `2` with `unknownHost`. When the app is not running the command exits `69`.

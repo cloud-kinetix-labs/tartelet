@@ -24,16 +24,21 @@ extension AnalyticsCommands {
         }
         let now = Date()
         let reports = await hooks.savedReports()
+        let jobs = await history.savedJobs()
+        let problems = [storageProblem, jobs.problem, reports.problem].compactMap { $0 }
         // Stores drop records older than their retention when the app loads them; a window inside it reads the same
         // records whether or not that has happened yet.
         let window = min(duration, JobHistoryLedger.window)
         let diagnosis = FleetDiagnosis.diagnose(DiagnosisInput(
-            ledger: ledger, storageProblem: storageProblem, localJobs: await history.savedJobs(),
-            cache: reports.cache, selective: reports.selective,
+            ledger: ledger, storageProblem: storageProblem, localJobs: jobs.jobs, historyProblem: jobs.problem,
+            cache: reports.ledger.cache, selective: reports.ledger.selective, hookProblem: reports.problem,
             since: now.addingTimeInterval(-window), host: host, now: now
         ))
         return ControlJSON.line(ControlReply(
-            app: app, result: DiagnoseProjection(diagnosis, since: since, host: host, storageProblem: storageProblem)
+            app: app, result: DiagnoseProjection(
+                diagnosis, since: since, host: host,
+                storageProblem: problems.isEmpty ? nil : problems.joined(separator: " ")
+            )
         ))
     }
 }

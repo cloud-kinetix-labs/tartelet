@@ -5,8 +5,8 @@ extension ControlSchemas {
         "vmRightSize", "poolRebalance", "timeOfDayShift", "redundantCI", "selectiveTests", "cacheKey", "preinstalledTemplate"
     ]
     static let diagnosisReasons = [
-        "noFleetData", "fleetStoreUnreadable", "staleFleetData", "noVMSpec", "noPoolCounts", "tooFewJobs", "tooFewDays",
-        "noJobHistory", "noTestData", "noHookData", "tooFewReports", "localDataOnly"
+        "noFleetData", "fleetStoreUnreadable", "jobHistoryUnreadable", "hookStoreUnreadable", "staleFleetData", "noVMSpec", "noPoolCounts",
+        "tooFewJobs", "tooFewDays", "noJobHistory", "noTestData", "noHookData", "tooFewReports", "localDataOnly"
     ]
 
     static let diagnosisEstimate = ControlJSONSchema(oneOf: [

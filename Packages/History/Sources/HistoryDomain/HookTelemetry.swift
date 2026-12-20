@@ -99,13 +99,19 @@ public final class HookTelemetry {
     }
 
     /// Stored reports without loading: the ledger in memory once loaded, else the saved file read without expiring,
-    /// saving or moving it.
-    public func savedReports() async -> HookTelemetryLedger {
+    /// saving or moving it. The problem says why the saved file could not be read.
+    public func savedReports() async -> (ledger: HookTelemetryLedger, problem: String?) {
         if isLoaded {
-            return ledger
+            return (ledger, storageProblem.flatMap { $0.hasPrefix(Self.readProblemPrefix) ? $0 : nil })
         }
-        return (try? await store.read()) ?? HookTelemetryLedger()
+        do {
+            return (try await store.read() ?? HookTelemetryLedger(), nil)
+        } catch {
+            return (HookTelemetryLedger(), "\(Self.readProblemPrefix): \(error.localizedDescription)")
+        }
     }
+
+    private static let readProblemPrefix = "Saved hook reports could not be read"
 
     public func load() async {
         if let loading {
@@ -163,7 +169,7 @@ private extension HookTelemetry {
             }
             storageProblem = nil
         } catch {
-            storageProblem = "Saved hook reports could not be read: \(error.localizedDescription)"
+            storageProblem = "\(Self.readProblemPrefix): \(error.localizedDescription)"
         }
         isLoaded = true
         expire()

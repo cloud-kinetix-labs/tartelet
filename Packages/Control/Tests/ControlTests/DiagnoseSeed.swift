@@ -75,10 +75,11 @@ enum DiagnoseSeed {
     }
 
     static func stored(
-        _ name: String, host: String, jobs: [SnapshotJob], hours: [SnapshotHostHour], pools: [SnapshotPool]?, importedAt: Date
+        _ name: String, host: String, jobs: [SnapshotJob], hours: [SnapshotHostHour], pools: [SnapshotPool]?, importedAt: Date,
+        hostID: String? = nil
     ) -> StoredHostSnapshot {
         let snapshot = AnalyticsSnapshot(
-            host: host, hostID: "host-\(name)", exportedAt: importedAt,
+            host: host, hostID: hostID ?? "host-\(name)", exportedAt: importedAt,
             coverage: SnapshotCoverage(from: jobs.first?.createdAt, to: jobs.last?.completedAt, jobCount: jobs.count, hostSampleCount: 0),
             jobs: jobs, hostHours: hours, pools: pools
         )

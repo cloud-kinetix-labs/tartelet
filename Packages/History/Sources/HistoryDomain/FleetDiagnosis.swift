@@ -26,6 +26,8 @@ public enum DiagnosisRoute: String, Sendable {
 public enum DiagnosisWithheld: String, CaseIterable, Sendable {
     case noFleetData
     case fleetStoreUnreadable
+    case jobHistoryUnreadable
+    case hookStoreUnreadable
     case staleFleetData
     case noVMSpec
     case noPoolCounts
@@ -131,22 +133,28 @@ public struct DiagnosisInput: Sendable {
     public var ledger: FleetLedger
     public var storageProblem: String?
     public var localJobs: [JobRecord]
+    /// Why this Mac's saved job history could not be read.
+    public var historyProblem: String?
     public var cache: [CacheHookRecord]
     public var selective: [SelectiveHookRecord]
+    /// Why this Mac's saved hook reports could not be read.
+    public var hookProblem: String?
     public var since: Date
     /// A fleet name: `local` or a name in the hosts file. Nil diagnoses the whole fleet.
     public var host: String?
     public var now: Date
 
     public init(
-        ledger: FleetLedger, storageProblem: String?, localJobs: [JobRecord], cache: [CacheHookRecord],
-        selective: [SelectiveHookRecord], since: Date, host: String?, now: Date
+        ledger: FleetLedger, storageProblem: String?, localJobs: [JobRecord], historyProblem: String? = nil,
+        cache: [CacheHookRecord], selective: [SelectiveHookRecord], hookProblem: String? = nil, since: Date, host: String?, now: Date
     ) {
         self.ledger = ledger
         self.storageProblem = storageProblem
         self.localJobs = localJobs
+        self.historyProblem = historyProblem
         self.cache = cache
         self.selective = selective
+        self.hookProblem = hookProblem
         self.since = since
         self.host = host
         self.now = now
@@ -183,7 +191,7 @@ public enum FleetDiagnosis {
                 coverage.append(DiagnosisCoverage(kind: kind, status: .withheld(reason), detail: detail))
             }
         }
-        let localUsed = input.host == nil || input.host == FleetLedger.thisMac
+        let localUsed = fleet.filter == nil || fleet.filter == FleetLedger.thisMac
         let dates = fleet.jobs.flatMap { [$0.job.createdAt, $0.job.completedAt].compactMap { $0 } }
             + (localUsed ? local.jobs : []).flatMap { [$0.createdAt, $0.completedAt].compactMap { $0 } }
         return Diagnosis(
@@ -198,7 +206,7 @@ public enum FleetDiagnosis {
         if kind.readsFleet, let refusal = fleet.refusal {
             return refusal
         }
-        if !kind.readsFleet, let host = input.host, host != FleetLedger.thisMac {
+        if !kind.readsFleet, let host = fleet.filter, host != FleetLedger.thisMac {
             return .withheld(
                 .localDataOnly,
                 "Job history and hook reports are kept on each Mac; this one has only its own. Run diagnose on \(host)."

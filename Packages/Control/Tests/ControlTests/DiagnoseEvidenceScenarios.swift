@@ -107,6 +107,23 @@ enum DiagnoseEvidenceScenarios {
         try await seed.write(folder, fleet: nil, jobs: jobs.sorted { ($0.createdAt, $0.jobID) < ($1.createdAt, $1.jobID) }, cache: cache)
     }
 
+    /// One Mac that the hosts file reaches by two names, fleet-a and fleet-b, both imported with the same hostID: 30 macOS
+    /// jobs that fill their VM memory, five days of hourly readings and pool sizes. fleet-mine is a second name for this
+    /// Mac, and sorts before `local`.
+    static func aliases(_ folder: URL) async throws {
+        let now = Date()
+        let jobs = macJobs(27_100, count: 30, memory: 8 * seed.gib) { _ in 8_028 << 20 }
+        let names = [("fleet-a", "host-same"), ("fleet-b", "host-same"), ("fleet-mine", "host-local"), (FleetLedger.thisMac, "host-local")]
+        let hosts = names.map { name, hostID in
+            seed.stored(
+                name, host: hostID, jobs: hostID == "host-same" ? jobs.map { seed.snapshotJob($0, host: hostID) } : [],
+                hours: seed.hours(host: hostID, busy: [10: 70, 11: 20]), pools: seed.pools(macOS: 1, linux: 1), importedAt: now,
+                hostID: hostID
+            )
+        }
+        try await seed.write(folder, fleet: ledger(hosts), jobs: [], cache: [])
+    }
+
     static func ledger(_ hosts: [StoredHostSnapshot]) -> FleetLedger {
         FleetLedger(hosts: Dictionary(uniqueKeysWithValues: hosts.map { ($0.name, $0) }))
     }

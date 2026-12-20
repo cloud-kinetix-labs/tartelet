@@ -26,6 +26,7 @@ struct FleetEvidence {
     let jobs: [FleetJob]
     let hours: [String: [SnapshotHostHour]]
     let pools: [String: [SnapshotPool]]
+    /// The fleet name `--host` resolves to: the name its Mac's data is counted under.
     let filter: String?
     let refusal: DiagnosisOutcome?
 
@@ -33,18 +34,18 @@ struct FleetEvidence {
         let stored = input.ledger.hosts.values.sorted { $0.name < $1.name }
         let statuses = stored.map { ($0, FleetAnalytics.status(of: $0, now: input.now, staleAfter: FleetRetention.staleAfter)) }
         let fresh = statuses.filter { $0.1 == "ok" }.map(\.0)
-        filter = input.host
+        let counted = Self.countedNames(fresh)
+        let filter = input.host.map { counted[$0] ?? $0 }
+        self.filter = filter
         hosts = statuses.map { host, status in
-            DiagnosisHost(name: host.name, status: status, used: status == "ok" && (input.host == nil || input.host == host.name))
+            DiagnosisHost(name: host.name, status: status, used: status == "ok" && (filter == nil || counted[host.name] == filter))
         }
         var seen = Set<JobMatch>()
         var collected: [FleetJob] = []
         var hours: [String: [SnapshotHostHour]] = [:]
         var pools: [String: [SnapshotPool]] = [:]
         let firstHour = FleetCalendar.hourStart(input.since)
-        var macs = Set<String>()
-        // Two fleet names can reach the same Mac; count its hours and VMs once, under the first name.
-        for host in fresh where host.snapshot?.hostID.map({ macs.insert($0).inserted }) ?? true {
+        for host in fresh where counted[host.name] == host.name {
             for job in host.snapshot?.jobs ?? [] where job.createdAt >= input.since && seen.insert(job.identity).inserted {
                 collected.append(FleetJob(host: host.name, job: job))
             }
@@ -57,10 +58,25 @@ struct FleetEvidence {
             (left.job.createdAt, left.job.repository, left.job.jobID) < (right.job.createdAt, right.job.repository, right.job.jobID)
         }
         fleetJobs = sorted
-        jobs = input.host.map { name in sorted.filter { $0.host == name } } ?? sorted
+        jobs = filter.map { name in sorted.filter { $0.host == name } } ?? sorted
         self.hours = hours
         self.pools = pools
         refusal = Self.refusal(input, statuses: statuses)
+    }
+
+    /// Two fleet names can reach the same Mac (one `hostID`). Its jobs, hours and pools count once, under `local` when
+    /// that is one of its names, otherwise under its first name; `--host` with any of its names diagnoses it.
+    static func countedNames(_ fresh: [StoredHostSnapshot]) -> [String: String] {
+        let ordered = fresh.sorted { ($0.name == FleetLedger.thisMac ? 0 : 1, $0.name) < ($1.name == FleetLedger.thisMac ? 0 : 1, $1.name) }
+        var owners: [String: String] = [:]
+        var names: [String: String] = [:]
+        for host in ordered {
+            let mac = host.snapshot?.hostID ?? "name \(host.name)"
+            let owner = owners[mac] ?? host.name
+            owners[mac] = owner
+            names[host.name] = owner
+        }
+        return names
     }
 
     private static func refusal(_ input: DiagnosisInput, statuses: [(StoredHostSnapshot, String)]) -> DiagnosisOutcome? {

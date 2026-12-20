@@ -89,4 +89,53 @@ final class CLIBinaryHarnessDiagnoseEvidenceTests: DiagnoseHarnessTestCase {
         XCTAssertEqual(coverage(none)["preinstalledTemplate"]?["status"] as? String, "withheld", none.stdoutText)
         XCTAssertEqual(coverage(none)["preinstalledTemplate"]?["reason"] as? String, "noJobHistory")
     }
+
+    func testASecondNameForTheSameMacDiagnosesThatMac() async throws {
+        let folder = folder()
+        try await DiagnoseEvidenceScenarios.aliases(folder)
+        let serve = try await serve(folder)
+
+        let named = try await diagnose(serve, ["--host", "fleet-a"])
+        let alias = try await diagnose(serve, ["--host", "fleet-b"])
+        XCTAssertEqual(alias.exit, 0, alias.stdoutText)
+        XCTAssertEqual(try first(alias, type: "vmRightSize")["type"] as? String, "vmRightSize", alias.stdoutText)
+        XCTAssertNotEqual(coverage(alias)["poolRebalance"]?["reason"] as? String, "noPoolCounts", alias.stdoutText)
+        XCTAssertNotEqual(coverage(alias)["timeOfDayShift"]?["reason"] as? String, "tooFewDays", alias.stdoutText)
+        XCTAssertTrue(
+            (named.result["recommendations"] as? NSArray)?.isEqual(alias.result["recommendations"] as? NSArray) == true,
+            "both names give the same advice about the same Mac"
+        )
+        XCTAssertTrue((named.result["coverage"] as? NSArray)?.isEqual(alias.result["coverage"] as? NSArray) == true)
+        let used = (alias.result["hosts"] as? [[String: Any]] ?? []).reduce(into: [String: Bool]()) { used, host in
+            used[host["name"] as? String ?? ""] = host["used"] as? Bool
+        }
+        XCTAssertEqual(used, ["fleet-a": true, "fleet-b": true, "fleet-mine": false, "local": false])
+
+        let mine = try await diagnose(serve, ["--host", "fleet-mine"])
+        XCTAssertNotEqual(coverage(mine)["redundantCI"]?["reason"] as? String, "localDataOnly", "fleet-mine is this Mac")
+    }
+
+    func testUnreadableHistoryAndHookFilesAreReportedAsStorage() async throws {
+        let folder = folder()
+        try await DiagnoseEvidenceScenarios.aliases(folder)
+        try Data("not job history".utf8).write(to: folder.appending(path: "job-history.json"))
+        try Data("not hook reports".utf8).write(to: folder.appending(path: "hooks.json"))
+        let before = try tree(folder)
+
+        let reply = try await diagnose(try await serve(folder))
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        XCTAssertEqual(try tree(folder), before, "nothing is set aside or rewritten")
+        let problem = try XCTUnwrap(reply.result["storageProblem"] as? String, reply.stdoutText)
+        XCTAssertTrue(problem.contains("history could not be read"), problem)
+        XCTAssertTrue(problem.contains("hook reports could not be read"), problem)
+        let reasons = ["redundantCI": "jobHistoryUnreadable", "selectiveTests": "jobHistoryUnreadable",
+                       "cacheKey": "hookStoreUnreadable", "preinstalledTemplate": "hookStoreUnreadable"]
+        for (type, reason) in reasons {
+            XCTAssertEqual(coverage(reply)[type]?["reason"] as? String, reason, type)
+            let detail = coverage(reply)[type]?["detail"] as? String ?? ""
+            XCTAssertTrue(detail.contains("unreadable.json"), detail)
+            XCTAssertFalse(detail.contains("No imported job") || detail.contains("collect nothing until"), detail)
+        }
+        XCTAssertEqual(coverage(reply)["vmRightSize"]?["status"] as? String, "recommended", "the readable fleet store still answers")
+    }
 }

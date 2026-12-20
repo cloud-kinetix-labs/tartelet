@@ -25,20 +25,49 @@ struct LocalEvidence {
     let allJobs: [JobRecord]
     let cache: [CacheHookRecord]
     let selective: [SelectiveHookRecord]
+    let historyProblem: String?
+    let hookProblem: String?
 
     init(_ input: DiagnosisInput) {
+        historyProblem = input.historyProblem
+        hookProblem = input.hookProblem
         allJobs = input.localJobs
         jobs = input.localJobs.filter { $0.createdAt >= input.since }
         cache = input.cache.filter { $0.recordedAt >= input.since }
         selective = input.selective.filter { $0.recordedAt >= input.since }
     }
 
+    /// With nothing to go on and a store that could not be read, the store is the reason, not the window.
     private var noHistory: DiagnosisOutcome {
-        .withheld(.noJobHistory, "No imported job falls in the window. `tartelet history import` reads them from GitHub.")
+        historyUnreadable ?? .withheld(.noJobHistory, "No imported job falls in the window. `tartelet history import` reads them from GitHub.")
+    }
+
+    private var historyUnreadable: DiagnosisOutcome? {
+        historyProblem.map { problem in
+            .withheld(
+                .jobHistoryUnreadable,
+                Self.sentence(problem) + " Tartelet moves an unreadable job-history.json aside to job-history.unreadable.json when it loads "
+                    + "job history; `tartelet history import` then reads the jobs from GitHub again."
+            )
+        }
+    }
+
+    private var hooksUnreadable: DiagnosisOutcome? {
+        hookProblem.map { problem in
+            .withheld(
+                .hookStoreUnreadable,
+                Self.sentence(problem) + " Tartelet moves an unreadable hooks.json aside to hooks.unreadable.json when it loads hook "
+                    + "reports, as any other analytics command does; hooks then collect new reports."
+            )
+        }
+    }
+
+    private static func sentence(_ text: String) -> String {
+        text.hasSuffix(".") ? text : text + "."
     }
 
     private var noHooks: DiagnosisOutcome {
-        .withheld(
+        hooksUnreadable ?? .withheld(
             .noHookData,
             "No cache hook report falls in the window. Hooks collect nothing until analytics.hooks.repositories or analytics.hooks.templates opt in."
         )
@@ -136,6 +165,10 @@ extension LocalEvidence {
         let eligible = byRepository.filter { $0.value.count >= rules.minimumGroupJobs }
         guard !eligible.isEmpty else {
             return .withheld(.tooFewJobs, "No repository has \(rules.minimumGroupJobs) jobs with test reports in the window.")
+        }
+        // Without readable reports, a repository that already runs selective tests looks like one that does not.
+        if selective.isEmpty, let hooksUnreadable {
+            return hooksUnreadable
         }
         let found = eligible.keys.sorted().filter { !adopted.contains($0) }.compactMap { repository -> DiagnosisRecommendation? in
             let rows = eligible[repository] ?? []
@@ -268,6 +301,9 @@ extension LocalEvidence {
                     route: .settingsSet, host: FleetLedger.thisMac, keys: [settingsKey], command: "tartelet settings set \(settingsKey) TEMPLATE"
                 )
             )
+        }
+        if found.isEmpty, unattributed > 0, let historyUnreadable {
+            return historyUnreadable
         }
         if found.isEmpty, unattributed > 0 {
             return .withheld(
