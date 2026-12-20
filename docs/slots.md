@@ -31,6 +31,7 @@ tartelet slots                          # the plan, what runs, and what is pendi
 | `slots roles` | no | Every role with its source, system and size |
 | `slots role add NAME [--macos]` | yes | Tags a VM as a role. Starts and stops nothing. Refused while a plan is still being carried out if the VM runs, because that plan would stop it |
 | `slots role remove NAME` | yes | Untags a role. Refused while the plan gives it a seat |
+| `slots role restart NAME --on\|--off` | yes | Restarts that role after an unexpected stop, or leaves it stopped. Off by default |
 | `slots set --pool N [--vm NAME]...` | yes | Sets the whole split |
 | `slots switch FROM TO` | yes | Moves one seat. FROM and TO are `pool`, `off` or a role |
 | `slots drain [--seats N]` | yes | Turns pool seats off; all of them without `--seats` |
@@ -53,7 +54,7 @@ A write returns as soon as the plan is saved. `--wait S` then re-reads `slots` e
 | 1 | the first blocker's code, such as `stopRefused` | `--wait` ended while the plan was blocked |
 | 1 | `replaced` | `--wait` saw a newer write replace the plan |
 | 2 | `usage`, `notFound`, `ambiguous`, `reservedName`, `invalidName` | Usage error or unknown name. A negative number is a usage error, including a negative `--if-generation`. Roles are known by name, so two VMs of one name cannot both be roles |
-| 3 | `stillPending` | `--wait` ended while the plan was still being carried out |
+| 3 | `stillPending` | `--wait` ended while the plan was still being carried out. `error.id` is the operation; `tartelet tasks status ID` checks it later |
 | 69 | `not-running` | The app is not running |
 | 70 | `planUnwritable`, `storeUnreadable` | A file in the Slots folder could not be written or read |
 | 75 | `timed-out` | The app did not answer at all |
@@ -65,7 +66,17 @@ The app checks the plan when a generation is saved, then every 15 seconds.
 1. It stops roles that the plan leaves out, through the same request as **Shut Down** in Settings. A launcher VM's stop command can refuse, for example while a session is active; the switch then stays blocked with `stopRefused` and the stop is retried every minute. Nothing is forced.
 2. It starts roles that the plan names, through the same capacity check as **Start**, and only when a seat is free. A seat is free only after the pool has applied this generation and its running and starting guests fit the plan. A job above the plan finishes first.
 3. It never stops anything that is not a role: not the pool's guests, not other libraries' guests, not untagged manual VMs. A macOS guest outside the plan that holds a needed seat makes the write fail with `seatOutsidePlan`.
-4. Once a generation settles, the app stops acting on it. A role started or stopped by hand afterwards stays that way until the next write.
+4. Once a generation settles, the app stops acting on it. A role started or stopped by hand afterwards stays that way until the next write, unless that role's restart setting is on and the role stopped unexpectedly while the plan still gave it a seat.
+
+## Restarting a role that stops on its own
+
+`tartelet slots role restart NAME --on` lets Tartelet start that role again when it stops unexpectedly, for example because the guest crashed. The setting is off until it is turned on, and `--off` turns it off. `--dry-run` shows the change and writes nothing.
+
+A restart happens only while the current plan gives that role a seat. Tartelet waits 60 seconds after the unexpected stop, then starts the role through the same capacity check as **Start**. It never starts a third macOS guest, and it never starts when the host cannot take the guest. After 3 attempts the role is left stopped and `slots` reports it blocked with `restartLimit`. The attempts count across restarts that succeed: a guest that boots and stops again within 10 minutes of its restart keeps the attempts it used, and only a role that stayed running for 10 minutes starts over with 3. Stopping the role with `vm stop`, taking its seat away, or turning its restart setting off also starts it over.
+
+A stop asked for by `tartelet vm stop`, by a slots switch that takes the role's seat away, or by Settings **Shut Down** never causes a restart. `slots drain` does not stop role VMs.
+
+Each attempt is reported in `slots` (`actual.vms[].restart`, `restartAttempts`, and `blocked` when the limit is reached) and in `tartelet events` as `slotsRoleRestart`, with `name`, `attempt`, `limit` and `outcome` (`started`, `failed` or `blocked`).
 
 What the pool's report says decides whether a start may go ahead:
 
@@ -112,4 +123,4 @@ The playground's roles are `ci-mac`, `qa-1` (a launcher VM) and `linux-1`; its p
 
 ## Not covered yet
 
-Linux seats, a menu for presets, and the external pool's side of the contract are later work. Nothing here switches seats on its own: every switch is a command someone runs.
+Linux seats, a menu for presets, and the external pool's side of the contract are later work. Nothing here switches seats on its own: every switch is a command someone runs. Restarting a role after an unexpected stop is the one automatic start, and only when that role's restart setting is on.

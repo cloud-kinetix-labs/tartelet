@@ -152,7 +152,8 @@ final class ControlServiceTests: XCTestCase {
         for argv in [
             ["status"], ["capacity"], ["capacity", "--macos", "1"], ["history"], ["version"], ["settings", "get"],
             ["events"], ["logs", "export"], ["allocation", "check"], ["analytics", "host"], ["analytics", "job", "1"],
-            ["analytics", "steps"], ["analytics", "tests"]
+            ["analytics", "steps"], ["analytics", "tests"],
+            ["tasks"], ["tasks", "--all"], ["audit"], ["hooks", "list"]
         ] {
             let data = await world.service.handle(ControlRequest(argv: argv))
             XCTAssertNotNil(try JSONSerialization.jsonObject(with: data), argv.joined(separator: " "))
@@ -204,11 +205,12 @@ final class ControlServiceTests: XCTestCase {
     func testOnlyVMStartStopExecAndTheSlotsChangesAreMarkedAsWrites() {
         XCTAssertEqual(ControlCommands.all.filter(\.writes).map(\.name), [
             "vm start", "vm stop", "pool start", "pool stop", "pool drain",
-            "vm exec", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher",
-            "slots role add", "slots role remove", "slots set", "slots switch", "slots drain", "slots use",
+            "vm exec", "vm copy-file", "ssh-config", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher", "vm prune",
+            "slots role add", "slots role remove", "slots role restart", "slots set", "slots switch", "slots drain", "slots use",
             "slots cancel", "slots preset save", "slots preset remove", "settings set",
             "auth set", "auth clear", "daemon start", "daemon stop",
-            "history import", "allocation apply"
+            "history import", "allocation apply",
+            "hooks set", "hooks remove", "hooks test"
         ])
     }
 

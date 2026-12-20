@@ -203,6 +203,10 @@ enum Composers {
         directory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Events")
     )
 
+    @MainActor static let auditLog = AuditLog(
+        directory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Audit")
+    )
+
     @MainActor static let controlService = ControlService(
         app: ControlAppInfo(
             version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
@@ -218,6 +222,7 @@ enum Composers {
         sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
         gitHubCredentialsStore: gitHubCredentialsStore,
         sshProbe: AppGuestSSHProbe(client: CitadelSSHClient(logger: logger(subsystem: "GuestSSH"))),
+        sshConfig: SSHConfigFiles.production(applicationSupport: DiskFileSystem().applicationSupportDirectoryURL),
         slots: slotController,
         keepAwake: keepAwake,
         loginRestore: loginRestore,
@@ -230,7 +235,9 @@ enum Composers {
         },
         isEditorStarted: { editor.isStarted },
         eventLog: eventLog,
-        logsDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Logs")
+        auditLog: auditLog,
+        logsDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Logs"),
+        hooksDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Hooks")
     )
 
     static let gitHubCredentialsStore = KeychainGitHubCredentialsStore(

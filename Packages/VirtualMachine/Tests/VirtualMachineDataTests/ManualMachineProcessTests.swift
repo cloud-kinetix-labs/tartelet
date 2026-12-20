@@ -290,6 +290,226 @@ final class ManualMachineProcessTests: XCTestCase {
 
 }
 
+extension ManualMachineProcessTests {
+    /// The copy keeps its archive, the unpacked item and the previous destination in scratch folders of their own, so a file or
+    /// folder that happens to be named `payload.tar` or `previous` is copied like any other.
+    func testItemsNamedLikeTheCopysOwnScratchFilesAreCopiedIntact() async throws {
+        let home = directory.appending(path: "home").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
+        let machines = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
+            selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
+        )
+        try await machines.createCopy(of: "base", named: "desk")
+        let desk = ManualMachineID(library: home, name: "desk")
+        let guest = directory.appending(path: "home/vms/desk")
+        try installGuestCommands(in: guest)
+        try await machines.start(desk)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let guestDisk = directory.appending(path: "guest-disk")
+        let hostFolder = directory.appending(path: "host-files")
+        for folder in [guestDisk, hostFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        func copy(_ direction: GuestCopyRequest.Direction, host hostPath: URL, guest guestPath: URL, overwrite: Bool) async throws {
+            _ = try await host.copy(desk, GuestCopyRequest(
+                direction: direction, hostPath: hostPath.path(percentEncoded: false),
+                guestPath: guestPath.path(percentEncoded: false), overwrite: overwrite
+            ))
+        }
+        func text(_ url: URL) throws -> String {
+            try String(contentsOf: url, encoding: .utf8)
+        }
+
+        for name in ["payload.tar", "previous"] {
+            let hostItem = hostFolder.appending(path: name)
+            let guestItem = guestDisk.appending(path: name)
+            try Data("host \(name)".utf8).write(to: hostItem)
+            try await copy(.toGuest, host: hostItem, guest: guestItem, overwrite: false)
+            XCTAssertEqual(try text(guestItem), "host \(name)", "\(name) arrives as it was sent")
+
+            try Data("new host \(name)".utf8).write(to: hostItem)
+            try await copy(.toGuest, host: hostItem, guest: guestItem, overwrite: true)
+            XCTAssertEqual(try text(guestItem), "new host \(name)", "\(name) replaced by --overwrite is the new copy, not the old one")
+
+            try Data("guest \(name)".utf8).write(to: guestItem)
+            try await copy(.fromGuest, host: hostItem, guest: guestItem, overwrite: true)
+            XCTAssertEqual(try text(hostItem), "guest \(name)", "\(name) comes back as it was")
+            let leftovers = try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false))
+                .filter { !["payload.tar", "previous"].contains($0) }
+            XCTAssertEqual(leftovers, [], "no scratch folder is left beside the destination")
+        }
+
+        let guestFolder = guestDisk.appending(path: "folder")
+        try FileManager.default.createDirectory(at: guestFolder, withIntermediateDirectories: true)
+        try Data("inner".utf8).write(to: guestFolder.appending(path: "payload.tar"))
+        let hostCopy = hostFolder.appending(path: "folder")
+        try await copy(.fromGuest, host: hostCopy, guest: guestFolder, overwrite: false)
+        XCTAssertEqual(try text(hostCopy.appending(path: "payload.tar")), "inner", "a file named payload.tar inside a folder survives too")
+    }
+
+    /// A copy whose caller has left must stop the guest `tar` and leave an existing destination as it was.
+    func testACancelledCopyStopsTheGuestTarAndLeavesTheDestination() async throws {
+        let home = directory.appending(path: "home").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
+        let machines = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
+            selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
+        )
+        try await machines.createCopy(of: "base", named: "desk")
+        let desk = ManualMachineID(library: home, name: "desk")
+        let guest = directory.appending(path: "home/vms/desk")
+        try installGuestCommands(in: guest)
+        try await machines.start(desk)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let guestDisk = directory.appending(path: "guest-disk")
+        let hostFolder = directory.appending(path: "host-files")
+        for folder in [guestDisk, hostFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let guestFile = guestDisk.appending(path: "report.txt")
+        let hostFile = hostFolder.appending(path: "report.txt")
+        try Data("old guest content".utf8).write(to: guestFile)
+        try Data("new host content".utf8).write(to: hostFile)
+        try Data().write(to: guest.appending(path: "tar-hangs"))
+        let hanging = guest.appending(path: "tar-hanging")
+        defer {
+            if let text = try? String(contentsOf: hanging, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                kill(pid, SIGKILL)
+            }
+        }
+
+        let began = ContinuousClock.now
+        let copying = Task {
+            try await host.copy(desk, GuestCopyRequest(
+                direction: .toGuest, hostPath: hostFile.path(percentEncoded: false),
+                guestPath: guestFile.path(percentEncoded: false), overwrite: true
+            ))
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !FileManager.default.fileExists(atPath: hanging.path(percentEncoded: false)), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: hanging.path(percentEncoded: false)), "the guest tar started")
+        copying.cancel()
+        do {
+            _ = try await copying.value
+            XCTFail("a copy nobody waits for any more is ended")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("a cancelled copy reports that it was cancelled, not \(error)")
+        }
+        XCTAssertLessThan(began.duration(to: ContinuousClock.now), .seconds(8), "cancelling ends the guest tar instead of waiting it out")
+        XCTAssertEqual(try String(contentsOf: guestFile, encoding: .utf8), "old guest content", "the destination stays as it was")
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false)), ["report.txt"],
+            "no scratch is left beside the destination"
+        )
+        if let text = try? String(contentsOf: hanging, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            XCTAssertNotEqual(kill(pid, 0), 0, "the hanging guest tar is no longer running")
+        }
+    }
+
+    /// `vm copy-file --overwrite` at the process boundary. The stand-in's guest runs the guest's real `tar`, `mv` and `rm`
+    /// on a temporary folder that plays the guest's disk. A guest `tar` that fails, as when the VM stops or the disk fills,
+    /// must leave a destination that already exists exactly as it was, in both directions.
+    func testAFailedOverwriteCopyLeavesTheExistingDestinationInPlaceInBothDirections() async throws {
+        let home = directory.appending(path: "home").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
+        let machines = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
+            selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
+        )
+        try await machines.createCopy(of: "base", named: "desk")
+        let desk = ManualMachineID(library: home, name: "desk")
+        let guest = directory.appending(path: "home/vms/desk")
+        try installGuestCommands(in: guest)
+        try await machines.start(desk)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let guestDisk = directory.appending(path: "guest-disk")
+        let hostFolder = directory.appending(path: "host-files")
+        for folder in [guestDisk, hostFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        func text(_ url: URL) throws -> String {
+            try String(contentsOf: url, encoding: .utf8)
+        }
+        func copy(_ direction: GuestCopyRequest.Direction, host hostPath: URL, guest guestPath: URL) async throws -> GuestCopyResult {
+            try await host.copy(desk, GuestCopyRequest(
+                direction: direction, hostPath: hostPath.path(percentEncoded: false),
+                guestPath: guestPath.path(percentEncoded: false), overwrite: true
+            ))
+        }
+
+        let guestFile = guestDisk.appending(path: "report.txt")
+        let hostFile = hostFolder.appending(path: "report.txt")
+        try Data("old guest content".utf8).write(to: guestFile)
+        try Data("new host content".utf8).write(to: hostFile)
+        try Data().write(to: guest.appending(path: "tar-fails"))
+        do {
+            _ = try await copy(.toGuest, host: hostFile, guest: guestFile)
+            XCTFail("a guest tar that fails is a failed copy")
+        } catch {
+            XCTAssertEqual((error as? GuestCopyError)?.code, .copyFailed, "\(error)")
+        }
+        XCTAssertEqual(try text(guestFile), "old guest content", "the guest's file is still there after a failed copy")
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false)), ["report.txt"],
+            "no scratch is left beside it"
+        )
+
+        try Data("old host content".utf8).write(to: hostFile)
+        try Data("new guest content".utf8).write(to: guestFile)
+        do {
+            _ = try await copy(.fromGuest, host: hostFile, guest: guestFile)
+            XCTFail("a guest tar that fails is a failed copy")
+        } catch {
+            XCTAssertEqual((error as? GuestCopyError)?.code, .copyFailed, "\(error)")
+        }
+        XCTAssertEqual(try text(hostFile), "old host content", "the host's file is still there after a failed copy")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: hostFolder.path(percentEncoded: false)), ["report.txt"])
+
+        try FileManager.default.removeItem(at: guest.appending(path: "tar-fails"))
+        try Data("new host content".utf8).write(to: hostFile)
+        _ = try await copy(.toGuest, host: hostFile, guest: guestFile)
+        XCTAssertEqual(try text(guestFile), "new host content", "the same copy replaces the file once the guest's tar works")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false)), ["report.txt"])
+        try Data("fresher guest content".utf8).write(to: guestFile)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: guestFile.path(percentEncoded: false))
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: hostFile.path(percentEncoded: false))
+        _ = try await copy(.fromGuest, host: hostFile, guest: guestFile)
+        XCTAssertEqual(try text(hostFile), "fresher guest content")
+        XCTAssertEqual(
+            try FileManager.default.attributesOfItem(atPath: hostFile.path(percentEncoded: false))[.posixPermissions] as? Int, 0o755,
+            "the copy brings the guest file's permissions, as a copy to a new name would"
+        )
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: hostFolder.path(percentEncoded: false)), ["report.txt"])
+
+        let guestFolder = guestDisk.appending(path: "bundle")
+        let hostBundle = hostFolder.appending(path: "bundle")
+        try FileManager.default.createDirectory(at: guestFolder, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: guestFolder.appending(path: "old.txt"))
+        try FileManager.default.createDirectory(at: hostBundle, withIntermediateDirectories: true)
+        try Data("new".utf8).write(to: hostBundle.appending(path: "new.txt"))
+        _ = try await copy(.toGuest, host: hostBundle, guest: guestFolder)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: guestFolder.path(percentEncoded: false)), ["new.txt"],
+            "a folder is replaced, not merged"
+        )
+
+        let hostSwap = hostFolder.appending(path: "swap")
+        try Data("a file".utf8).write(to: hostSwap)
+        let guestSwap = guestDisk.appending(path: "swap")
+        try FileManager.default.createDirectory(at: guestSwap, withIntermediateDirectories: true)
+        try Data("inner".utf8).write(to: guestSwap.appending(path: "inner.txt"))
+        _ = try await copy(.fromGuest, host: hostSwap, guest: guestSwap)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: hostSwap.path(percentEncoded: false)), ["inner.txt"],
+            "a folder from the guest replaces a file of the same name on the host"
+        )
+    }
+}
+
 private extension ManualMachineProcessTests {
     func installGuestCommands(in guest: URL) throws {
         try Data().write(to: guest.appending(path: "guest-exec"))
@@ -428,7 +648,9 @@ int main(int argc, char **argv) {
     if (strcmp(command, "exec") == 0 && argc > 3) {
         // What Tart says of a VM it cannot run a command in. A VM marked `guest-exec` then runs the command the way Tart's
         // guest agent does: no shell, the guest's `guest-bin` stubs as its PATH, and standard input only for `-i`.
-        // `agent-silent` and `agent-away` are an agent that cannot start the command and one that does not answer.
+        // `tar-fails` makes a guest `tar -xf` or `-cf` exit 1, as a stopped VM or a full disk would.
+        // `tar-hangs` makes that same `tar` wait and writes its pid to `tar-hanging`.
+// `agent-silent` and `agent-away` are an agent that cannot start the command and one that does not answer.
         static char guest[4096];
         int interactive = strcmp(argv[2], "-i") == 0;
         int a = interactive ? 3 : 2;
@@ -444,6 +666,21 @@ int main(int argc, char **argv) {
         if (!is_running(name)) { fprintf(stderr, "VM \"%s\" is not running\n", name); return 2; }
         if (access(vm(name, "guest-exec"), F_OK) == 0) {
             if (!interactive) { int none = open("/dev/null", O_RDONLY); dup2(none, 0); close(none); }
+            if (access(vm(name, "tar-fails"), F_OK) == 0) {
+                for (int i = a + 1; i < argc; i++) {
+                    if (strcmp(argv[i], "-xf") == 0 || strcmp(argv[i], "-cf") == 0) { fputs("tar: simulated failure\n", stderr); return 1; }
+                }
+            }
+            if (access(vm(name, "tar-hangs"), F_OK) == 0) {
+                for (int i = a + 1; i < argc; i++) {
+                    if (strcmp(argv[i], "-xf") == 0 || strcmp(argv[i], "-cf") == 0) {
+                        FILE *hanging = fopen(vm(name, "tar-hanging"), "w");
+                        if (hanging) { fprintf(hanging, "%d\n", getpid()); fclose(hanging); }
+                        sleep(20);
+                        return 1;
+                    }
+                }
+            }
             snprintf(guest, sizeof guest, "%s", vm(name, NULL));
             setenv("GUEST", guest, 1);
             setenv("PATH", vm(name, "guest-bin"), 1);

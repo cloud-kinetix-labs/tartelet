@@ -46,13 +46,16 @@ enum ControlSchemas {
         "vm start": machineChange,
         "vm stop": machineChange,
         "vm exec": vmExec,
+        "vm copy-file": vmCopyFile,
         "vm ip": vmIP,
         "vm wait": vmWait,
+        "ssh-config": sshConfig,
         "vm add": vmAdd,
         "vm copy": vmCopy,
         "vm remove": vmRemove,
         "vm protect": vmProtect,
         "vm launcher": vmLauncher,
+        "vm prune": vmPrune,
         "history": history,
         "version": version,
         "schema": schema,
@@ -62,6 +65,7 @@ enum ControlSchemas {
         "slots roles": roles,
         "slots role add": roles,
         "slots role remove": roles,
+        "slots role restart": roles,
         "slots set": slots,
         "slots switch": slots,
         "slots drain": slots,
@@ -83,10 +87,17 @@ enum ControlSchemas {
         "history import": historyImport,
         "allocation check": allocationCheck,
         "allocation apply": allocationApply,
+        "tasks": tasks,
+        "tasks status": tasksStatus,
         "analytics job": analyticsJob,
         "analytics host": analyticsHost,
         "analytics steps": analyticsSteps,
-        "analytics tests": analyticsTests
+        "analytics tests": analyticsTests,
+        "audit": audit,
+        "hooks list": hooksList,
+        "hooks set": hooksSet,
+        "hooks remove": hooksRemove,
+        "hooks test": hooksTest
     ]
 
     static let mcpServe = ControlJSONSchema.object(

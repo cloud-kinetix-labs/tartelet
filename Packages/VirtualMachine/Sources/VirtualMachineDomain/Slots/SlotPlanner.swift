@@ -102,6 +102,7 @@ public struct SlotBlock: Equatable, Sendable {
         case ownPoolHoldsSeats
         case vmUnavailable
         case unknownRole
+        case restartLimit
     }
 
     public var code: Code

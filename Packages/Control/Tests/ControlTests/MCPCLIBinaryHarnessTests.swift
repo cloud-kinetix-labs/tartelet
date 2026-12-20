@@ -396,6 +396,19 @@ private enum MCPOpsTools {
         XCTAssertTrue(listed.contains("history_import"), file: file, line: line)
         XCTAssertTrue(listed.contains("allocation_check"), file: file, line: line)
         XCTAssertTrue(listed.contains("allocation_apply"), file: file, line: line)
+        XCTAssertTrue(listed.contains("ssh-config"), file: file, line: line)
+        XCTAssertTrue(listed.contains("vm_prune"), file: file, line: line)
+        XCTAssertTrue(listed.contains("vm_copy-file"), file: file, line: line)
+        XCTAssertTrue(listed.contains("audit"), file: file, line: line)
+        XCTAssertTrue(listed.contains("tasks"), file: file, line: line)
+        XCTAssertTrue(listed.contains("tasks_status"), file: file, line: line)
+        XCTAssertTrue(listed.contains("slots_role_restart"), file: file, line: line)
+        XCTAssertTrue(listed.contains("hooks_list"), file: file, line: line)
+        XCTAssertTrue(listed.contains("hooks_set"), file: file, line: line)
+        XCTAssertTrue(listed.contains("hooks_remove"), file: file, line: line)
+        XCTAssertTrue(listed.contains("hooks_test"), file: file, line: line)
+        XCTAssertTrue(listed.contains("analytics_steps"), file: file, line: line)
+        XCTAssertTrue(listed.contains("analytics_tests"), file: file, line: line)
     }
 
     static func assertInputSchemas(_ byName: [String: [String: Any]], file: StaticString = #filePath, line: UInt = #line) throws {

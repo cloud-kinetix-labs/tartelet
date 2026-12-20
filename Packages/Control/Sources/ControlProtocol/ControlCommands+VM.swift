@@ -1,6 +1,6 @@
 import Foundation
 
-/// `tartelet vm add|copy|remove|protect|launcher`: the Settings window's manual VM list, from the command line.
+/// `tartelet vm add|copy|remove|protect|launcher|prune`: the Settings window's manual VM list, from the command line.
 public extension ControlCommands {
     enum VMErrors {
         public static let notFound = ControlErrorCode(
@@ -42,12 +42,31 @@ public extension ControlCommands {
         public static let cancelled = ControlErrorCode(
             "cancelled", .refused, "The command stopped waiting before this ran, so nothing was changed."
         )
+        public static let tartMissing = ControlErrorCode(
+            "tartMissing", .refused, "Tart could not be found, so leftover runner clones could not be listed."
+        )
+        public static let libraryUnavailable = ControlErrorCode(
+            "libraryUnavailable", .refused, "The selected Tart library could not be listed."
+        )
+        public static let unavailable = ControlErrorCode(
+            "unavailable", .refused, "The selected Tart library could not be read."
+        )
+        public static let deleteFailed = ControlErrorCode(
+            "deleteFailed", .refused,
+            "Tart could not delete an orphaned runner clone; the error names the clone and any clones that were deleted."
+        )
+        public static let storeUnreadable = ControlErrorCode(
+            "storeUnreadable", .internalError, "The slots file that names roles could not be read."
+        )
 
         public static let writes = [
             notFound, ambiguous, duplicate, unknownMachine, invalidName, invalidLauncher, hiddenByLauncher,
             protected, roleInPlan, templateInUse, notLauncher, storeProblem, cancelled
         ]
         public static let reads = [notFound, ambiguous, notLauncher, storeProblem]
+        public static let prune = [
+            tartMissing, libraryUnavailable, unavailable, deleteFailed, storeProblem, storeUnreadable, cancelled
+        ]
     }
 
     internal static let vmManagement: [ControlCommand] = [
@@ -134,6 +153,23 @@ public extension ControlCommands {
             writes: true,
             result: "{name, start, stop, status, guestName?, cpus, memoryGiB, dryRun}",
             errors: VMErrors.writes
+        ),
+        ControlCommand(
+            ["vm", "prune"],
+            flags: [dryRun],
+            summary: "List or delete ephemeral runner clones Tartelet created and no longer owns.",
+            details: "A leftover clone is a Tart machine in the selected library named `<template>-<n>` for a saved pool template, "
+                + "when no running or starting runner owns it. Templates, manual VMs, slots role VMs, launcher VMs, persistent copies, "
+                + "protected VMs, machines whose name is not `<template>-<n>`, and clones that Tart reports running or a runner owns are "
+                + "never listed or deleted. Tartelet knows its clones by that name alone, so keep a machine you made by hand "
+                + "under such a name with `vm protect`. "
+                + "`--dry-run` lists each orphan with its name, pool and reason, and deletes nothing. "
+                + "A later `vm prune` deletes exactly those clones and reports what was deleted. "
+                + "When a delete fails the error names that clone and lists any clones that were deleted. "
+                + "When nothing is orphaned the command succeeds and reports no changes.",
+            writes: true, destructive: true,
+            result: "{dryRun, orphans:[{name, pool, reason}], deleted:[{name, pool, reason}], failed:[{name, pool, reason, message}]}",
+            errors: VMErrors.prune
         )
     ]
 }
