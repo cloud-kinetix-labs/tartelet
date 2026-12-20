@@ -251,6 +251,96 @@ final class LifecycleSink: @unchecked Sendable {
     }
 }
 
+/// cfprefsd can rewrite an empty suite after a world deletes its preference file. Re-delete on a delay and at exit.
+enum TestPreferenceJanitor {
+    private static let lock = NSLock()
+    private static var suites: [String] = []
+    private static var listURL: URL?
+    private static let started: Bool = {
+        atexit {
+            TestPreferenceJanitor.sweep()
+        }
+        return true
+    }()
+
+    static func remember(_ suite: String) {
+        _ = started
+        lock.lock()
+        suites.append(suite)
+        startSweeperIfNeeded()
+        if let listURL, let handle = try? FileHandle(forWritingTo: listURL) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data((suite + "\n").utf8))
+        }
+        lock.unlock()
+    }
+
+    /// cfprefsd can rewrite the suite after this process exits, so a child deletes the files once the process is gone.
+    private static func startSweeperIfNeeded() {
+        guard listURL == nil else {
+            return
+        }
+        let list = FileManager.default.temporaryDirectory
+            .appending(path: "ControlTests-suites-\(ProcessInfo.processInfo.processIdentifier).txt")
+        FileManager.default.createFile(atPath: list.path, contents: Data())
+        listURL = list
+        let parent = ProcessInfo.processInfo.processIdentifier
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [
+            "-c",
+            """
+            parent=\(parent)
+            while kill -0 "$parent" 2>/dev/null; do sleep 0.2; done
+            sweep() {
+              while IFS= read -r suite; do
+                [ -n "$suite" ] || continue
+                rm -f "$HOME/Library/Preferences/$suite.plist"
+              done < '\(list.path)'
+            }
+            # cfprefsd has rewritten a suite about 6s after the test process exited.
+            sleep 2
+            sweep
+            sleep 3
+            sweep
+            sleep 5
+            sweep
+            sleep 5
+            sweep
+            rm -f '\(list.path)'
+            """
+        ]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+    }
+
+    static func remove(_ suite: String) {
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+        CFPreferencesAppSynchronize(suite as CFString)
+        try? FileManager.default.removeItem(
+            at: FileManager.default.homeDirectoryForCurrentUser
+                .appending(path: "Library/Preferences/\(suite).plist")
+        )
+    }
+
+    static func removeSoon(_ suite: String) {
+        remove(suite)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { remove(suite) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { remove(suite) }
+    }
+
+    static func sweep() {
+        lock.lock()
+        let all = suites
+        lock.unlock()
+        for suite in all {
+            remove(suite)
+        }
+    }
+}
+
 /// The app's objects wired as `Composers` wires them, over in-memory stores and a fixed host.
 @MainActor
 final class World {
@@ -288,6 +378,7 @@ final class World {
         set { fleetSSHBox.path = newValue }
     }
     private let fleetHostsBox: URLBox
+    private let createdHostsFile: URL
     private let fleetSSHBox: PathBox
     let sampler = FakeResourceSampler()
     let historyDirectory: URL?
@@ -384,6 +475,7 @@ final class World {
         hostID: String = UUID().uuidString
     ) {
         defaults = UserDefaults(suiteName: suiteName)!
+        TestPreferenceJanitor.remember(suiteName)
         settings = AppStorageSettingsStore(userDefaults: defaults)
         admission = HostCapacityAdmission(snapshotProvider: capacityHost, logger: SilentLogger())
         ownsOpsFolder = opsFolder == nil
@@ -393,6 +485,7 @@ final class World {
         let hostsFile = FileManager.default.temporaryDirectory.appending(path: "ControlTests-hosts-\(UUID().uuidString).json")
         try? Data(#"{"hosts":{}}"#.utf8).write(to: hostsFile)
         fleetHostsBox = URLBox(hostsFile)
+        createdHostsFile = hostsFile
         fleetSSHBox = PathBox("/usr/bin/ssh")
         self.opsFolder = opsFolder ?? FileManager.default.temporaryDirectory.appending(path: "ControlTests-ops-\(UUID().uuidString)")
         logsFolder = self.opsFolder.appending(path: "Logs")
@@ -519,16 +612,21 @@ final class World {
 
     deinit {
         runners.finishAll()
-        UserDefaults().removePersistentDomain(forName: suiteName)
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.synchronize()
         try? FileManager.default.removeItem(at: slotsFolder)
         try? FileManager.default.removeItem(at: sshFolder)
-        try? FileManager.default.removeItem(at: fleetHostsBox.url)
-        try? FileManager.default.removeItem(
-            at: FileManager.default.homeDirectoryForCurrentUser
-                .appending(path: "Library/Preferences/\(suiteName).plist")
-        )
+        try? FileManager.default.removeItem(at: createdHostsFile)
+        if fleetHostsBox.url != createdHostsFile {
+            try? FileManager.default.removeItem(at: fleetHostsBox.url)
+        }
+        TestPreferenceJanitor.removeSoon(suiteName)
         if ownsOpsFolder {
             try? FileManager.default.removeItem(at: opsFolder)
+            let folder = opsFolder
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
+                try? FileManager.default.removeItem(at: folder)
+            }
         }
     }
 

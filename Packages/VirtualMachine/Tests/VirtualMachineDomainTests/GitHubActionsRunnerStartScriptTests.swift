@@ -151,9 +151,7 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
     func testAnalyticsHooksStayOffUnlessTheTemplateIsOptedIn() async throws {
         let fixture = try GuestFixture(system: .macOS)
         try fixture.installRunner(.preinstalled)
-        try FileManager.default.createDirectory(
-            at: fixture.homeURL.appending(path: "cache"), withIntermediateDirectories: true
-        )
+        try makeCacheShare(in: fixture)
         _ = try await connect(fixture)
         XCTAssertFalse(fixture.record("run-env")?.trimmed.contains("TARTELET_ANALYTICS_HOOKS") ?? false)
 
@@ -162,9 +160,7 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
         for system in [GuestFixture.System.macOS, .linux] {
             let enabled = try GuestFixture(system: system)
             try enabled.installRunner(.preinstalled)
-            try FileManager.default.createDirectory(
-                at: enabled.homeURL.appending(path: "cache"), withIntermediateDirectories: true
-            )
+            try makeCacheShare(in: enabled)
             _ = try await connect(enabled, configuration: configuration)
             let env = try XCTUnwrap(enabled.record("run-env")?.lines, "\(system)")
             XCTAssertTrue(env.contains("TARTELET_ANALYTICS_HOOKS=1"), "\(system)")
@@ -193,16 +189,18 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
     }
 
     func testEveryDocumentedCacheMountGetsTheHookVariables() async throws {
-        let mounts: [(GuestFixture.System, String)] = [
-            (.macOS, "Volumes/My Shared Files/cache"),
-            (.linux, "mnt/shared/cache"),
-            (.linux, "mnt/cache"),
-            (.macOS, "Volumes/cache")
+        let mounts = [
+            CacheMount(system: .macOS, root: "Volumes/My Shared Files", share: "Volumes/My Shared Files/cache"),
+            CacheMount(system: .linux, root: "mnt/shared", share: "mnt/shared/cache"),
+            CacheMount(system: .linux, root: "mnt/cache", share: "mnt/cache"),
+            CacheMount(system: .macOS, root: "Volumes/cache", share: "Volumes/cache")
         ]
-        for (system, mount) in mounts {
+        for mount in mounts {
+            let system = mount.system
             let fixture = try GuestFixture(system: system)
             try fixture.installRunner(.preinstalled)
-            let share = fixture.rootURL.appending(path: mount)
+            let share = fixture.rootURL.appending(path: mount.share)
+            try fixture.mountSharedFolders(at: fixture.rootURL.appending(path: mount.root))
             try FileManager.default.createDirectory(at: share, withIntermediateDirectories: true)
             fixture.environment["TARTELET_GUEST_ROOT"] = fixture.rootURL.path(percentEncoded: false)
             var configuration = FakeRunnerConfiguration()
@@ -216,6 +214,59 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
                 "\(system) \(mount): \(env)"
             )
             XCTAssertTrue(FileManager.default.fileExists(atPath: share.appending(path: "tartelet-hooks").path))
+        }
+    }
+
+    func testAPlainCacheFolderIsNotTheHostShare() async throws {
+        for system in [GuestFixture.System.macOS, .linux] {
+            let fixture = try GuestFixture(system: system)
+            try fixture.installRunner(.preinstalled)
+            fixture.environment["TARTELET_GUEST_ROOT"] = fixture.rootURL.path(percentEncoded: false)
+            let folders = ["Volumes/My Shared Files/cache", "mnt/shared/cache", "mnt/cache", "Volumes/cache"]
+                .map { fixture.rootURL.appending(path: $0) } + [fixture.homeURL.appending(path: "cache")]
+            for folder in folders {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            var configuration = FakeRunnerConfiguration()
+            configuration.analyticsHooksEnabled = true
+            _ = try await connect(fixture, configuration: configuration)
+
+            let env = try XCTUnwrap(fixture.record("run-env")?.lines, "\(system)")
+            XCTAssertFalse(env.contains("TARTELET_ANALYTICS_HOOKS=1"), "\(system): \(env)")
+            XCTAssertFalse(env.contains { $0.hasPrefix("TARTELET_HOOKS_INBOX=") }, "\(system): \(env)")
+            XCTAssertEqual(fixture.record("script-status")?.trimmed, "0", "\(system)")
+            for folder in folders {
+                XCTAssertFalse(
+                    FileManager.default.fileExists(atPath: folder.appending(path: "tartelet-hooks").path),
+                    "\(system) \(folder.path)"
+                )
+            }
+        }
+    }
+
+    func testAPlainCacheFolderDoesNotHideTheRealShare() async throws {
+        for (system, plainPath, sharePath) in [
+            (GuestFixture.System.linux, "mnt/shared/cache", "mnt/cache"),
+            (.macOS, "Volumes/My Shared Files/cache", "Volumes/cache")
+        ] {
+            let fixture = try GuestFixture(system: system)
+            try fixture.installRunner(.preinstalled)
+            fixture.environment["TARTELET_GUEST_ROOT"] = fixture.rootURL.path(percentEncoded: false)
+            let plain = fixture.rootURL.appending(path: plainPath)
+            let share = fixture.rootURL.appending(path: sharePath)
+            try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+            try fixture.mountSharedFolders(at: share)
+            var configuration = FakeRunnerConfiguration()
+            configuration.analyticsHooksEnabled = true
+            _ = try await connect(fixture, configuration: configuration)
+
+            let env = try XCTUnwrap(fixture.record("run-env")?.lines, "\(system)")
+            XCTAssertTrue(env.contains("TARTELET_ANALYTICS_HOOKS=1"), "\(system): \(env)")
+            XCTAssertTrue(
+                env.contains("TARTELET_HOOKS_INBOX=\(share.path(percentEncoded: false))/tartelet-hooks"),
+                "\(system): \(env)"
+            )
+            XCTAssertFalse(FileManager.default.fileExists(atPath: plain.appending(path: "tartelet-hooks").path))
         }
     }
 
@@ -240,17 +291,37 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
 }
 
 private extension GitHubActionsRunnerStartScriptTests {
+    struct CacheMount {
+        let system: GuestFixture.System
+        let root: String
+        let share: String
+    }
+
     enum BlockedInbox {
         case file
         case brokenLink
         case readOnlyShare
     }
 
+    @discardableResult
+    func makeCacheShare(in fixture: GuestFixture) throws -> URL {
+        let mount = switch fixture.system {
+        case .macOS:
+            "Volumes/My Shared Files"
+        case .linux:
+            "mnt/shared"
+        }
+        try fixture.mountSharedFolders(at: fixture.rootURL.appending(path: mount))
+        let share = fixture.rootURL.appending(path: mount).appending(path: "cache")
+        try FileManager.default.createDirectory(at: share, withIntermediateDirectories: true)
+        fixture.environment["TARTELET_GUEST_ROOT"] = fixture.rootURL.path(percentEncoded: false)
+        return share
+    }
+
     func assertRunnerStarts(system: GuestFixture.System, blockingInboxWith blocked: BlockedInbox) async throws {
         let fixture = try GuestFixture(system: system)
         try fixture.installRunner(.preinstalled)
-        let cache = fixture.homeURL.appending(path: "cache")
-        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let cache = try makeCacheShare(in: fixture)
         let inbox = cache.appending(path: "tartelet-hooks")
         switch blocked {
         case .file:
