@@ -108,6 +108,7 @@ public extension ControlCommands {
                 + "repository (`analytics.hooks.repositories`) or runner template (`analytics.hooks.templates`). "
                 + "When a stored job has that ID, template opt-in uses that job's runner name; a claimed template is used only when no stored job has that ID. "
                 + "When both settings are empty, the default, nothing is stored and the reply is accepted false with reason hooksDisabled. "
+                + "If the analytics store cannot be saved, the reply is accepted true, stored false, with reason storageProblem. "
                 + "A cache report needs kind cache, repository, jobID, key, result hit|partial|miss, sizeBytes, restoreSeconds, "
                 + "saveSeconds and persistent, and may name step, stepName and template. A selective-execution report needs "
                 + "kind selective, repository, jobID and outcome skipped|reduced; reduced also needs testsRun and testsSkipped; "

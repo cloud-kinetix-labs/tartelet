@@ -110,7 +110,7 @@ struct GitHubActionsRunnerStartScript {
     /// Tells the job where to drop hook reports on the cache share. A blocked inbox is skipped so the runner still starts.
     var hookEnvironment: String {
         """
-        for candidate in "/Volumes/My Shared Files/cache" "/mnt/cache" "/Volumes/cache" "$HOME/cache"; do
+        for candidate in "/Volumes/My Shared Files/cache" "/mnt/shared/cache" "/mnt/cache" "/Volumes/cache" "$HOME/cache"; do
           if [ -d "$candidate" ]; then
             if [ ! -L "$candidate/tartelet-hooks" ] && mkdir -p "$candidate/tartelet-hooks" 2>/dev/null; then
               printf '%s\\n' "TARTELET_ANALYTICS_HOOKS=1" >> "$ENV_FILE"

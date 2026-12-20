@@ -119,6 +119,21 @@ public final class HookTelemetry {
         persist()
     }
 
+    /// Records reports and waits until they reach the store. A failed save restores the previous ledger.
+    public func recordAndWait(_ reports: [ParsedHookReport]) async -> Bool {
+        guard !reports.isEmpty else {
+            return true
+        }
+        let previous = ledger
+        record(reports)
+        await flush()
+        guard storageProblem?.hasPrefix("Hook reports could not be saved") != true else {
+            ledger = previous
+            return false
+        }
+        return true
+    }
+
     public func expire() {
         if ledger.expire(now: now()) {
             persist()

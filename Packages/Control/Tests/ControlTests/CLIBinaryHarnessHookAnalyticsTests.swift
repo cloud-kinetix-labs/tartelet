@@ -200,6 +200,37 @@ final class CLIBinaryHarnessHookAnalyticsTests: HookHarnessTestCase {
         XCTAssertEqual(bad.code, "invalidSince")
     }
 
+    func testAFailedSaveDoesNotClaimTheReportWasStored() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "hooks-save-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        let serve = try await serveHooks(folder: folder)
+        defer { serve.stop() }
+        _ = try await serve.harness.run(["settings", "set", "analytics.hooks.repositories", "example-org/app"])
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+
+        let reported = try await serve.harness.run(
+            ["analytics", "report"], stdin: cacheReport(jobID: 91, result: "hit")
+        )
+        CLIEnvelope.assertValid(reported)
+        XCTAssertEqual(reported.exit, 0, reported.stdoutText)
+        XCTAssertEqual(reported.result["accepted"] as? Bool, true)
+        XCTAssertEqual(reported.result["stored"] as? Bool, false)
+        XCTAssertEqual(reported.result["reason"] as? String, "storageProblem")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "hooks.json").path))
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        let cache = try await serve.harness.run(["analytics", "cache"])
+        CLIEnvelope.assertValid(cache)
+        XCTAssertEqual(cache.exit, 0, cache.stdoutText)
+        XCTAssertEqual(cache.result["reports"] as? Int, 0)
+        await serve.finish()
+    }
+
     func testHookCommandsExit69WhenClosedAndSchemaDescribesReports() async throws {
         let binary = try CLIBinaryHarness.requireBinary()
         let missing = CLIBinaryHarness(binary: binary, socketPath: "/tmp/tt-hk-missing-\(UUID().uuidString.prefix(8)).sock")
@@ -222,6 +253,7 @@ final class CLIBinaryHarnessHookAnalyticsTests: HookHarnessTestCase {
         let report = try XCTUnwrap(byName["analytics report"])
         XCTAssertEqual(report["writes"] as? Bool, true)
         XCTAssertTrue((report["details"] as? String ?? "").contains("malformedReport"))
+        XCTAssertTrue((report["details"] as? String ?? "").contains("storageProblem"))
         let cache = try XCTUnwrap(byName["analytics cache"])
         XCTAssertEqual(cache["writes"] as? Bool, false)
         let flags = Set((cache["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String })
