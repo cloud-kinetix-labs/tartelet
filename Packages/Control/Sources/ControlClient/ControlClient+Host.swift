@@ -25,9 +25,10 @@ extension ControlClient {
         return nil
     }
 
-    /// The Mac `--host` names, when the command carries that flag.
+    /// The Mac `--host` names, when the command carries that flag. `analytics diagnose` uses `--host` to filter the
+    /// fleet store on this Mac, so it is never sent over ssh.
     static func host(in argv: [String]) -> String? {
-        guard let invocation = try? ControlCommands.parse(argv) else {
+        guard let invocation = try? ControlCommands.parse(argv), invocation.command.words != ControlCommands.diagnose.words else {
             return nil
         }
         return invocation.strings["--host"]?.first

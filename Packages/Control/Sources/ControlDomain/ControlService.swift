@@ -244,6 +244,8 @@ public final class ControlService<Store: SettingsStore> {
              ["analytics", "cache"], ["analytics", "selective"],
              ["analytics", "snapshot"], ["analytics", "fleet"]:
             return await analyticsCommands().handle(invocation)
+        case ["analytics", "diagnose"]:
+            return await analyticsCommands().diagnose(invocation)
         case ["analytics", "report"]:
             return await analyticsCommands().handle(invocation, input: request.standardInput)
         case ["settings", "get"], ["settings", "set"]:
@@ -518,7 +520,8 @@ private extension ControlService {
     func analyticsCommands() -> AnalyticsCommands<Store> {
         AnalyticsCommands(
             app: app, history: jobHistory, telemetry: telemetry, hooks: hookTelemetry, settings: settingsStore,
-            inbox: hookInbox, fleet: fleet, fleetSource: fleetSource, hostID: hostID
+            inbox: hookInbox, fleet: fleet, fleetSource: fleetSource, hostID: hostID,
+            poolMaxima: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, pools.fleet($0).maximumNumberOfMachines) })
         )
     }
 

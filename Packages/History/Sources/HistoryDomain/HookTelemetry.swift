@@ -4,7 +4,15 @@ import Observation
 public protocol HookTelemetryStore: Sendable {
     /// Nil when nothing has been saved yet.
     func load() async throws -> HookTelemetryLedger?
+    /// What is saved, without changing the file: nothing expires, nothing is written, and an unreadable file stays put.
+    func read() async throws -> HookTelemetryLedger?
     func save(_ ledger: HookTelemetryLedger) async throws
+}
+
+public extension HookTelemetryStore {
+    func read() async throws -> HookTelemetryLedger? {
+        try await load()
+    }
 }
 
 /// Cache and selective-execution hook reports kept beside job history for 28 days.
@@ -90,6 +98,20 @@ public final class HookTelemetry {
         ledger
     }
 
+    /// Stored reports as saved: once pending saves finish, the file is read without expiring, saving or moving it, so
+    /// the answer depends on what is stored now and not on what the app found when it loaded. The problem says why the
+    /// saved file could not be read.
+    public func savedReports() async -> (ledger: HookTelemetryLedger, problem: String?) {
+        await flush()
+        do {
+            return (try await store.read() ?? HookTelemetryLedger(), nil)
+        } catch {
+            return (HookTelemetryLedger(), "\(Self.readProblemPrefix): \(error.localizedDescription)")
+        }
+    }
+
+    private static let readProblemPrefix = "Saved hook reports could not be read"
+
     public func load() async {
         if let loading {
             return await loading.value
@@ -146,7 +168,7 @@ private extension HookTelemetry {
             }
             storageProblem = nil
         } catch {
-            storageProblem = "Saved hook reports could not be read: \(error.localizedDescription)"
+            storageProblem = "\(Self.readProblemPrefix): \(error.localizedDescription)"
         }
         isLoaded = true
         expire()

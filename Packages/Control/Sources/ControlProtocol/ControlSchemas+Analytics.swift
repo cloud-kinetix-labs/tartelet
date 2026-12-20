@@ -358,13 +358,22 @@ extension ControlSchemas {
             "diskReadBytes": nullableInteger,
             "diskWriteBytes": nullableInteger,
             "networkRxBytes": nullableInteger,
-            "networkTxBytes": nullableInteger
+            "networkTxBytes": nullableInteger,
+            "vcpus": nullableInteger,
+            "memoryBytes": nullableInteger,
+            "memoryPressureSamples": nullableInteger
         ],
         required: [
             "host", "repository", "jobID", "workflow", "jobName", "runnerLabels", "runnerName", "pool", "ranHere",
             "createdAt", "startedAt", "completedAt", "queueWaitSeconds", "durationSeconds", "cpu", "cpuPercents",
-            "peakMemoryBytes", "diskReadBytes", "diskWriteBytes", "networkRxBytes", "networkTxBytes"
+            "peakMemoryBytes", "diskReadBytes", "diskWriteBytes", "networkRxBytes", "networkTxBytes",
+            "vcpus", "memoryBytes", "memoryPressureSamples"
         ]
+    )
+
+    static let snapshotPool = ControlJSONSchema.object(
+        ["pool": .string(), "count": .integer(minimum: 0), "maximum": nullableInteger, "template": nullableString],
+        required: ["pool", "count", "maximum", "template"]
     )
 
     static let snapshotHour = ControlJSONSchema.object(
@@ -387,9 +396,10 @@ extension ControlSchemas {
             "exportedAt": .string(),
             "coverage": snapshotCoverage,
             "jobs": .array(snapshotJob),
-            "hostHours": .array(snapshotHour)
+            "hostHours": .array(snapshotHour),
+            "pools": .array(snapshotPool)
         ],
-        required: ["schema", "host", "hostID", "exportedAt", "coverage", "jobs", "hostHours"]
+        required: ["schema", "host", "hostID", "exportedAt", "coverage", "jobs", "hostHours", "pools"]
     )
 
     static let fleetHost = ControlJSONSchema.object(

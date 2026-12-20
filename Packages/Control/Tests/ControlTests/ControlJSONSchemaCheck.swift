@@ -134,7 +134,9 @@ enum ControlJSONSchemaCheck {
     }
 
     private static func describe(_ value: Any) -> String {
-        if let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]),
+        // A bare string or null is not a valid top-level object; serializing one raises an exception `try?` cannot catch.
+        if JSONSerialization.isValidJSONObject(value),
+           let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]),
            let text = String(data: data, encoding: .utf8) {
             return text
         }

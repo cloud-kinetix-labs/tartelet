@@ -32,6 +32,16 @@ public final class FleetRepository {
         ledger
     }
 
+    /// The fleet store as saved, read without moving an unreadable file aside, so the answer depends on what is
+    /// stored now and not on what the app found when it loaded. The problem says why it could not be read.
+    public func savedLedger() async -> (ledger: FleetLedger, problem: String?) {
+        do {
+            return (try await store.read() ?? FleetLedger(), nil)
+        } catch {
+            return (FleetLedger(), "Saved fleet snapshots could not be read: \(error.localizedDescription)")
+        }
+    }
+
     public func importSnapshot(_ snapshot: AnalyticsSnapshot, named name: String) async {
         await apply { ledger, now in
             ledger.importSnapshot(snapshot, named: name, reachable: true, now: now)

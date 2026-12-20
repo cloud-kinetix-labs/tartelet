@@ -556,7 +556,10 @@ final class World {
         )
         telemetry = ResourceTelemetry(host: hostName, store: telemetryBacking)
         hooks = HookTelemetry(store: hookBacking)
-        fleet = FleetRepository(store: fleetStore)
+        let fleetBacking: FleetStore = historyDirectory.map { directory in
+            FileFleetStore(fileURL: directory.appending(path: "fleet.json"))
+        } ?? fleetStore
+        fleet = FleetRepository(store: fleetBacking)
         let hostsBox = fleetHostsBox
         let sshBox = fleetSSHBox
         fleetSource = SSHFleetSnapshotSource(

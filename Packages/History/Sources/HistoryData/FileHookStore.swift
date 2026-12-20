@@ -9,14 +9,18 @@ public actor FileHookStore: HookTelemetryStore {
         self.fileURL = fileURL
     }
 
-    public func load() throws -> HookTelemetryLedger? {
+    public func read() throws -> HookTelemetryLedger? {
         guard FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)) else {
             return nil
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(HookTelemetryLedger.self, from: Data(contentsOf: fileURL))
+    }
+
+    public func load() throws -> HookTelemetryLedger? {
         do {
-            return try decoder.decode(HookTelemetryLedger.self, from: Data(contentsOf: fileURL))
+            return try read()
         } catch {
             let unreadableURL = fileURL.deletingPathExtension().appendingPathExtension("unreadable").appendingPathExtension(fileURL.pathExtension)
             try? FileManager.default.removeItem(at: unreadableURL)
