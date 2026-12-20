@@ -65,7 +65,7 @@ private extension TartManualMachineHost {
                 movingAside = true
                 try await guestRun(id, ["/bin/mv", "--", guest, scratch.previous])
             }
-            try await guestRun(id, ["/bin/mv", "--", (scratch.new as NSString).appendingPathComponent(name), guest])
+            try await guestRun(id, ["/bin/mv", "--", scratch.newItem, guest])
         } catch {
             if movingAside {
                 throw await settleMoveAside(id, after: error, scratch: scratch)
@@ -87,14 +87,16 @@ private extension TartManualMachineHost {
         var guest: String
 
         var new: String { (folder as NSString).appendingPathComponent("new") }
+        var newItem: String { (new as NSString).appendingPathComponent(name) }
         var previousFolder: String { (folder as NSString).appendingPathComponent("previous") }
         var previous: String { (previousFolder as NSString).appendingPathComponent(name) }
     }
 
     /// Once the move aside has been asked for, what the guest holds decides what happens, never which error Tart reported.
-    /// The old destination goes back once if it is in scratch and nothing took its place. Cleanup can only remove an empty
-    /// `previous` folder, so a move aside the guest finishes late is never deleted. Whenever the old destination may still
-    /// be in scratch, the scratch stays and the error of the step that failed also says where to find it.
+    /// The old destination goes back once if it is in scratch and nothing took its place. If the new item has gone into
+    /// place, the old destination was replaced and scratch goes. Otherwise cleanup can only remove an empty `previous`
+    /// folder, so a move aside the guest finishes late is never deleted. Whenever the old destination may still be in
+    /// scratch, the scratch stays and the error of the step that failed also says where to find it.
     func settleMoveAside(_ id: ManualMachineID, after failure: Error, scratch: Scratch) async -> Error {
         let kept = keptError(failure, id, scratch)
         // A step that timed out may still be running in the guest, and Tart that cannot start cannot ask it either.
@@ -102,9 +104,13 @@ private extension TartManualMachineHost {
             return kept
         }
         do {
-            if try await guestExists(id, scratch.previous, cancellable: false),
-               try await !guestExists(id, scratch.guest, cancellable: false) {
+            let previousThere = try await guestExists(id, scratch.previous, cancellable: false)
+            let guestThere = try await guestExists(id, scratch.guest, cancellable: false)
+            if previousThere, !guestThere {
                 try await guestRun(id, ["/bin/mv", "--", scratch.previous, scratch.guest], cancellable: false)
+            } else if previousThere, try await !guestExists(id, scratch.newItem, cancellable: false) {
+                try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch.folder], cancellable: false)
+                return failure
             }
             try await guestRun(id, ["/bin/rm", "-rf", "--", scratch.new], cancellable: false)
             try await guestRun(id, ["/bin/rmdir", "--", scratch.previousFolder, scratch.folder], cancellable: false)

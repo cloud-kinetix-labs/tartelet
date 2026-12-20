@@ -334,6 +334,60 @@ extension ManualMachineProcessTests {
         }
     }
 
+    /// Tart can report a cancel or a refusal for a move into place that ran. The new item is then in place: the copy keeps
+    /// its own error and leaves no scratch, as when the old destination was replaced.
+    func testACancelOrRefusalAfterTheMoveIntoPlaceRanLeavesTheNewItem() async throws {
+        let copyGuest = try await runningCopyGuest()
+        let (host, desk, guest) = (copyGuest.host, copyGuest.desk, copyGuest.guest)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let hostFolder = directory.appending(path: "host-files")
+        try FileManager.default.createDirectory(at: hostFolder, withIntermediateDirectories: true)
+        let hanging = guest.appending(path: "mv-hanging")
+        defer {
+            if let text = try? String(contentsOf: hanging, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                kill(pid, SIGKILL)
+            }
+        }
+        for knob in ["away-after-place", "hang-after-place"] {
+            for leftover in ["away-after-place", "hang-after-place", "mv-log", "mv-hanging"] {
+                try? FileManager.default.removeItem(at: guest.appending(path: leftover))
+            }
+            try Data().write(to: guest.appending(path: knob))
+            let guestDisk = directory.appending(path: "guest-disk-\(knob)")
+            try FileManager.default.createDirectory(at: guestDisk, withIntermediateDirectories: true)
+            let guestFile = guestDisk.appending(path: "report.txt")
+            let hostFile = hostFolder.appending(path: "report.txt")
+            try Data("old guest content".utf8).write(to: guestFile)
+            try Data("new host content".utf8).write(to: hostFile)
+            let copying = Task {
+                try await host.copy(desk, GuestCopyRequest(
+                    direction: .toGuest, hostPath: hostFile.path(percentEncoded: false),
+                    guestPath: guestFile.path(percentEncoded: false), overwrite: true
+                ))
+            }
+            if knob == "hang-after-place" {
+                try await waitUntil { FileManager.default.fileExists(atPath: hanging.path(percentEncoded: false)) }
+                copying.cancel()
+            }
+            do {
+                _ = try await copying.value
+                XCTFail("\(knob): the copy reports what Tart reported")
+            } catch let error as GuestCopyError {
+                XCTAssertEqual(error.code, .guestAgent, "\(knob): \(error)")
+                XCTAssertFalse(error.message.contains("previous version"), "\(knob): nothing is left in scratch: \(error)")
+            } catch is CancellationError {
+                XCTAssertEqual(knob, "hang-after-place", "only the cancelled copy reports a cancel")
+            } catch {
+                XCTFail("\(knob): \(error)")
+            }
+            XCTAssertEqual(try String(contentsOf: guestFile, encoding: .utf8), "new host content", "\(knob): the new item is in place")
+            XCTAssertEqual(
+                try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false)), ["report.txt"],
+                "\(knob): no scratch is left beside the destination"
+            )
+        }
+    }
+
     /// A cancelled move aside can still land in the guest after the copy has looked. Cleanup must not delete it.
     func testAMoveAsideThatLandsAfterTheCancelIsKeptAndNamed() async throws {
         let copyGuest = try await runningCopyGuest()

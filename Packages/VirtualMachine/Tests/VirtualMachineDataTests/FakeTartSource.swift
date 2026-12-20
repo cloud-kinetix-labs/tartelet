@@ -65,6 +65,8 @@ int main(int argc, char **argv) {
         // Every guest `/bin/mv` is logged to `mv-log`. On the first one only: `away-after-mv` and `silent-after-mv` run it and
         // then report the agent's connect message or exit 125, with `then-away` keeping the agent away afterwards.
         // `odd-refusal-on-mv` refuses it with a message Tartelet does not know and keeps the agent away.
+        // On the second one: `away-after-place` runs it and then reports the connect message, `hang-after-place` runs it,
+        // then waits and writes its pid to `mv-hanging`.
         // `mv-lands-late` waits without running it and writes its pid to `mv-hanging`; the move then lands just before the
         // next guest `rm` or `rmdir`, as a cancelled move the guest finishes later.
         // `agent-silent` and `agent-away` are an agent that cannot start the command and one that does not answer.
@@ -97,10 +99,14 @@ int main(int argc, char **argv) {
                     }
                 }
             }
-            int first_mv = 0;
+            int first_mv = 0, second_mv = 0;
             if (strcmp(argv[a + 1], "/bin/mv") == 0) {
-                first_mv = access(vm(name, "mv-log"), F_OK) != 0;
-                FILE *log = fopen(vm(name, "mv-log"), "a");
+                int logged = 0, c;
+                FILE *log = fopen(vm(name, "mv-log"), "r");
+                if (log) { while ((c = fgetc(log)) != EOF) logged += c == '\n'; fclose(log); }
+                first_mv = logged == 0;
+                second_mv = logged == 1;
+                log = fopen(vm(name, "mv-log"), "a");
                 if (log) {
                     for (int i = a + 2; i < argc; i++) fprintf(log, "%s%s", argv[i], i + 1 < argc ? " " : "\n");
                     fclose(log);
@@ -123,6 +129,21 @@ int main(int argc, char **argv) {
                     if (away) fclose(away);
                 }
                 if (silent_after) return 125;
+                fputs("Failed to connect to the VM using its control socket: code = -1, is the Tart Guest Agent running?\n", stderr);
+                return 1;
+            }
+            int hang_after_place = second_mv && access(vm(name, "hang-after-place"), F_OK) == 0;
+            if (hang_after_place || (second_mv && access(vm(name, "away-after-place"), F_OK) == 0)) {
+                pid_t child = fork();
+                if (child == 0) { execvp(argv[a + 1], argv + a + 1); _exit(125); }
+                int status = 0;
+                if (child > 0) waitpid(child, &status, 0);
+                if (hang_after_place) {
+                    FILE *hanging = fopen(vm(name, "mv-hanging"), "w");
+                    if (hanging) { fprintf(hanging, "%d\n", getpid()); fclose(hanging); }
+                    sleep(20);
+                    return 0;
+                }
                 fputs("Failed to connect to the VM using its control socket: code = -1, is the Tart Guest Agent running?\n", stderr);
                 return 1;
             }
