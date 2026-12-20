@@ -288,6 +288,7 @@ final class World {
         set { fleetSSHBox.path = newValue }
     }
     private let fleetHostsBox: URLBox
+    private let createdHostsFile: URL
     private let fleetSSHBox: PathBox
     let sampler = FakeResourceSampler()
     let historyDirectory: URL?
@@ -393,6 +394,7 @@ final class World {
         let hostsFile = FileManager.default.temporaryDirectory.appending(path: "ControlTests-hosts-\(UUID().uuidString).json")
         try? Data(#"{"hosts":{}}"#.utf8).write(to: hostsFile)
         fleetHostsBox = URLBox(hostsFile)
+        createdHostsFile = hostsFile
         fleetSSHBox = PathBox("/usr/bin/ssh")
         self.opsFolder = opsFolder ?? FileManager.default.temporaryDirectory.appending(path: "ControlTests-ops-\(UUID().uuidString)")
         logsFolder = self.opsFolder.appending(path: "Logs")
@@ -516,10 +518,15 @@ final class World {
 
     deinit {
         runners.finishAll()
-        UserDefaults().removePersistentDomain(forName: suiteName)
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.synchronize()
+        CFPreferencesAppSynchronize(suiteName as CFString)
         try? FileManager.default.removeItem(at: slotsFolder)
         try? FileManager.default.removeItem(at: sshFolder)
-        try? FileManager.default.removeItem(at: fleetHostsBox.url)
+        try? FileManager.default.removeItem(at: createdHostsFile)
+        if fleetHostsBox.url != createdHostsFile {
+            try? FileManager.default.removeItem(at: fleetHostsBox.url)
+        }
         try? FileManager.default.removeItem(
             at: FileManager.default.homeDirectoryForCurrentUser
                 .appending(path: "Library/Preferences/\(suiteName).plist")
