@@ -18,6 +18,7 @@ struct SettingsSnapshot: Equatable {
     var controlReadOnlyUsers: String
     var analyticsHookRepositories: String
     var analyticsHookTemplates: String
+    var autotune: AutotuneSettings
     var githubRunnerScope: GitHubRunnerScope
     var gitHubPrivateKeyName: String?
     var organization: String?
@@ -43,6 +44,10 @@ struct SettingsSnapshot: Equatable {
     var linuxSSH: Secret
 
     var values: [String: SettingsJSON] {
+        baseValues.merging(autotuneValues) { first, _ in first }
+    }
+
+    private var baseValues: [String: SettingsJSON] {
         [
             "applicationUIMode": .string(applicationUIMode.rawValue),
             "tartHome": tartHome.map(SettingsJSON.string) ?? .null,
@@ -93,6 +98,7 @@ struct SettingsSnapshot: Equatable {
         controlReadOnlyUsers = store.controlReadOnlyUsers
         analyticsHookRepositories = store.analyticsHookRepositories
         analyticsHookTemplates = store.analyticsHookTemplates
+        autotune = store.autotune
         githubRunnerScope = store.githubRunnerScope
         gitHubPrivateKeyName = store.gitHubPrivateKeyName
         organization = gitHub.organizationName
@@ -125,7 +131,8 @@ struct SettingsSnapshot: Equatable {
         guard values[key] != nil else {
             throw SettingsCommandError.notFound(key)
         }
-        if try applyGeneral(key, raw) || applyGitHub(key, raw) || applyPool(key, raw, maxima: maxima) {
+        if try applyGeneral(key, raw) || applyGitHub(key, raw) || applyPool(key, raw, maxima: maxima)
+            || applyAutotune(key, raw, maxima: maxima) {
             return
         }
         throw SettingsCommandError.notFound(key)
@@ -288,6 +295,10 @@ extension SettingsSnapshot {
         if writeGeneral(key, to: store) || writeGitHub(key, gitHub: gitHub) || writePool(key, to: store) {
             return
         }
+        if key.hasPrefix(Self.autotunePrefix) {
+            store.autotune = autotune
+            return
+        }
     }
 
     private func lockPool(_ pool: RunnerPool, changedFrom before: Self, started: Bool) throws {
@@ -329,7 +340,7 @@ extension SettingsSnapshot {
         return raw
     }
 
-    private static func bool(_ raw: String, key: String) throws -> Bool {
+    static func bool(_ raw: String, key: String) throws -> Bool {
         switch raw {
         case "true":
             true
@@ -340,7 +351,7 @@ extension SettingsSnapshot {
         }
     }
 
-    private static func bounded(_ raw: String, key: String, range: ClosedRange<Int>) throws -> Int {
+    static func bounded(_ raw: String, key: String, range: ClosedRange<Int>) throws -> Int {
         guard let value = Int(raw) else {
             throw SettingsCommandError.invalidValue(key, "\(key) needs a whole number")
         }

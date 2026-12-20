@@ -56,6 +56,9 @@ public final class ControlService<Store: SettingsStore> {
     private let logsDirectory: URL
     let operations: OperationLog
     private let hooks: HookCommands
+    private let autotuneStore: AutotuneStore
+    private let now: @MainActor () -> Date
+    private var autotuneLoop: Task<Void, Never>?
     private var slotsWatch: Task<Void, Never>?
     private var slotsSignal: SlotsSignal?
     private var slotsWatchPrimed = false
@@ -89,7 +92,9 @@ public final class ControlService<Store: SettingsStore> {
         auditLog: AuditLog? = nil,
         logsDirectory: URL? = nil,
         hooksDirectory: URL? = nil,
-        hookTimeLimit: TimeInterval = TimeInterval(ControlCommands.hookTimeLimitSeconds)
+        autotuneDirectory: URL? = nil,
+        hookTimeLimit: TimeInterval = TimeInterval(ControlCommands.hookTimeLimitSeconds),
+        now: @escaping @MainActor () -> Date = Date.init
     ) {
         self.app = app
         self.settingsStore = settingsStore
@@ -119,6 +124,8 @@ public final class ControlService<Store: SettingsStore> {
         self.auditLog = auditLog ?? AuditLog(directory: nil)
         self.logsDirectory = logsDirectory ?? FileManager.default.temporaryDirectory.appending(path: "tartelet-logs")
         operations = OperationLog(finishedRetention: ControlCommands.finishedTaskRetention)
+        autotuneStore = AutotuneStore(directory: autotuneDirectory)
+        self.now = now
         let store = HookStore(directory: hooksDirectory)
         let ssh = sshCredentialsStores
         let gitHub = gitHubCredentialsStore
@@ -141,6 +148,7 @@ public final class ControlService<Store: SettingsStore> {
 
     deinit {
         slotsWatch?.cancel()
+        autotuneLoop?.cancel()
     }
 
     public func handle(_ request: ControlRequest) async -> Data {
@@ -245,7 +253,9 @@ public final class ControlService<Store: SettingsStore> {
              ["analytics", "snapshot"], ["analytics", "fleet"]:
             return await analyticsCommands().handle(invocation)
         case ["analytics", "diagnose"]:
-            return await analyticsCommands().diagnose(invocation)
+            return await analyticsCommands().diagnose(invocation, now: now())
+        case let words where words.starts(with: ["analytics", "autotune"]):
+            return await autotune().handle(invocation)
         case ["analytics", "report"]:
             return await analyticsCommands().handle(invocation, input: request.standardInput)
         case ["settings", "get"], ["settings", "set"]:
@@ -339,6 +349,24 @@ public final class ControlService<Store: SettingsStore> {
             return await handle(request)
         }
         return await ops().streamEvents(invocation, write: write)
+    }
+
+    /// One auto-tuning pass, as `analytics autotune run` makes. Off, it only cancels a pending holdout.
+    public func autotuneTick() async {
+        _ = await autotune().pass(dryRun: false)
+    }
+
+    /// Runs the auto-tuning pass on a timer for as long as the app runs.
+    public func startAutotune(every interval: Duration = .seconds(ControlCommands.autotuneTickSeconds)) {
+        guard autotuneLoop == nil else {
+            return
+        }
+        autotuneLoop = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                await self?.autotuneTick()
+            }
+        }
     }
 
     public func ingestHookInbox() async {
@@ -522,6 +550,39 @@ private extension ControlService {
             app: app, history: jobHistory, telemetry: telemetry, hooks: hookTelemetry, settings: settingsStore,
             inbox: hookInbox, fleet: fleet, fleetSource: fleetSource, hostID: hostID,
             poolMaxima: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, pools.fleet($0).maximumNumberOfMachines) })
+        )
+    }
+
+    func autotune() -> AutotuneCommands<Store> {
+        let redactor = SecretRedactor(ssh: sshCredentialsStores, gitHub: gitHubCredentialsStore)
+        let analytics = analyticsCommands()
+        return AutotuneCommands(
+            app: app, settings: settingsStore, store: autotuneStore, pools: pools, maximumCounts: maximumCounts,
+            readCapacity: readCapacity,
+            diagnose: { await analytics.diagnosisForThisMac(now: $0) },
+            savedJobs: { [jobHistory] in await jobHistory.savedJobs() },
+            reviewAllocation: { await self.ops().allocationReview() },
+            settingsSet: { pairs in
+                guard let invocation = try? ControlCommands.parse(["settings", "set"] + pairs) else {
+                    return ControlJSON.failure(.internalError, code: "internal", message: "The settings write could not be built.", app: self.app)
+                }
+                return self.settingsReply(invocation)
+            },
+            record: { decision in
+                let entry = AuditEntry(
+                    timestamp: decision.at,
+                    command: "analytics autotune",
+                    arguments: decision.targets.flatMap { [$0.key, $0.from, $0.to] },
+                    caller: AuditCaller(pid: ProcessInfo.processInfo.processIdentifier, uid: getuid(), name: "autotune"),
+                    outcome: decision.action.rawValue,
+                    reason: decision.reason,
+                    detail: decision.detail,
+                    evidence: decision.evidence
+                )
+                let stored = self.auditLog.record(entry, redactor: redactor)
+                self.eventLog.emit(type: "audit", data: stored.eventData, redactor: redactor)
+            },
+            now: now()
         )
     }
 

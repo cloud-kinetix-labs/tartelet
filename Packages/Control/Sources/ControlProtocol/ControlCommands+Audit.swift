@@ -26,9 +26,12 @@ public extension ControlCommands {
                 + "non-numeric N, or a TIME that is not ISO 8601, exits 2. Secret values never appear. For `vm exec` an entry "
                 + "keeps the VM, the flags and the program name, for `hooks set` the event, and for `vm launcher` the "
                 + "flags without their start, stop and status commands; the rest of a command line shows as `[not recorded]`. "
+                + "The auto-tuning controller records each decision as command `analytics autotune`, caller `autotune`, "
+                + "outcome changed, skipped, kept, rolledBack or cancelled, with reason, detail and evidence; its arguments are "
+                + "each target's key, old and new value. "
                 + "The app keeps the most recent \(auditRetention) entries across restarts.",
             result: "{entries:[{timestamp, command, arguments, caller:{pid, uid, name}, outcome, errorCode?, "
-                + "generationBefore?, generationAfter?}], retention}",
+                + "generationBefore?, generationAfter?, reason?, detail?, evidence?:[{metric, value}]}], retention}",
             errors: []
         )
     ]

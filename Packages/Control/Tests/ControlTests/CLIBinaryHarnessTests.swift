@@ -425,6 +425,14 @@ private enum CLIAnalyticsSchema {
         try await check(["analytics", "fleet", "--group-by", "planet"], "analytics fleet", #filePath, #line)
         try await check(["analytics", "diagnose"], "analytics diagnose", #filePath, #line)
         try await check(["analytics", "diagnose", "--since", "nope"], "analytics diagnose", #filePath, #line)
+        try await check(["analytics", "autotune", "status"], "analytics autotune status", #filePath, #line)
+        try await check(["analytics", "autotune", "status", "--nope"], "analytics autotune status", #filePath, #line)
+        try await check(["analytics", "autotune", "enable", "--nope"], "analytics autotune enable", #filePath, #line)
+        try await check(["analytics", "autotune", "disable", "--nope"], "analytics autotune disable", #filePath, #line)
+        try await check(["analytics", "autotune", "run"], "analytics autotune run", #filePath, #line)
+        try await check(["analytics", "autotune", "run", "--dry-run"], "analytics autotune run", #filePath, #line)
+        try await check(["analytics", "autotune", "enable"], "analytics autotune enable", #filePath, #line)
+        try await check(["analytics", "autotune", "disable"], "analytics autotune disable", #filePath, #line)
         rig.world.historyClient.tokenError = GitHubJobHistoryError.permissionNotGranted
     }
 
@@ -509,7 +517,8 @@ private enum CLISchemaContracts {
             "tasks", "tasks status",
             "analytics job", "analytics host", "analytics steps", "analytics tests",
             "analytics report", "analytics cache", "analytics selective",
-            "analytics snapshot", "analytics fleet", "analytics diagnose", "audit",
+            "analytics snapshot", "analytics fleet", "analytics diagnose", "analytics autotune status",
+            "analytics autotune enable", "analytics autotune disable", "analytics autotune run", "audit",
             "hooks list", "hooks set", "hooks remove", "hooks test", "vm copy-file"
         ].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
@@ -728,6 +737,7 @@ private enum CLIBinaryHarnessCatalog {
         "analytics job", "analytics host", "analytics steps", "analytics tests",
         "analytics report", "analytics cache", "analytics selective",
         "analytics snapshot", "analytics fleet", "analytics diagnose",
+        "analytics autotune status", "analytics autotune enable", "analytics autotune disable", "analytics autotune run",
         "audit",
         "hooks list", "hooks set", "hooks remove", "hooks test"
     ]

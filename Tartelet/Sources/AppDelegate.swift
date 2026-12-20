@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(1)
             }
             Composers.telemetryRecorder.start()
+            Composers.controlService.startAutotune()
         }
         Composers.slotController.onRestart = { attempt in
             Composers.controlService.emit("slotsRoleRestart", data: [

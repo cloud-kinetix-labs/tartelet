@@ -232,24 +232,6 @@ private extension AnalyticsCommands {
         reply(SnapshotProjection(currentSnapshot()))
     }
 
-    func currentSnapshot() -> AnalyticsSnapshot {
-        AnalyticsSnapshot.make(
-            host: telemetry.host,
-            hostID: hostID,
-            jobs: history.recordedJobs,
-            telemetry: telemetry.snapshot(),
-            exportedAt: Date(),
-            pools: RunnerPool.allCases.map { pool in
-                SnapshotPool(
-                    pool: pool.rawValue,
-                    count: settings[pool: pool, \.numberOfVirtualMachines],
-                    maximum: poolMaxima[pool],
-                    template: settings[pool: pool, \.virtualMachine].templateName
-                )
-            }
-        )
-    }
-
     func fleetReport(_ invocation: ControlInvocation) async -> Data {
         let groupBy: [String]
         do {
@@ -947,5 +929,25 @@ struct FleetProjection: Encodable {
                 idleSeconds: JSONMetric(value: group.idleSeconds)
             )
         }
+    }
+}
+
+extension AnalyticsCommands {
+    func currentSnapshot() -> AnalyticsSnapshot {
+        AnalyticsSnapshot.make(
+            host: telemetry.host,
+            hostID: hostID,
+            jobs: history.recordedJobs,
+            telemetry: telemetry.snapshot(),
+            exportedAt: Date(),
+            pools: RunnerPool.allCases.map { pool in
+                SnapshotPool(
+                    pool: pool.rawValue,
+                    count: settings[pool: pool, \.numberOfVirtualMachines],
+                    maximum: poolMaxima[pool],
+                    template: settings[pool: pool, \.virtualMachine].templateName
+                )
+            }
+        )
     }
 }

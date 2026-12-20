@@ -45,6 +45,11 @@ struct OpsCommands<Store: SettingsStore> {
         }
     }
 
+    /// `allocation apply --dry-run`: the counts the review would save, saving nothing.
+    func allocationReview() async -> Data {
+        await allocationApply(dryRun: true)
+    }
+
     /// Streams NDJSON. Returns an envelope when the stream cannot start; nil when it ended cleanly.
     func streamEvents(_ invocation: ControlInvocation, write: (Data) -> Bool) async -> Data? {
         if invocation.counts["--since"] != nil, invocation.counts["--last"] != nil {

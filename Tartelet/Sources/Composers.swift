@@ -282,7 +282,8 @@ enum Composers {
         eventLog: eventLog,
         auditLog: auditLog,
         logsDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Logs"),
-        hooksDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Hooks")
+        hooksDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Hooks"),
+        autotuneDirectory: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "Autotune")
     )
 
     static let gitHubCredentialsStore = KeychainGitHubCredentialsStore(
