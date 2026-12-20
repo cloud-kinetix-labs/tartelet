@@ -20,6 +20,12 @@ public protocol SettingsStore: AnyObject {
     var cpuOvercommit: Int { get set }
     /// Local user names granted read-only access to the control socket, comma-separated. Empty grants nobody.
     var controlReadOnlyUsers: String { get set }
+    /// Repositories whose workflows may submit cache and selective-execution hook reports, comma-separated `owner/name`.
+    /// Empty, with `analyticsHookTemplates` also empty, collects nothing.
+    var analyticsHookRepositories: String { get set }
+    /// Runner templates whose images may submit cache and selective-execution hook reports, comma-separated.
+    /// Empty, with `analyticsHookRepositories` also empty, collects nothing.
+    var analyticsHookTemplates: String { get set }
     var gitHubPrivateKeyName: String? { get set }
     var gitHubRunnerDisableUpdates: Bool { get set }
     var gitHubRunnerLabels: String { get set }

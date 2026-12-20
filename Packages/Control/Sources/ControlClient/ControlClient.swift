@@ -9,8 +9,8 @@ public struct ControlClientResult: Equatable, Sendable {
 }
 
 /// The `tartelet` command: answers help, schema, version, completion and mcp serve itself and forwards everything else to the app.
-/// It never parses a command's flags, so a newer command can still talk to an older app. `vm exec` is where a transport
-/// is needed anyway: its standard input travels with the request, and `--host` runs the command on another Mac.
+/// It never parses a command's flags, so a newer command can still talk to an older app. `vm exec` and `analytics report`
+/// carry standard input with the request, and `--host` runs the command on another Mac.
 public struct ControlClient: Sendable {
     public struct Version: Encodable, Equatable, Sendable {
         public var version: String
@@ -238,6 +238,8 @@ extension ControlClient {
             } else if invocation.command.words == ["vm", "wait"] {
                 let wait = invocation.counts["--timeout"] ?? ControlCommands.defaultWaitTimeout
                 limit = max(timeout, .seconds(Int64(wait + 60)))
+            } else if invocation.command.words == ["analytics", "report"] {
+                input = standardInput
             } else if invocation.command.words == ["history", "import"], let wait = invocation.counts["--wait"] {
                 limit = max(timeout, .seconds(Int64(wait + 60)))
             } else if invocation.command.words == ["auth", "set"] {

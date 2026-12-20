@@ -1,6 +1,6 @@
 import Foundation
 
-/// Continuous per-job and host resource telemetry, plus step timings and test summaries.
+/// Continuous per-job and host resource telemetry, plus step timings, test summaries, hook reports, and fleet snapshots.
 public extension ControlCommands {
     enum AnalyticsErrors {
         public static let notFound = ControlErrorCode(
@@ -11,6 +11,18 @@ public extension ControlCommands {
         )
         public static let invalidSince = ControlErrorCode(
             "invalidSince", .usage, "`--since` is not a duration such as 30s, 5m, 1h or 7d."
+        )
+        public static let malformedReport = ControlErrorCode(
+            "malformedReport", .usage, "The hook report is not a valid cache or selective-execution JSON object."
+        )
+        public static let stdinTooLarge = ControlErrorCode(
+            "stdinTooLarge", .refused, "The hook report is larger than 1 MiB, so it was not read."
+        )
+        public static let invalidGroupBy = ControlErrorCode(
+            "invalidGroupBy", .usage, "`--group-by` is not a comma-separated list of repo, workflow, job-name, runner-label, host and hour."
+        )
+        public static let hostsFile = ControlErrorCode(
+            "hostsFile", .usage, "The hosts file that names fleet Macs could not be read."
         )
     }
 
@@ -88,6 +100,103 @@ public extension ControlCommands {
             result: "{jobs, jobsWithTestData, jobsWithoutTestData, filters, total, passed, failed, skipped, "
                 + "failures:[{name, failures, jobs}], repeatedlyFailing, slowest:[{name, duration:{p50?,p90?}, runs}], waits}",
             errors: [AnalyticsErrors.invalidSince]
+        ),
+        ControlCommand(
+            ["analytics", "report"],
+            summary: "Submit one cache or selective-execution hook report from standard input.",
+            details: "Reads one JSON object from standard input. The report is stored only when hooks are opted in for its "
+                + "repository (`analytics.hooks.repositories`) or runner template (`analytics.hooks.templates`). "
+                + "When a stored job has that ID, template opt-in uses that job's runner name; a claimed template is used only when no stored job has that ID. "
+                + "When both settings are empty, the default, nothing is stored and the reply is accepted false with reason hooksDisabled. "
+                + "The reply waits for the save: if the analytics store cannot be written, it is accepted true, stored false with reason saveFailed, "
+                + "and the report is kept in memory only, until the app quits or the next successful save. "
+                + "A cache report needs kind cache, repository, jobID, key, result hit|partial|miss, sizeBytes, restoreSeconds, "
+                + "saveSeconds and persistent, and may name step, stepName and template. A selective-execution report needs "
+                + "kind selective, repository, jobID and outcome skipped|reduced; reduced also needs testsRun and testsSkipped; "
+                + "estimatedSavedSeconds is optional. Unknown fields are dropped. Numbers have limits: jobID up to 2^53-1, "
+                + "step up to 10000, sizeBytes up to 100 TB, seconds up to 10000000, testsRun and testsSkipped up to 1000000000. "
+                + "Secret-named fields, string values that look like a token or private key, numbers beyond those limits, invalid "
+                + "JSON and missing required fields exit 2 with malformedReport and store nothing. The report is never executed "
+                + "and cannot write "
+                + "outside the analytics store. Workflows may also drop the same JSON as a `.json` file in the cache share folder "
+                + "`tartelet-hooks`. A rejected report does not change the job.",
+            writes: true,
+            result: "{accepted, stored, reason?, kind?, repository?, jobID?}",
+            errors: [AnalyticsErrors.malformedReport, AnalyticsErrors.stdinTooLarge]
+        ),
+        ControlCommand(
+            ["analytics", "cache"],
+            flags: [
+                ControlFlag("--repo", value: "R", summary: "Only reports of this repository, as owner/name.", kind: .string),
+                ControlFlag(
+                    "--since", value: "DURATION",
+                    summary: "Only reports recorded in this window, as 30s, 5m, 1h or 7d.",
+                    kind: .string
+                )
+            ],
+            summary: "Cache hit rate, restore and save time, size, and slow setup with a low hit rate.",
+            details: "Reads cache hook reports stored locally. Returns hit rate, restore and save time, size, persistent-cache "
+                + "hit rate, and jobs whose setup steps are slow with a hit rate below 0.5. Filters: `--repo`, `--since`. "
+                + "A bad `--since` exits 2. Reports older than \(telemetryRetentionDays) days are dropped. Changes nothing.",
+            result: "{reports, hits, partials, misses, hitRate?, restoreSeconds:{p50?,p90?}, restoreTotalSeconds, "
+                + "saveSeconds:{p50?,p90?}, saveTotalSeconds, sizeBytes:{p50?,p90?}, sizeTotalBytes, persistentReports, "
+                + "persistentHitRate?, slowSetup:[{repository, jobID, setupSeconds, hitRate}], filters:{repo?, since?}}",
+            errors: [AnalyticsErrors.invalidSince]
+        ),
+        ControlCommand(
+            ["analytics", "selective"],
+            summary: "Skipped jobs, reduced test runs, estimated time saved, and repositories with no hook data.",
+            details: "Reads selective-execution hook reports stored locally. Returns jobs skipped because declared paths were "
+                + "unchanged, test runs limited to affected tests with counts run and skipped, and estimated time saved. "
+                + "Repositories that have imported jobs but no selective-execution hook data are named unknown. "
+                + "Reports older than \(telemetryRetentionDays) days are dropped. Changes nothing.",
+            result: "{skippedJobs:[{repository, jobID, step?, stepName?, estimatedSavedSeconds?}], "
+                + "reducedRuns:[{repository, jobID, step?, stepName?, testsRun, testsSkipped, estimatedSavedSeconds?}], "
+                + "testsRun, testsSkipped, estimatedSavedSeconds?, unknownRepositories:[repository]}"
+        ),
+        ControlCommand(
+            ["analytics", "snapshot"],
+            summary: "This host's analytics snapshot for the local fleet store.",
+            details: "Exports jobs that ran on this host, their queue wait and duration, resource summaries, and hourly host "
+                + "utilization and idle time. The snapshot schema is 1. Each job keeps this host, repository and job ID. "
+                + "hostID identifies this Mac across renames. The snapshot stays on the local network, "
+                + "uses no external hosted service, and includes no secrets, job output or credentials. "
+                + "Samples are kept for \(telemetryRetentionDays) days. Changes nothing.",
+            result: "{schema, host, hostID, exportedAt, coverage:{from?,to?,jobCount,hostSampleCount}, "
+                + "jobs:[{host, repository, jobID, workflow?, jobName?, runnerLabels, runnerName?, pool?, ranHere, "
+                + "createdAt, startedAt?, completedAt?, queueWaitSeconds?, durationSeconds?, cpu, cpuPercents, peakMemoryBytes?, "
+                + "diskReadBytes?, diskWriteBytes?, networkRxBytes?, networkTxBytes?}], "
+                + "hostHours:[{host, hourStart, hour, utilization?, idleSeconds?, sampleCount}]}",
+            errors: []
+        ),
+        ControlCommand(
+            ["analytics", "fleet"],
+            flags: [
+                ControlFlag(
+                    "--group-by", value: "KEYS",
+                    summary: "Comma-separated keys: repo, workflow, job-name, runner-label, host, hour.",
+                    kind: .string
+                )
+            ],
+            summary: "Cross-host fleet percentiles, totals, and host coverage.",
+            details: "Imports an analytics snapshot from this host and from each Mac named in the local hosts file, "
+                + "over ssh on the local network. Jobs are matched across hosts by repository and job ID, so a re-import "
+                + "does not duplicate them. Each record keeps its originating host. Returns p50/p90/p95/p99 for queue wait "
+                + "and duration, utilization, idle time and job counts. `--group-by` may name repo, workflow, job-name, "
+                + "runner-label, host and hour; hour grouping shows demand and queue wait by time of day. "
+                + "Each host's last snapshot time and coverage are listed. Host status is ok, unreachable, stale, "
+                + "unreachableAndStale or nonLocal. Partial fleet data is labelled partial. A snapshot imported more than 1 hour ago is stale. "
+                + "A name in the hosts file that answers with this Mac's own snapshot is not stored. A destination whose ssh goes "
+                + "through a proxy or outside the local network is not contacted. A Mac that does not answer within 30 seconds is unreachable. "
+                + "Groups that name neither host nor hour leave utilization and idle time null. "
+                + "storageProblem says when the fleet store could not be read or saved, else null. "
+                + "Uses no external hosted service and includes no secrets.",
+            writes: true,
+            result: "{partial, staleAfterSeconds, groupBy, hosts:[{name, host?, status, lastSnapshotAt?, coverage?}], "
+                + "totals:{jobCount, queueWait, duration, utilization, idleSeconds?, cpu, peakMemoryBytes?}, "
+                + "groups:[{repo?, workflow?, jobName?, runnerLabel?, host?, hour?, jobCount, demand, queueWait, duration, "
+                + "utilization, idleSeconds?}], storageProblem?}",
+            errors: [AnalyticsErrors.invalidGroupBy, AnalyticsErrors.hostsFile]
         )
     ]
 }

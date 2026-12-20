@@ -67,9 +67,10 @@ public struct JobTestRecord: Codable, Equatable, Sendable {
     }
 }
 
-/// One attempt of one GitHub job that a pool could take. Holds timing, routing, the job name, step
-/// timings and a JUnit summary when one was imported. No output, commit, command arguments or
-/// credentials. A re-run is a new job ID. `tests` is nil when the job had no JUnit artifact.
+/// One attempt of one GitHub job that a pool could take. Holds timing, routing, the job name,
+/// requested labels, step timings and a JUnit summary when one was imported. No output, commit,
+/// command arguments or credentials. A re-run is a new job ID. `tests` is nil when the job had no
+/// JUnit artifact.
 public struct JobRecord: Codable, Equatable, Sendable {
     public let repository: String
     public let jobID: Int
@@ -77,6 +78,8 @@ public struct JobRecord: Codable, Equatable, Sendable {
     public let runAttempt: Int
     public let workflow: String?
     public let name: String?
+    /// Labels the job requested. Empty on records saved before labels were kept.
+    public let labels: [String]
     /// Nil when the job's labels fit both pools and no runner of this host took it.
     public let pool: RunnerPool?
     /// Whether one of this host's runners ran it, rather than another worker with the same labels.
@@ -106,6 +109,7 @@ public struct JobRecord: Codable, Equatable, Sendable {
         completedAt: Date?,
         runnerName: String?,
         name: String? = nil,
+        labels: [String] = [],
         steps: [JobStepRecord] = [],
         tests: JobTestRecord? = nil
     ) {
@@ -115,6 +119,7 @@ public struct JobRecord: Codable, Equatable, Sendable {
         self.runAttempt = runAttempt
         self.workflow = workflow
         self.name = name
+        self.labels = labels
         self.pool = pool
         self.ranHere = ranHere
         self.status = status
@@ -128,11 +133,11 @@ public struct JobRecord: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case repository, jobID, runID, runAttempt, workflow, name, pool, ranHere
+        case repository, jobID, runID, runAttempt, workflow, name, labels, pool, ranHere
         case status, conclusion, createdAt, startedAt, completedAt, runnerName, steps, tests
     }
 
-    /// Files saved before job names, steps and tests existed still load.
+    /// Files saved before job names, labels, steps and tests existed still load.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         repository = try container.decode(String.self, forKey: .repository)
@@ -141,6 +146,7 @@ public struct JobRecord: Codable, Equatable, Sendable {
         runAttempt = try container.decode(Int.self, forKey: .runAttempt)
         workflow = try container.decodeIfPresent(String.self, forKey: .workflow)
         name = try container.decodeIfPresent(String.self, forKey: .name)
+        labels = try container.decodeIfPresent([String].self, forKey: .labels) ?? []
         pool = try container.decodeIfPresent(RunnerPool.self, forKey: .pool)
         ranHere = try container.decode(Bool.self, forKey: .ranHere)
         status = try container.decode(JobStatus.self, forKey: .status)

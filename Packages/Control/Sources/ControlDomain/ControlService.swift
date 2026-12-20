@@ -13,14 +13,17 @@ import VirtualMachineDomain
 /// change the same manual VM list the Settings window edits or delete leftover runner clones, `settings set`, which saves the Settings window's store,
 /// `auth set` and `auth clear`, which write the same Keychain stores the Settings window uses, the slots writes,
 /// which change only the Slots folder, `history import`, which reads GitHub into the local ledger,
-/// `allocation apply`, which saves the reviewed pool counts, and `hooks set|remove|test`, which save or run host hooks.
+/// `allocation apply`, which saves the reviewed pool counts, `analytics fleet`, which imports local-network snapshots
+/// into the fleet store, and `hooks set|remove|test`, which save or run host hooks.
 /// `vm ip` and `vm wait` read a guest's address and readiness and never start a VM.
 /// `ssh-config` maps each manual and role VM name to its current address and guest username, and never writes a password.
 /// `--print` reads the machines already on the list and writes nothing. After Tartelet's SSH file exists, later owner
 /// commands rewrite that file from the listed machines without discovering guests. A read-only caller never rewrites it.
 /// `vm list`, `vm exec`, `vm copy-file`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export`, `hooks list` and
-/// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `audit` and `tasks` read and save nothing.
+/// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`,
+/// `analytics selective`, `analytics snapshot`, `audit` and `tasks` read and save nothing.
+/// `analytics report` stores one hook report in the analytics store.
 /// Every write, including a refused one, is recorded in the audit log.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
@@ -30,6 +33,11 @@ public final class ControlService<Store: SettingsStore> {
     private let manualMachines: ManualMachines
     private let jobHistory: JobHistory
     private let telemetry: ResourceTelemetry
+    private let hookTelemetry: HookTelemetry
+    private let hookInbox: () -> URL
+    private let fleet: FleetRepository
+    private let fleetSource: FleetSnapshotSource
+    private let hostID: String
     private let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
     private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     private let gitHubCredentialsStore: GitHubCredentialsStore
@@ -59,6 +67,11 @@ public final class ControlService<Store: SettingsStore> {
         manualMachines: ManualMachines,
         jobHistory: JobHistory,
         telemetry: ResourceTelemetry,
+        hookTelemetry: HookTelemetry,
+        hookInbox: @escaping () -> URL,
+        fleet: FleetRepository? = nil,
+        fleetSource: FleetSnapshotSource = LocalOnlyFleetSource(),
+        hostID: String = UUID().uuidString,
         readCapacity: @escaping @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading,
         sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore],
         gitHubCredentialsStore: GitHubCredentialsStore,
@@ -84,6 +97,11 @@ public final class ControlService<Store: SettingsStore> {
         self.manualMachines = manualMachines
         self.jobHistory = jobHistory
         self.telemetry = telemetry
+        self.hookTelemetry = hookTelemetry
+        self.hookInbox = hookInbox
+        self.fleet = fleet ?? FleetRepository(store: MemoryFleetStore())
+        self.fleetSource = fleetSource
+        self.hostID = hostID
         self.readCapacity = readCapacity
         self.sshCredentialsStores = sshCredentialsStores
         self.gitHubCredentialsStore = gitHubCredentialsStore
@@ -222,8 +240,12 @@ public final class ControlService<Store: SettingsStore> {
             return tasks(invocation)
         case ["hooks", "list"], ["hooks", "set"], ["hooks", "remove"], ["hooks", "test"]:
             return await hooks.handle(invocation, readOnly: request.readOnly)
-        case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"]:
-            return await AnalyticsCommands(app: app, history: jobHistory, telemetry: telemetry).handle(invocation)
+        case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"],
+             ["analytics", "cache"], ["analytics", "selective"],
+             ["analytics", "snapshot"], ["analytics", "fleet"]:
+            return await analyticsCommands().handle(invocation)
+        case ["analytics", "report"]:
+            return await analyticsCommands().handle(invocation, input: request.standardInput)
         case ["settings", "get"], ["settings", "set"]:
             return settingsReply(invocation)
         case ["auth", "status"], ["auth", "set"], ["auth", "clear"]:
@@ -315,6 +337,10 @@ public final class ControlService<Store: SettingsStore> {
             return await handle(request)
         }
         return await ops().streamEvents(invocation, write: write)
+    }
+
+    public func ingestHookInbox() async {
+        await analyticsCommands().ingestPending()
     }
 
     public func recordLifecycle(_ event: VirtualMachineLifecycleEvent, pool: RunnerPool) {
@@ -487,6 +513,13 @@ private extension ControlService {
             return reply
         }
         return data + Data("\n".utf8)
+    }
+
+    func analyticsCommands() -> AnalyticsCommands<Store> {
+        AnalyticsCommands(
+            app: app, history: jobHistory, telemetry: telemetry, hooks: hookTelemetry, settings: settingsStore,
+            inbox: hookInbox, fleet: fleet, fleetSource: fleetSource, hostID: hostID
+        )
     }
 
     func ops() -> OpsCommands<Store> {

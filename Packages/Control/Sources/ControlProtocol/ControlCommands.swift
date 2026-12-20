@@ -420,6 +420,8 @@ public enum ControlCommands {
         public var commands = all.map(ControlSchemas.documented)
         public var exits = ControlExit.allCases.map { ControlExitDescription(code: $0.rawValue, meaning: $0.meaning) }
         public var transportErrors = ControlSchemas.transportErrors
+        /// JSON Schema of a cache or selective-execution hook report.
+        public var hookReport = ControlSchemas.hookReport
 
         public init() {}
     }
