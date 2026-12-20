@@ -99,11 +99,11 @@ extension AutotuneCommands {
                 return (decision(.skipped, "refused", ControlJSON.errorMessage(written), plan.targets), nil)
             }
         }
-        return (decision(
-            .changed, "recommended",
-            recommendation.summary + " Applied; judged after the holdout ends at \(Self.iso(now.addingTimeInterval(holdout))).",
-            plan.targets
-        ), applied)
+        let ends = Self.iso(now.addingTimeInterval(holdout))
+        let outcome = dryRun
+            ? " Would apply; a run would judge it after a holdout ending at \(ends). \(Self.dryRunNote)"
+            : " Applied; judged after the holdout ends at \(ends)."
+        return (decision(.changed, "recommended", recommendation.summary + outcome, plan.targets), applied)
     }
 
     private func evaluate(_ recommendation: DiagnosisRecommendation, guardrails: AutotuneSettings, state: AutotuneState) async -> Evaluation {

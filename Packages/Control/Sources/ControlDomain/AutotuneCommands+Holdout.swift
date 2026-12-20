@@ -77,7 +77,7 @@ extension AutotuneCommands {
         state = rolledBack
         return [AutotuneDecision(
             at: now, action: .rolledBack, reason: regression.reason,
-            detail: regression.detail + " Rolled back to the previous values.",
+            detail: regression.detail + (dryRun ? " Would roll back to the previous values. \(Self.dryRunNote)" : " Rolled back to the previous values."),
             targets: pending.targets.map { AutotuneTarget(key: $0.key, from: $0.to, to: $0.from) }, evidence: evidence
         )]
     }

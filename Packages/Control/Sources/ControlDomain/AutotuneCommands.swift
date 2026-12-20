@@ -86,7 +86,7 @@ struct AutotuneCommands<Store: SettingsStore> {
         var decisions: [AutotuneDecision] = []
         if !guardrails.enabled {
             if let pending = state.pending {
-                decisions.append(cancellation(pending))
+                decisions.append(cancellation(pending, dryRun: dryRun))
                 state.pending = nil
             }
             if !dryRun {
@@ -183,13 +183,17 @@ struct AutotuneCommands<Store: SettingsStore> {
         return reply(DisableProjection(enabled: false, changed: before, cancelledHoldout: true))
     }
 
-    private func cancellation(_ pending: AutotunePending) -> AutotuneDecision {
+    private func cancellation(_ pending: AutotunePending, dryRun: Bool = false) -> AutotuneDecision {
         AutotuneDecision(
             at: now, action: .cancelled, reason: "disabled",
-            detail: "Auto-tuning was turned off during the holdout. The change keeps its values and is no longer judged.",
+            detail: dryRun
+                ? "Auto-tuning is off, so a run would cancel the holdout; the change would keep its values. \(Self.dryRunNote)"
+                : "Auto-tuning was turned off during the holdout. The change keeps its values and is no longer judged.",
             targets: pending.targets
         )
     }
+
+    static var dryRunNote: String { "Dry run: nothing was changed." }
 
     func reply(_ result: some Encodable) -> Data {
         ControlJSON.line(ControlReply(app: app, result: result))
