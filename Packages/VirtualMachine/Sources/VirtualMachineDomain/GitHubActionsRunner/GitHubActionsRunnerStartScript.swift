@@ -108,6 +108,7 @@ struct GitHubActionsRunnerStartScript {
     }
 
     /// Tells the job where to drop hook reports on the cache share. A blocked inbox is skipped so the runner still starts.
+    /// Only share mount points are candidates: a folder in the job user's home is never read by the host.
     var hookEnvironment: String {
         """
         guest_root="${TARTELET_GUEST_ROOT:-}"
