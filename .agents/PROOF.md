@@ -1,12 +1,49 @@
 # Tartelet PR proofing
 
+Proof dispatcher: hosted; local fallback while the hosted routine is paused.
+
 This file is the proofing playbook for `cloud-kinetix-labs/tartelet`. It follows Blacksmith Proof discipline ([blacksmith.sh](https://docs.blacksmith.sh/proof/overview)): read the pull request the way a reviewer would, write down every concrete claim, try each claim with real evidence, and report what was observed.
 
-Tartelet is a macOS app. Managed cloud macOS VMs report `kern.hv_support = 0` and cannot run Tart guests. Bare-metal Apple Silicon (`mac-alpha`, `kern.hv_support = 1`) is the only place hypervisor, live-guest, signing, and live-UI claims can be proven.
+Tartelet is a macOS app. Managed cloud macOS VMs report `kern.hv_support = 0` and cannot run Tart guests. Only the bare-metal host (Apple Silicon, `kern.hv_support = 1`) can prove hypervisor, live-guest, signing, and live-UI claims.
 
 Run every command from the repository root. Confirm a path, package, filter, or flag against the checked-out tree before using it.
 
-## 1. Purpose and core proofing rules
+## 1. When to run
+
+Decide before any other work. The first rule that matches decides:
+
+1. Label `no-proof`: never run. If `agent-proof` is also set, `no-proof` wins.
+2. Label `agent-proof` (the request label): always run, on a draft or a docs-only PR too.
+3. Draft PR: skip.
+4. Docs or markdown only: skip a PR whose every changed file matches `proof-skip-paths`.
+5. After a passing proof: skip a push that touches only tests or docs, meaning every file changed since the proved head matches `proof-exempt-paths`, unless that run had a claim or finding about tests or docs. The `td` field of the verdict line carries that qualification.
+6. Otherwise: run.
+
+A passing proof has `findings=0` and either `verdict=proven` or `verdict=partial` with `rest=deferred`.
+
+Announce every skip in a PR comment that names the rule, for example `Proof skipped: draft PR`, `Proof skipped: every changed file matches proof-skip-paths`, or `Proof skipped: push touches only tests or docs after a passing proof at <sha> (proof-exempt-paths)`. A skip comment is not a report and carries no verdict line.
+
+A docs-only PR is skipped even when it edits `docs/slots.md`. Apply the `docs/slots.md` row of the targeted matrix when the PR also changes code or carries `agent-proof`.
+
+The two fenced blocks below are the machine-readable form of rules 4 and 5, and are read from this file on the default branch, so an edit to them applies once it has merged. Change a rule and its block together. Each block has exactly one info string, `proof-skip-paths` or `proof-exempt-paths`, and one glob per line, matched against the repository-root-relative path of each changed file: `**` matches any depth (`**/` also matches no directory), `*` stays within one path segment, a line starting with `#` is a comment, and blank lines are ignored.
+
+Docs or markdown only (rule 4):
+
+```proof-skip-paths
+**/*.md
+docs/**
+```
+
+Tests and docs (rule 5). `Packages/VirtualMachine/Sources/VirtualMachineTestSupport` (shared fakes) and `scripts/test-packages.sh` are not listed: a proof reruns after a change to either.
+
+```proof-exempt-paths
+**/*.md
+docs/**
+Packages/*/Tests/**
+scripts/ci/test/**
+```
+
+## 2. Purpose and core proofing rules
 
 ### Claim-by-claim verification
 
@@ -63,7 +100,7 @@ swift --version
 
 Pinned CI toolchain (`scripts/ci/steps.yml`): Xcode 27.2 (`27B52`), Apple Swift 6.4.2, SwiftLint 0.65.1. `scripts/ci/run` installs pinned SwiftLint when a selected step needs it. XcodeGen is required for `signed-app-build` and is not pinned.
 
-## 2. Tier 1: Cloud macOS PR proofing (default — `kern.hv_support = 0`)
+## 3. Tier 1: Cloud macOS PR proofing (default — `kern.hv_support = 0`)
 
 Use this tier on managed macOS VMs. It proves compile, lint, package tests, control-socket behavior, file stores, subprocess harnesses, and the ad-hoc signed Release app.
 
@@ -311,7 +348,7 @@ After the run, report:
 
 Stop only processes the proof started. Remove `/tmp/slots`, temporary sockets, throwaway sshd files, and derived-data dirs the proof created. Do not delete unrelated host VMs or the operator’s Application Support data.
 
-## 3. Tier 2: Bare-metal `mac-alpha` final proof (`kern.hv_support = 1`)
+## 4. Tier 2: Bare-metal final proof (`kern.hv_support = 1`)
 
 Run this tier only on bare-metal Apple Silicon after Tier 1. These checks are the ones a cloud VM cannot prove.
 
@@ -335,24 +372,60 @@ A Tier 1 ad-hoc signed `Tartelet.app` does not prove Developer ID, notarization,
 ### Host isolation and cleanup
 
 - Use an isolated `TART_HOME` for every proof VM. Point Tart and Tartelet at that directory only.
-- Never clone, stop, or delete unrelated host VMs, including `alpha-qa-cursor` and production CI runners.
+- Never clone, stop, or delete unrelated VMs or production CI runners on the host.
 - Name ephemeral proof VMs distinctly and record every name created.
 - On success or failure, shut down and `tart delete` every ephemeral proof VM, stop proof `Tartelet` processes, and restore the previous `TART_HOME` if it was changed.
 - Report `df -h` free space after cleanup.
 - If a guest or runner registration cannot be cleaned up, mark the claim `PARTIALLY PROVEN` or `DISPROVEN` and name the leftover.
 
-## 4. Standard proof report template
+## 5. Proof report comment
+
+### The verdict line
+
+Every proof report comment opens with this line, as its first line, one per comment:
+
+```
+<!-- agent-proof v1 head=<40-hex head SHA proved> verdict=<proven|partial|disproven|untestable> rest=<deferred|open|-> findings=<n> run=hosted td=<0|1> -->
+```
+
+Never edit a posted report. To correct or replace one, post a new comment with its own verdict line.
+
+A merge gate reads this line, not the prose below it, and any finding blocks the merge until the owner rules on it. Write the line only after the run has finished, from what was observed.
+
+| Field | Value |
+|---|---|
+| `head` | The 40-hex SHA of the PR head that was proved (`git rev-parse HEAD` in the proof checkout). When the PR head moves, the report no longer covers it: post a new one. |
+| `verdict` | `proven` for PROVEN. `partial` for PARTIALLY PROVEN. `disproven` for DISPROVEN or any failed claim. `untestable` when the run could not happen at all (infrastructure, toolchain, quota). An infrastructure failure is never `disproven`. |
+| `rest` | Only for `partial`: `deferred` when every unproven claim is a named deferral (see the bare-metal deferrals), `open` when one unproven claim could still be false. Otherwise `-`. |
+| `findings` | The number of defects found. Equal to the `Findings:` line in the visible part. A `disproven` verdict has at least one. |
+| `run` | `hosted` for the hosted routine. A local run writes the opaque id its brief gives (lowercase hexadecimal, 8 to 40 characters). |
+| `td` | `0` only when no claim or finding of the run concerns tests or docs. Otherwise `1`. When unsure, `1`: a later push that touches only tests or docs skips a new proof only after a `td=0` run (rule 5 in section 1). |
+
+The rubric's `UNTESTABLE (needs bare metal)` describes one claim. When the baseline checks ran and the only unproven claims are bare-metal deferrals, the overall verdict is `partial` with `rest=deferred`. `untestable` is for a run that could exercise nothing.
+
+### Visible part and details
+
+Keep the visible part of the comment to about 25 lines: the verdict line, the verdict, a `Findings: N` line, a claims tally, the main claim, the tier, the head SHA and one line per finding. Put everything else inside a collapsed `<details>` block, with a blank line after `<summary>` and before `</details>` so the tables render.
+
+### Standard proof report template
 
 ```markdown
+<!-- agent-proof v1 head=<40-hex head SHA proved> verdict=<proven|partial|disproven|untestable> rest=<deferred|open|-> findings=<n> run=hosted td=<0|1> -->
 # Proof report
 
-## Summary and verdict
+- Verdict: PROVEN | PARTIALLY PROVEN | DISPROVEN | UNTESTABLE (needs bare metal)
+- Findings: N
+- Claims: N total — P proven, X partially proven, D disproven, U untestable (needs bare metal)
 - Main claim:
-- Overall: PROVEN | PARTIALLY PROVEN | DISPROVEN | UNTESTABLE (needs bare metal)
-- Tier run: 1 (cloud macOS, kern.hv_support=0) | 2 (mac-alpha, kern.hv_support=1)
+- Tier run: 1 (cloud macOS, kern.hv_support=0) | 2 (bare-metal host, kern.hv_support=1)
+- Head SHA:
+- One line per finding: location, problem
+
+<details>
+<summary>Details</summary>
 
 ## Environment and SHAs
-- Host:
+- Host class (cloud macOS VM or bare-metal host; no host names):
 - kern.hv_support:
 - Xcode / Swift / SwiftLint / XcodeGen / SwiftGen / Tart:
 - Base SHA:
@@ -383,6 +456,8 @@ Skipped tests:
 
 ## Residual risks / follow-ups
 -
+
+</details>
 ```
 
 Keep the report compact. Quote the failing command output when a claim is `DISPROVEN`. Do not mark a cloud-VM run `PROVEN` for a deferred Tier 2 claim.
