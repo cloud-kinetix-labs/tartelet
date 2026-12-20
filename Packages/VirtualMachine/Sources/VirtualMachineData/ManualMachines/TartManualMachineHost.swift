@@ -12,6 +12,7 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
     private let launchProcess: @Sendable (_ executable: String, _ arguments: [String], _ environment: [String: String]) throws -> ManualLaunch
     private let activate: @Sendable (Int32) async -> WindowActivation
     private let readTimeout: Duration
+    let copyTimeout: Duration
     private let libraryHasMachines: @Sendable (String) -> Bool
     private let diskIdentity: @Sendable (String) -> String?
     let runGuestCommand: @Sendable (String, [String], [String: String], GuestCommand) async throws -> GuestCommandResult
@@ -19,10 +20,12 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
     /// `tartPath` replaces the located Tart, for fixtures only. Every read of a library's folder is bounded by
     /// `readTimeout`, and the two closures are the file system calls themselves, replaceable so a test can block one.
     /// `guestCommandProcess` is the process `tart exec` runs in, replaceable so no test needs a guest.
+    /// `copyTimeout` bounds each process of a file copy and is shortened only so a test need not wait out the default.
     public init(
         shell: Shell,
         tartPath: String? = nil,
         readTimeout: Duration = .seconds(20),
+        copyTimeout: Duration? = nil,
         libraryHasMachines: @escaping @Sendable (String) -> Bool = TartManualMachineHost.hasMachinesFolder,
         libraryIdentityOnDisk: @escaping @Sendable (String) -> String? = TartManualMachineHost.identityOnDisk,
         launchProcess: @escaping @Sendable (String, [String], [String: String]) throws -> ManualLaunch = TartManualMachineHost.detach,
@@ -32,6 +35,7 @@ public final class TartManualMachineHost: ManualMachineHost, @unchecked Sendable
         self.shell = shell
         self.tartPath = tartPath
         self.readTimeout = readTimeout
+        self.copyTimeout = copyTimeout ?? GuestCopyProcess.timeout
         self.libraryHasMachines = libraryHasMachines
         self.diskIdentity = libraryIdentityOnDisk
         self.launchProcess = launchProcess

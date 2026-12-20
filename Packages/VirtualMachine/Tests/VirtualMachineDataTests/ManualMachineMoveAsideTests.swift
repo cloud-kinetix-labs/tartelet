@@ -6,9 +6,11 @@ import XCTest
 /// `vm copy-file --overwrite`: whatever Tart reports, the old guest destination is back, replaced, or in a scratch folder the error names.
 extension ManualMachineProcessTests {
     /// A running `desk` whose guest runs commands the way Tart's guest agent does, and the host that copies to it.
-    func runningCopyGuest() async throws -> CopyGuest {
+    func runningCopyGuest(copyTimeout: Duration? = nil) async throws -> CopyGuest {
         let home = directory.appending(path: "home").path(percentEncoded: false)
-        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
+        let host = TartManualMachineHost(
+            shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false), copyTimeout: copyTimeout
+        )
         let machines = ManualMachines(
             host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
             selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
@@ -334,9 +336,9 @@ extension ManualMachineProcessTests {
         }
     }
 
-    /// Tart can report a cancel or a refusal for a move into place that ran. The new item is then in place: the copy keeps
-    /// its own error and leaves no scratch, as when the old destination was replaced.
-    func testACancelOrRefusalAfterTheMoveIntoPlaceRanLeavesTheNewItem() async throws {
+    /// Tart can report a cancel or a refusal for a move into place that ran. The guest then holds the new item and no old
+    /// one, so the copy reports the finished copy, not the failure Tart reported, and leaves no scratch.
+    func testACancelOrRefusalAfterTheMoveIntoPlaceRanReportsTheFinishedCopy() async throws {
         let copyGuest = try await runningCopyGuest()
         let (host, desk, guest) = (copyGuest.host, copyGuest.desk, copyGuest.guest)
         defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
@@ -370,20 +372,65 @@ extension ManualMachineProcessTests {
                 copying.cancel()
             }
             do {
-                _ = try await copying.value
-                XCTFail("\(knob): the copy reports what Tart reported")
-            } catch let error as GuestCopyError {
-                XCTAssertEqual(error.code, .guestAgent, "\(knob): \(error)")
-                XCTAssertFalse(error.message.contains("previous version"), "\(knob): nothing is left in scratch: \(error)")
-            } catch is CancellationError {
-                XCTAssertEqual(knob, "hang-after-place", "only the cancelled copy reports a cancel")
+                let result = try await copying.value
+                XCTAssertEqual(result.destination, guestFile.path(percentEncoded: false), knob)
+                XCTAssertEqual(result.bytesCopied, 16, knob)
             } catch {
-                XCTFail("\(knob): \(error)")
+                XCTFail("\(knob): the guest holds the new item, so the copy is not reported as \(error)")
             }
             XCTAssertEqual(try String(contentsOf: guestFile, encoding: .utf8), "new host content", "\(knob): the new item is in place")
             XCTAssertEqual(
                 try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false)), ["report.txt"],
                 "\(knob): no scratch is left beside the destination"
+            )
+        }
+    }
+
+    /// A step that timed out may still be running in the guest, so the copy does not ask the guest and keeps scratch.
+    func testATimedOutMoveAsideKeepsScratchWithoutAskingTheGuest() async throws {
+        let copyGuest = try await runningCopyGuest(copyTimeout: .seconds(2))
+        let (host, desk, guest) = (copyGuest.host, copyGuest.desk, copyGuest.guest)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let guestDisk = directory.appending(path: "guest-disk")
+        let hostFolder = directory.appending(path: "host-files")
+        for folder in [guestDisk, hostFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let guestFile = guestDisk.appending(path: "report.txt")
+        let hostFile = hostFolder.appending(path: "report.txt")
+        try Data("old guest content".utf8).write(to: guestFile)
+        try Data("new host content".utf8).write(to: hostFile)
+        try Data().write(to: guest.appending(path: "mv-hangs"))
+        let hanging = guest.appending(path: "mv-hanging")
+        defer {
+            if let text = try? String(contentsOf: hanging, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                kill(pid, SIGKILL)
+            }
+        }
+        var reported: GuestCopyError?
+        do {
+            _ = try await host.copy(desk, GuestCopyRequest(
+                direction: .toGuest, hostPath: hostFile.path(percentEncoded: false),
+                guestPath: guestFile.path(percentEncoded: false), overwrite: true
+            ))
+            XCTFail("a copy whose move aside timed out does not finish")
+        } catch let error as GuestCopyError {
+            reported = error
+            XCTAssertEqual(error.code, .copyFailed, "\(error)")
+            XCTAssertTrue(error.message.contains("did not finish in time"), "\(error)")
+        } catch {
+            XCTFail("a timed-out step reports that, not \(error)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: guestFile.path(percentEncoded: false)), "the guest was not asked to restore")
+        let scratch = try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false))
+            .first { $0.hasPrefix(".tartelet-copy-") }
+        XCTAssertNotNil(scratch, "the scratch folder stays")
+        if let scratch {
+            let previous = guestDisk.appending(path: scratch).appending(path: "previous/report.txt")
+            XCTAssertEqual(try String(contentsOf: previous, encoding: .utf8), "old guest content", "the old destination is not deleted")
+            XCTAssertTrue(
+                reported?.message.contains(previous.path(percentEncoded: false)) == true,
+                "the error names where the old destination is: \(String(describing: reported))"
             )
         }
     }

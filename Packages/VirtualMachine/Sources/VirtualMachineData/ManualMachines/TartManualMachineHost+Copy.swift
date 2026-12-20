@@ -68,7 +68,12 @@ private extension TartManualMachineHost {
             try await guestRun(id, ["/bin/mv", "--", scratch.newItem, guest])
         } catch {
             if movingAside {
-                throw await settleMoveAside(id, after: error, scratch: scratch)
+                switch await settleMoveAside(id, after: error, scratch: scratch) {
+                case .replaced:
+                    return GuestCopyResult(destination: guest, bytesCopied: bytes)
+                case .failed(let failure):
+                    throw failure
+                }
             }
             if !(error is GuestCopyProcessError) {
                 try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch.folder], cancellable: false)
@@ -92,13 +97,21 @@ private extension TartManualMachineHost {
         var previous: String { (previousFolder as NSString).appendingPathComponent(name) }
     }
 
+    enum Settled {
+        /// The new item is in place and the old destination is gone, whatever Tart reported for the step that ran last.
+        case replaced
+        case failed(Error)
+    }
+
     /// Once the move aside has been asked for, what the guest holds decides what happens, never which error Tart reported.
     /// The old destination goes back once if it is in scratch and nothing took its place. If the new item has gone into
-    /// place, the old destination was replaced and scratch goes. Otherwise cleanup can only remove an empty `previous`
-    /// folder, so a move aside the guest finishes late is never deleted. Whenever the old destination may still be in
-    /// scratch, the scratch stays and the error of the step that failed also says where to find it.
-    func settleMoveAside(_ id: ManualMachineID, after failure: Error, scratch: Scratch) async -> Error {
-        let kept = keptError(failure, id, scratch)
+    /// place, the copy finished: the old destination was replaced, scratch goes, and the copy succeeds, because reporting
+    /// the failure Tart gave would say nothing was copied about a destination that now holds the new item. Otherwise
+    /// cleanup can only remove an empty `previous` folder, so a move aside the guest finishes late is never deleted.
+    /// Whenever the old destination may still be in scratch, the scratch stays and the error of the step that failed also
+    /// says where to find it.
+    func settleMoveAside(_ id: ManualMachineID, after failure: Error, scratch: Scratch) async -> Settled {
+        let kept = Settled.failed(keptError(failure, id, scratch))
         // A step that timed out may still be running in the guest, and Tart that cannot start cannot ask it either.
         guard !(failure is GuestCopyProcessError) else {
             return kept
@@ -110,14 +123,14 @@ private extension TartManualMachineHost {
                 try await guestRun(id, ["/bin/mv", "--", scratch.previous, scratch.guest], cancellable: false)
             } else if previousThere, try await !guestExists(id, scratch.newItem, cancellable: false) {
                 try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch.folder], cancellable: false)
-                return failure
+                return .replaced
             }
             try await guestRun(id, ["/bin/rm", "-rf", "--", scratch.new], cancellable: false)
             try await guestRun(id, ["/bin/rmdir", "--", scratch.previousFolder, scratch.folder], cancellable: false)
         } catch {
             return kept
         }
-        return failure
+        return .failed(failure)
     }
 
     func keptError(_ failure: Error, _ id: ManualMachineID, _ scratch: Scratch) -> GuestCopyError {
@@ -237,7 +250,7 @@ private extension TartManualMachineHost {
         tartArguments += arguments
         return try await GuestCopyProcess.run(
             executable: try locateTart(), arguments: tartArguments, environment: ["TART_HOME": id.library],
-            stdinFile: stdinFile, stdoutFile: stdoutFile, cancellable: cancellable
+            stdinFile: stdinFile, stdoutFile: stdoutFile, cancellable: cancellable, timeout: copyTimeout
         )
     }
 
