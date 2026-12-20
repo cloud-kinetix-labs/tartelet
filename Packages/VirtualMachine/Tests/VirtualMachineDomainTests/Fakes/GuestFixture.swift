@@ -80,6 +80,12 @@ final class GuestFixture {
         try writeExecutable(at: hooksURL.appending(component: name), contents: "#!/bin/sh\nexit 0\n")
     }
 
+    func mountSharedFolders(at url: URL) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let path = url.path(percentEncoded: false)
+        environment["FIXTURE_VIRTIOFS"] = [environment["FIXTURE_VIRTIOFS"], path].compactMap { $0 }.joined(separator: ":")
+    }
+
     func record(_ name: String) -> String? {
         try? String(contentsOf: recordsURL.appending(component: name), encoding: .utf8)
     }
@@ -147,7 +153,7 @@ private struct GuestFixtureUnsafeError: LocalizedError {
 }
 
 private extension GuestFixture {
-    static let stubbedTools = ["uname", "curl", "sleep", "sudo", "open", "loginctl", "systemd-run"]
+    static let stubbedTools = ["uname", "curl", "sleep", "sudo", "open", "loginctl", "systemd-run", "df"]
 
     // The scripts under test end with `sudo -n shutdown -h now`. Never run them unless every
     // tool they call resolves to a stub, both in `shell -c` and in a script with the guest's shebang.
@@ -194,6 +200,16 @@ private extension GuestFixture {
         ls -l "$3" | cut -c1-10 > "$FIXTURE_RECORDS/script-mode"
         "$3" > "$FIXTURE_RECORDS/script-output" 2>&1
         echo "$?" > "$FIXTURE_RECORDS/script-status"
+        """)
+        try writeStub("df", """
+        [ "$1" = "-P" ] || exit 64
+        filesystem=/dev/fixture
+        IFS=:
+        for mount in $FIXTURE_VIRTIOFS; do
+          case "$2" in "$mount" | "$mount"/*) filesystem=com.apple.virtio-fs.automount ;; esac
+        done
+        printf '%s\\n' "Filesystem 512-blocks Used Available Capacity Mounted on"
+        printf '%s\\n' "$filesystem 100 1 99 1% /"
         """)
         try writeStub("loginctl", "printf '%s\\n' \"${FIXTURE_LINGER:-yes}\"")
         try writeStub("systemd-run", """
