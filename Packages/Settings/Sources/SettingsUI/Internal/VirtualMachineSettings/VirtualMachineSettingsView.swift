@@ -81,24 +81,24 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
                     .foregroundStyle(.secondary)
             }
             Section {
-                Picker(L10n.Settings.VirtualMachine.pressureTitle, selection: $settingsStore.highestStartPressure) {
-                    Text(L10n.Settings.VirtualMachine.pressureNormal).tag(MemoryPressure.normal)
-                    Text(L10n.Settings.VirtualMachine.pressureWarning).tag(MemoryPressure.warning)
+                Picker(L10n.Settings.VirtualMachine.Pressure.title, selection: $settingsStore.highestStartPressure) {
+                    Text(L10n.Settings.VirtualMachine.Pressure.normal).tag(MemoryPressure.normal)
+                    Text(L10n.Settings.VirtualMachine.Pressure.warning).tag(MemoryPressure.warning)
                 }
             } footer: {
-                Text(L10n.Settings.VirtualMachine.pressureFooter)
+                Text(L10n.Settings.VirtualMachine.Pressure.footer)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             Section {
-                Picker(L10n.Settings.VirtualMachine.cpuTitle, selection: $settingsStore.cpuOvercommit) {
-                    Text(L10n.Settings.VirtualMachine.cpuNone).tag(1)
-                    Text(L10n.Settings.VirtualMachine.cpuTwice).tag(2)
-                    Text(L10n.Settings.VirtualMachine.cpuThrice).tag(3)
-                    Text(L10n.Settings.VirtualMachine.cpuFour).tag(4)
+                Picker(L10n.Settings.VirtualMachine.Cpu.title, selection: $settingsStore.cpuOvercommit) {
+                    Text(L10n.Settings.VirtualMachine.Cpu.none).tag(1)
+                    Text(L10n.Settings.VirtualMachine.Cpu.twice).tag(2)
+                    Text(L10n.Settings.VirtualMachine.Cpu.thrice).tag(3)
+                    Text(L10n.Settings.VirtualMachine.Cpu.four).tag(4)
                 }
             } footer: {
-                Text(L10n.Settings.VirtualMachine.cpuFooter)
+                Text(L10n.Settings.VirtualMachine.Cpu.footer)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

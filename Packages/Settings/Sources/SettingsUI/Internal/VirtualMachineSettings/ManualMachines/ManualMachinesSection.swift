@@ -188,7 +188,7 @@ private struct OtherGuestRow: View {
             StateBadge(state: .running)
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(guest.displayName ?? L10n.Settings.Manual.unknown)
+                Text(guest.displayName ?? L10n.Settings.Manual.State.unknown)
                 Text([ManualMachineText.spec(guest.spec), L10n.Settings.Manual.outsideTart].joined(separator: " · "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -215,14 +215,14 @@ private struct StateBadge: View {
 
     private var title: String {
         switch state {
-        case .running: L10n.Settings.Manual.running
-        case .stopped: L10n.Settings.Manual.stopped
-        case .suspended: L10n.Settings.Manual.suspended
-        case .starting: L10n.Settings.Manual.starting
-        case .stopping: L10n.Settings.Manual.stopping
-        case .missing: L10n.Settings.Manual.missing
-        case .libraryUnavailable: L10n.Settings.Manual.libraryUnavailable
-        case .unknown: L10n.Settings.Manual.unknown
+        case .running: L10n.Settings.Manual.State.running
+        case .stopped: L10n.Settings.Manual.State.stopped
+        case .suspended: L10n.Settings.Manual.State.suspended
+        case .starting: L10n.Settings.Manual.State.starting
+        case .stopping: L10n.Settings.Manual.State.stopping
+        case .missing: L10n.Settings.Manual.State.missing
+        case .libraryUnavailable: L10n.Settings.Manual.State.libraryUnavailable
+        case .unknown: L10n.Settings.Manual.State.unknown
         }
     }
 

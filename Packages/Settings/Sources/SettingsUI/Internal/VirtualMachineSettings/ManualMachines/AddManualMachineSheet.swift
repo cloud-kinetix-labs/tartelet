@@ -39,23 +39,23 @@ struct AddManualMachineSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(L10n.Settings.Manual.sheetTitle)
+            Text(L10n.Settings.Manual.Sheet.title)
                 .font(.headline)
                 .padding([.top, .horizontal])
             Form {
-                Picker(L10n.Settings.Manual.purpose, selection: $purpose) {
-                    Text(L10n.Settings.Manual.purposeManual).tag(Purpose.manual)
-                    Text(L10n.Settings.Manual.purposeRunner).tag(Purpose.runner)
+                Picker(L10n.Settings.Manual.Sheet.purpose, selection: $purpose) {
+                    Text(L10n.Settings.Manual.Sheet.purposeManual).tag(Purpose.manual)
+                    Text(L10n.Settings.Manual.Sheet.purposeRunner).tag(Purpose.runner)
                 }
                 .pickerStyle(.segmented)
                 if purpose == .runner {
-                    Text(L10n.Settings.Manual.runnerHint)
+                    Text(L10n.Settings.Manual.Sheet.runnerHint)
                         .foregroundStyle(.secondary)
                 } else {
-                    Picker(L10n.Settings.Manual.method, selection: $source) {
-                        Text(L10n.Settings.Manual.reference).tag(Source.reference)
-                        Text(L10n.Settings.Manual.copy).tag(Source.copy)
-                        Text(L10n.Settings.Manual.launcherSource).tag(Source.launcher)
+                    Picker(L10n.Settings.Manual.Sheet.method, selection: $source) {
+                        Text(L10n.Settings.Manual.Sheet.reference).tag(Source.reference)
+                        Text(L10n.Settings.Manual.Sheet.copy).tag(Source.copy)
+                        Text(L10n.Settings.Manual.Sheet.launcher).tag(Source.launcher)
                     }
                     .pickerStyle(.segmented)
                     switch source {
@@ -76,11 +76,11 @@ struct AddManualMachineSheet: View {
             .formStyle(.grouped)
             HStack {
                 Spacer()
-                Button(L10n.Settings.Manual.cancel) {
+                Button(L10n.Settings.Manual.Sheet.cancel) {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
-                Button(source == .copy ? L10n.Settings.Manual.create : L10n.Settings.Manual.addButton) {
+                Button(source == .copy ? L10n.Settings.Manual.Sheet.create : L10n.Settings.Manual.Sheet.add) {
                     submit()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -99,22 +99,22 @@ struct AddManualMachineSheet: View {
 
     @ViewBuilder
     private var referenceFields: some View {
-        LabeledContent(L10n.Settings.Manual.library) {
+        LabeledContent(L10n.Settings.Manual.Sheet.library) {
             HStack {
                 Text(ManualMachineText.library(library))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(library)
-                Button(L10n.Settings.Manual.choose, action: chooseLibrary)
+                Button(L10n.Settings.Manual.Sheet.choose, action: chooseLibrary)
             }
         }
-        Picker(L10n.Settings.Manual.machine, selection: $machine) {
+        Picker(L10n.Settings.Manual.Sheet.machine, selection: $machine) {
             if libraryMachines.isEmpty {
-                Text(L10n.Settings.Manual.noMachines).tag("")
+                Text(L10n.Settings.Manual.Sheet.noMachines).tag("")
             }
             ForEach(libraryMachines, id: \.self) { Text($0).tag($0) }
         }
-        Text(L10n.Settings.Manual.referenceFooter)
+        Text(L10n.Settings.Manual.Sheet.referenceFooter)
             .font(.footnote)
             .foregroundStyle(.secondary)
     }
@@ -137,32 +137,32 @@ struct AddManualMachineSheet: View {
 
     @ViewBuilder
     private var launcherFields: some View {
-        TextField(L10n.Settings.Manual.name, text: $name)
-        TextField(L10n.Settings.Manual.launcherStart, text: $startCommand)
-        TextField(L10n.Settings.Manual.launcherStop, text: $stopCommand)
-        TextField(L10n.Settings.Manual.launcherStatus, text: $statusCommand)
-        TextField(L10n.Settings.Manual.launcherGuestName, text: $guestName)
+        TextField(L10n.Settings.Manual.Sheet.name, text: $name)
+        TextField(L10n.Settings.Manual.Sheet.launcherStart, text: $startCommand)
+        TextField(L10n.Settings.Manual.Sheet.launcherStop, text: $stopCommand)
+        TextField(L10n.Settings.Manual.Sheet.launcherStatus, text: $statusCommand)
+        TextField(L10n.Settings.Manual.Sheet.launcherGuestName, text: $guestName)
         Stepper(value: $cpuCount, in: 1 ... 128) {
-            LabeledContent(L10n.Settings.Manual.launcherCPUs, value: "\(cpuCount)")
+            LabeledContent(L10n.Settings.Manual.Sheet.launcherCpus, value: "\(cpuCount)")
         }
         Stepper(value: $memoryGiB, in: 1 ... 1_024) {
-            LabeledContent(L10n.Settings.Manual.launcherMemory, value: "\(memoryGiB)")
+            LabeledContent(L10n.Settings.Manual.Sheet.launcherMemory, value: "\(memoryGiB)")
         }
-        Text(L10n.Settings.Manual.launcherFooter)
+        Text(L10n.Settings.Manual.Sheet.launcherFooter)
             .font(.footnote)
             .foregroundStyle(.secondary)
     }
 
     @ViewBuilder
     private var copyFields: some View {
-        Picker(L10n.Settings.Manual.template, selection: $template) {
+        Picker(L10n.Settings.Manual.Sheet.template, selection: $template) {
             if templates.isEmpty {
-                Text(L10n.Settings.Manual.noMachines).tag("")
+                Text(L10n.Settings.Manual.Sheet.noMachines).tag("")
             }
             ForEach(templates, id: \.self) { Text($0).tag($0) }
         }
-        TextField(L10n.Settings.Manual.name, text: $name)
-        Text(L10n.Settings.Manual.copyFooter)
+        TextField(L10n.Settings.Manual.Sheet.name, text: $name)
+        Text(L10n.Settings.Manual.Sheet.copyFooter)
             .font(.footnote)
             .foregroundStyle(.secondary)
     }
