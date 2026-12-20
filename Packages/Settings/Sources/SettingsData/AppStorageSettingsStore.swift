@@ -21,6 +21,7 @@ public final class AppStorageSettingsStore: SettingsStore {
         static let controlReadOnlyUsers = "control.readOnlyUsers"
         static let analyticsHookRepositories = "analytics.hooks.repositories"
         static let analyticsHookTemplates = "analytics.hooks.templates"
+        static let autotune = "autotune"
         static let gitHubPrivateKeyName = "gitHubPrivateKeyName"
         static let gitHubRunnerDisableUpdates = "gitHubRunnerDisableUpdates"
         static let gitHubRunnerLabels = "gitHubRunnerLabels"
@@ -367,6 +368,20 @@ extension AppStorageSettingsStore {
         set {
             withMutation(keyPath: \.analyticsHookTemplates) {
                 userDefaults.setValue(newValue, forKey: AppStorageKey.analyticsHookTemplates)
+            }
+        }
+    }
+
+    /// An unreadable value reads as the default, which is off.
+    public var autotune: AutotuneSettings {
+        get {
+            access(keyPath: \.autotune)
+            return userDefaults.data(forKey: AppStorageKey.autotune)
+                .flatMap { try? JSONDecoder().decode(AutotuneSettings.self, from: $0) } ?? AutotuneSettings()
+        }
+        set {
+            withMutation(keyPath: \.autotune) {
+                userDefaults.setValue(try? JSONEncoder().encode(newValue), forKey: AppStorageKey.autotune)
             }
         }
     }

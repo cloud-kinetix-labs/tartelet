@@ -5,7 +5,7 @@ import HistoryDomain
 /// `analytics diagnose`: advice from data already stored. It reads stores without loading them, so it saves, expires
 /// and moves nothing, drains no hook inbox and asks no other Mac.
 extension AnalyticsCommands {
-    func diagnose(_ invocation: ControlInvocation) async -> Data {
+    func diagnose(_ invocation: ControlInvocation, now: Date = Date()) async -> Data {
         let since = invocation.strings["--since"]?.first ?? ControlCommands.diagnoseDefaultSince
         guard let duration = TelemetryDuration.parse(since) else {
             return ControlJSON.failure(
@@ -22,7 +22,32 @@ extension AnalyticsCommands {
                 app: app
             )
         }
-        let now = Date()
+        let (diagnosis, problems) = await diagnosis(ledger: ledger, storageProblem: storageProblem, window: duration, host: host, now: now)
+        return ControlJSON.line(ControlReply(
+            app: app, result: DiagnoseProjection(
+                diagnosis, since: since, host: host,
+                storageProblem: problems.isEmpty ? nil : problems.joined(separator: " ")
+            )
+        ))
+    }
+
+    /// The advice `analytics diagnose --host local` gives at `now`. A missing or stale snapshot of this Mac is replaced, in
+    /// memory only, by the one `analytics snapshot` would export, so the controller needs no `analytics fleet` between runs.
+    func diagnosisForThisMac(now: Date) async -> Diagnosis {
+        var (ledger, storageProblem) = await fleet.savedLedger()
+        let stored = ledger.hosts[FleetLedger.thisMac]
+        let importedAt = stored?.importedAt ?? stored?.lastSnapshotAt
+        if stored?.snapshot == nil || importedAt.map({ now.timeIntervalSince($0) > FleetRetention.staleAfter }) ?? true {
+            ledger.importSnapshot(currentSnapshot(), named: FleetLedger.thisMac, reachable: true, now: now)
+        }
+        return await diagnosis(
+            ledger: ledger, storageProblem: storageProblem, window: JobHistoryLedger.window, host: FleetLedger.thisMac, now: now
+        ).0
+    }
+
+    private func diagnosis(
+        ledger: FleetLedger, storageProblem: String?, window duration: TimeInterval, host: String?, now: Date
+    ) async -> (Diagnosis, [String]) {
         let reports = await hooks.savedReports()
         let jobs = await history.savedJobs()
         let problems = [storageProblem, jobs.problem, reports.problem].compactMap { $0 }
@@ -34,12 +59,7 @@ extension AnalyticsCommands {
             cache: reports.ledger.cache, selective: reports.ledger.selective, hookProblem: reports.problem,
             since: now.addingTimeInterval(-window), host: host, now: now
         ))
-        return ControlJSON.line(ControlReply(
-            app: app, result: DiagnoseProjection(
-                diagnosis, since: since, host: host,
-                storageProblem: problems.isEmpty ? nil : problems.joined(separator: " ")
-            )
-        ))
+        return (diagnosis, problems)
     }
 }
 

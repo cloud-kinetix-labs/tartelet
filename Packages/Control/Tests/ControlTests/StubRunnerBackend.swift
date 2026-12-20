@@ -89,10 +89,17 @@ struct StubRunnerVirtualMachine: VirtualMachineDomain.VirtualMachine {
 final class ControlTestHost: HostSnapshotProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var storedPressure: MemoryPressure = .normal
+    private var storedDelay: Duration = .zero
     var specs = [
         "mac-template": GuestSpec(os: .macOS, cpuCount: 3, memoryBytes: 4 * gib),
         "linux-template": GuestSpec(os: .linux, cpuCount: 2, memoryBytes: 4 * gib)
     ]
+
+    /// How long each host read takes, so a test can act while a command waits on one.
+    var readDelay: Duration {
+        get { lock.withLock { storedDelay } }
+        set { lock.withLock { storedDelay = newValue } }
+    }
 
     var memoryPressure: MemoryPressure {
         get { lock.withLock { storedPressure } }
@@ -104,6 +111,9 @@ final class ControlTestHost: HostSnapshotProvider, @unchecked Sendable {
     }
 
     func hostSnapshot() async throws -> HostSnapshot {
+        if readDelay > .zero {
+            try await Task.sleep(for: readDelay)
+        }
         let roomy = StorageLocation(volume: "disk9s1", container: "disk9", containerFreeBytes: 4_000 * gib, volumeAvailableBytes: 4_000 * gib)
         return HostSnapshot(
             physicalCPUCount: 18, physicalMemoryBytes: 36 * gib, memoryPressure: memoryPressure, guests: .known([]),

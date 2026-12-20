@@ -211,6 +211,7 @@ final class ControlServiceTests: XCTestCase {
             "slots cancel", "slots preset save", "slots preset remove", "settings set",
             "auth set", "auth clear", "daemon start", "daemon stop",
             "history import", "allocation apply", "analytics report", "analytics fleet",
+            "analytics autotune enable", "analytics autotune disable", "analytics autotune run",
             "hooks set", "hooks remove", "hooks test"
         ])
     }

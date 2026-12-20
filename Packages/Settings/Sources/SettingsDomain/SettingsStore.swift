@@ -26,6 +26,8 @@ public protocol SettingsStore: AnyObject {
     /// Runner templates whose images may submit cache and selective-execution hook reports, comma-separated.
     /// Empty, with `analyticsHookRepositories` also empty, collects nothing.
     var analyticsHookTemplates: String { get set }
+    /// The auto-tuning controller's switch and guardrails.
+    var autotune: AutotuneSettings { get set }
     var gitHubPrivateKeyName: String? { get set }
     var gitHubRunnerDisableUpdates: Bool { get set }
     var gitHubRunnerLabels: String { get set }

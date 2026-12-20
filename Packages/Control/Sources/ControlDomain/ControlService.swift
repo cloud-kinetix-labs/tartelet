@@ -27,20 +27,20 @@ import VirtualMachineDomain
 /// Every write, including a refused one, is recorded in the audit log.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
-    private let app: ControlAppInfo
-    private let settingsStore: Store
-    private let pools: VirtualMachinePools
+    let app: ControlAppInfo
+    let settingsStore: Store
+    let pools: VirtualMachinePools
     private let manualMachines: ManualMachines
-    private let jobHistory: JobHistory
+    let jobHistory: JobHistory
     private let telemetry: ResourceTelemetry
     private let hookTelemetry: HookTelemetry
     private let hookInbox: () -> URL
     private let fleet: FleetRepository
     private let fleetSource: FleetSnapshotSource
     private let hostID: String
-    private let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
-    private let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
-    private let gitHubCredentialsStore: GitHubCredentialsStore
+    let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
+    let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
+    let gitHubCredentialsStore: GitHubCredentialsStore
     private let sshProbe: GuestSSHProbe
     private let sshConfig: SSHConfigFiles?
     private let slots: SlotController?
@@ -56,6 +56,9 @@ public final class ControlService<Store: SettingsStore> {
     private let logsDirectory: URL
     let operations: OperationLog
     private let hooks: HookCommands
+    let autotuneStore: AutotuneStore
+    let now: @MainActor () -> Date
+    var autotuneLoop: Task<Void, Never>?
     private var slotsWatch: Task<Void, Never>?
     private var slotsSignal: SlotsSignal?
     private var slotsWatchPrimed = false
@@ -89,7 +92,9 @@ public final class ControlService<Store: SettingsStore> {
         auditLog: AuditLog? = nil,
         logsDirectory: URL? = nil,
         hooksDirectory: URL? = nil,
-        hookTimeLimit: TimeInterval = TimeInterval(ControlCommands.hookTimeLimitSeconds)
+        autotuneDirectory: URL? = nil,
+        hookTimeLimit: TimeInterval = TimeInterval(ControlCommands.hookTimeLimitSeconds),
+        now: @escaping @MainActor () -> Date = Date.init
     ) {
         self.app = app
         self.settingsStore = settingsStore
@@ -119,6 +124,8 @@ public final class ControlService<Store: SettingsStore> {
         self.auditLog = auditLog ?? AuditLog(directory: nil)
         self.logsDirectory = logsDirectory ?? FileManager.default.temporaryDirectory.appending(path: "tartelet-logs")
         operations = OperationLog(finishedRetention: ControlCommands.finishedTaskRetention)
+        autotuneStore = AutotuneStore(directory: autotuneDirectory)
+        self.now = now
         let store = HookStore(directory: hooksDirectory)
         let ssh = sshCredentialsStores
         let gitHub = gitHubCredentialsStore
@@ -141,6 +148,7 @@ public final class ControlService<Store: SettingsStore> {
 
     deinit {
         slotsWatch?.cancel()
+        autotuneLoop?.cancel()
     }
 
     public func handle(_ request: ControlRequest) async -> Data {
@@ -245,7 +253,9 @@ public final class ControlService<Store: SettingsStore> {
              ["analytics", "snapshot"], ["analytics", "fleet"]:
             return await analyticsCommands().handle(invocation)
         case ["analytics", "diagnose"]:
-            return await analyticsCommands().diagnose(invocation)
+            return await analyticsCommands().diagnose(invocation, now: now())
+        case let words where words.starts(with: ["analytics", "autotune"]):
+            return await autotune().handle(invocation)
         case ["analytics", "report"]:
             return await analyticsCommands().handle(invocation, input: request.standardInput)
         case ["settings", "get"], ["settings", "set"]:
@@ -293,32 +303,6 @@ public final class ControlService<Store: SettingsStore> {
         return await SSHConfigCommands(
             manualMachines: manualMachines, sshCredentialsStores: sshCredentialsStores, files: sshConfig, app: app
         ).handle(invocation)
-    }
-
-    private func settingsReply(_ invocation: ControlInvocation) -> Data {
-        let reply = SettingsCommands(
-            store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
-            isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
-        ).handle(invocation)
-        if invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
-           let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
-           (object["result"] as? [String: Any])?["changed"] as? Bool == true {
-            let keys = invocation.arguments.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }
-            emit("settingsChanged", data: ["keys": keys.joined(separator: ",")])
-            if invocation.arguments.contains("launchAtLogin") {
-                do {
-                    try applyLaunchAtLogin?(settingsStore.launchAtLogin)
-                } catch {
-                    settingsStore.launchAtLogin.toggle()
-                    return ControlJSON.failure(
-                        .internalError, code: "writeFailed",
-                        message: "The settings write did not finish; the previous settings were restored.",
-                        app: app
-                    )
-                }
-            }
-        }
-        return reply
     }
 
     /// The fleets' own limits, which the Settings window also offers as each count's maximum.
@@ -515,28 +499,6 @@ private extension ControlService {
             return reply
         }
         return data + Data("\n".utf8)
-    }
-
-    func analyticsCommands() -> AnalyticsCommands<Store> {
-        AnalyticsCommands(
-            app: app, history: jobHistory, telemetry: telemetry, hooks: hookTelemetry, settings: settingsStore,
-            inbox: hookInbox, fleet: fleet, fleetSource: fleetSource, hostID: hostID,
-            poolMaxima: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, pools.fleet($0).maximumNumberOfMachines) })
-        )
-    }
-
-    func ops() -> OpsCommands<Store> {
-        OpsCommands(
-            app: app, settingsStore: settingsStore, pools: pools, manualMachines: manualMachines, jobHistory: jobHistory,
-            slots: slots, eventLog: eventLog, logsDirectory: logsDirectory, readCapacity: readCapacity,
-            sshCredentialsStores: sshCredentialsStores, gitHubCredentialsStore: gitHubCredentialsStore,
-            maximumCounts: maximumCounts, operations: operations, status: { self.status() }, history: { HistoryProjection(self.jobHistory) },
-            vmList: {
-                await self.manualMachines.refresh()
-                return ManualMachinesProjection(self.manualMachines)
-            },
-            capacity: { await self.capacity([:]) }
-        )
     }
 
     func recordPoolIntent(_ invocation: ControlInvocation, reply: Data) {
@@ -944,5 +906,55 @@ extension ConfigurationState {
         case .missingGitHubRepositoryName:
             "missingGitHubRepositoryName"
         }
+    }
+}
+
+extension ControlService {
+    func settingsReply(_ invocation: ControlInvocation) -> Data {
+        let reply = SettingsCommands(
+            store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
+            isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
+        ).handle(invocation)
+        if invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
+           let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
+           (object["result"] as? [String: Any])?["changed"] as? Bool == true {
+            let keys = invocation.arguments.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }
+            emit("settingsChanged", data: ["keys": keys.joined(separator: ",")])
+            if invocation.arguments.contains("launchAtLogin") {
+                do {
+                    try applyLaunchAtLogin?(settingsStore.launchAtLogin)
+                } catch {
+                    settingsStore.launchAtLogin.toggle()
+                    return ControlJSON.failure(
+                        .internalError, code: "writeFailed",
+                        message: "The settings write did not finish; the previous settings were restored.",
+                        app: app
+                    )
+                }
+            }
+        }
+        return reply
+    }
+
+    func analyticsCommands() -> AnalyticsCommands<Store> {
+        AnalyticsCommands(
+            app: app, history: jobHistory, telemetry: telemetry, hooks: hookTelemetry, settings: settingsStore,
+            inbox: hookInbox, fleet: fleet, fleetSource: fleetSource, hostID: hostID,
+            poolMaxima: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, pools.fleet($0).maximumNumberOfMachines) })
+        )
+    }
+
+    func ops() -> OpsCommands<Store> {
+        OpsCommands(
+            app: app, settingsStore: settingsStore, pools: pools, manualMachines: manualMachines, jobHistory: jobHistory,
+            slots: slots, eventLog: eventLog, logsDirectory: logsDirectory, readCapacity: readCapacity,
+            sshCredentialsStores: sshCredentialsStores, gitHubCredentialsStore: gitHubCredentialsStore,
+            maximumCounts: maximumCounts, operations: operations, status: { self.status() }, history: { HistoryProjection(self.jobHistory) },
+            vmList: {
+                await self.manualMachines.refresh()
+                return ManualMachinesProjection(self.manualMachines)
+            },
+            capacity: { await self.capacity([:]) }
+        )
     }
 }
