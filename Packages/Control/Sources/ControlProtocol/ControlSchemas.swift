@@ -93,6 +93,8 @@ enum ControlSchemas {
         "analytics host": analyticsHost,
         "analytics steps": analyticsSteps,
         "analytics tests": analyticsTests,
+        "analytics snapshot": analyticsSnapshot,
+        "analytics fleet": analyticsFleet,
         "audit": audit,
         "hooks list": hooksList,
         "hooks set": hooksSet,

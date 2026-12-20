@@ -15,7 +15,7 @@ The value is a comma-separated list of local user names. An empty value grants n
 
 ## What a granted caller may do
 
-A granted read-only caller may run every command `schema` marks as a read, including `status`, `capacity`, `vm list`, `vm ip`, `vm wait`, `images list`, `history`, `events`, `logs export`, `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `audit`, `tasks`, `hooks list`, `slots` reads, `settings get`, and `auth status`. The results match the owner's, and secrets stay reported only as set or unset, except that `hooks list` shows a hook's event and last exit but not its command or output. Writes, including `ssh-config`, `vm prune`, `slots role restart`, `hooks set`, `hooks remove`, `hooks test`, and `vm copy-file`, are refused.
+A granted read-only caller may run every command `schema` marks as a read, including `status`, `capacity`, `vm list`, `vm ip`, `vm wait`, `images list`, `history`, `events`, `logs export`, `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics snapshot`, `audit`, `tasks`, `hooks list`, `slots` reads, `settings get`, and `auth status`. The results match the owner's, and secrets stay reported only as set or unset, except that `hooks list` shows a hook's event and last exit but not its command or output. Writes, including `ssh-config`, `vm prune`, `slots role restart`, `hooks set`, `hooks remove`, `hooks test`, `vm copy-file`, and `analytics fleet`, are refused.
 
 Every write is refused with exit `77` and error code `readOnly`. Nothing changes. The refused write is still recorded in the audit log.
 

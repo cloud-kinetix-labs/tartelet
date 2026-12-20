@@ -492,6 +492,10 @@ private enum CLIAnalyticsSchema {
         try await check(["analytics", "steps", "--since", "nope"], "analytics steps", #filePath, #line)
         try await check(["analytics", "tests"], "analytics tests", #filePath, #line)
         try await check(["analytics", "tests", "--since", "nope"], "analytics tests", #filePath, #line)
+        try await check(["analytics", "snapshot"], "analytics snapshot", #filePath, #line)
+        try await check(["analytics", "snapshot", "--nope"], "analytics snapshot", #filePath, #line)
+        try await check(["analytics", "fleet"], "analytics fleet", #filePath, #line)
+        try await check(["analytics", "fleet", "--group-by", "planet"], "analytics fleet", #filePath, #line)
         rig.world.historyClient.tokenError = GitHubJobHistoryError.permissionNotGranted
     }
 }
@@ -548,7 +552,8 @@ private enum CLISchemaContracts {
         if [
             "logs export", "history import", "allocation check", "allocation apply",
             "tasks", "tasks status",
-            "analytics job", "analytics host", "analytics steps", "analytics tests", "audit",
+            "analytics job", "analytics host", "analytics steps", "analytics tests",
+            "analytics snapshot", "analytics fleet", "audit",
             "hooks list", "hooks set", "hooks remove", "hooks test", "vm copy-file"
         ].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
@@ -675,6 +680,7 @@ private enum CLIBinaryHarnessCatalog {
         "events", "logs export", "history import", "allocation check", "allocation apply",
         "tasks", "tasks status",
         "analytics job", "analytics host", "analytics steps", "analytics tests",
+        "analytics snapshot", "analytics fleet",
         "audit",
         "hooks list", "hooks set", "hooks remove", "hooks test"
     ]
