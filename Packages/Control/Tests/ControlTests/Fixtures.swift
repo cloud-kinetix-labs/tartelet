@@ -293,15 +293,20 @@ enum TestPreferenceJanitor {
             """
             parent=\(parent)
             while kill -0 "$parent" 2>/dev/null; do sleep 0.2; done
-            sleep 2
             sweep() {
               while IFS= read -r suite; do
                 [ -n "$suite" ] || continue
                 rm -f "$HOME/Library/Preferences/$suite.plist"
               done < '\(list.path)'
             }
+            # cfprefsd has rewritten a suite about 6s after the test process exited.
+            sleep 2
             sweep
             sleep 3
+            sweep
+            sleep 5
+            sweep
+            sleep 5
             sweep
             rm -f '\(list.path)'
             """
