@@ -52,15 +52,24 @@ extension FleetEvidence {
                     + "and \(troughs.count) sit below \(Int(rules.troughUtilization))% busy; a shift needs both."
             )
         }
-        let peakRows = peaks.flatMap { byHour[$0] ?? [] }
-        var byWorkflow: [WorkflowKey: [FleetJob]] = [:]
-        for row in peakRows {
-            byWorkflow[WorkflowKey(repository: row.job.repository, workflow: row.job.workflow ?? ""), default: []].append(row)
+        // A workflow counts only in the busy hours where it ran and its own jobs queued; the advice names those hours alone.
+        var byWorkflow: [WorkflowKey: [Int: [FleetJob]]] = [:]
+        for hour in peaks {
+            for row in byHour[hour] ?? [] {
+                byWorkflow[WorkflowKey(repository: row.job.repository, workflow: row.job.workflow ?? ""), default: [:]][hour, default: []].append(row)
+            }
         }
-        guard let (key, moved) = byWorkflow.max(by: { ($0.value.count, $1.key) < ($1.value.count, $0.key) }),
-              moved.count >= rules.peakHourJobs else {
-            return .noFinding("Busy hours exist, but no single workflow runs \(rules.peakHourJobs) or more of their jobs.")
+        let queued = byWorkflow.mapValues { hours in
+            hours.filter { (rules.p90($0.value.compactMap(\.job.queueWaitSeconds)) ?? 0) >= rules.queueBusySeconds }
         }
+        guard let (key, chosen) = queued.max(by: { left, right in
+            (left.value.values.joined().count, right.key) < (right.value.values.joined().count, left.key)
+        }), chosen.values.joined().count >= rules.peakHourJobs else {
+            return .noFinding("Busy hours exist, but no single workflow queues \(rules.peakHourJobs) or more jobs in them.")
+        }
+        let hours = chosen.keys.sorted()
+        let moved = Array(chosen.values.joined())
+        let peakRows = hours.flatMap { byHour[$0] ?? [] }
         let targets = troughs.sorted { ($0.1, $0.0) < ($1.1, $1.0) }.prefix(4).map(\.0).sorted()
         let peakP90 = rules.p90(peakRows.compactMap(\.job.queueWaitSeconds)) ?? 0
         let troughBusy = targets.compactMap(utilization).reduce(0, +) / Double(targets.count)
@@ -69,10 +78,10 @@ extension FleetEvidence {
         return .found([DiagnosisRecommendation(
             kind: .timeOfDayShift,
             target: DiagnosisTarget(
-                host: filter, repository: key.repository, workflow: key.workflow.isEmpty ? nil : key.workflow, hours: peaks
+                host: filter, repository: key.repository, workflow: key.workflow.isEmpty ? nil : key.workflow, hours: hours
             ),
             summary: "\(workflow) in \(key.repository) runs \(moved.count) of the \(peakRows.count) jobs started at "
-                + "\(Self.clock(peaks)) UTC, when jobs wait \(Int(peakP90.rounded())) s at p90. If it runs on a schedule, move it to "
+                + "\(Self.clock(hours)) UTC, when jobs wait \(Int(peakP90.rounded())) s at p90. If it runs on a schedule, move it to "
                 + "\(Self.clock(targets)) UTC, when hosts average \(Int(troughBusy.rounded()))% busy.",
             evidence: [
                 DiagnosisEvidence(metric: "jobs", value: Double(rows.count)),
@@ -91,9 +100,9 @@ extension FleetEvidence {
                 estimated: rules.round(peakP90 * remaining, places: 1)
             ),
             utilization: nil,
-            savedSeconds: rules.round(moved.compactMap(\.job.queueWaitSeconds).reduce(0, +), places: 1),
+            savedSeconds: rules.round(moved.compactMap(\.job.queueWaitSeconds).map { max(0, $0) }.reduce(0, +), places: 1),
             changes: [DiagnosisChange(
-                name: "hoursUTC", from: .text(peaks.map(String.init).joined(separator: ",")),
+                name: "hoursUTC", from: .text(hours.map(String.init).joined(separator: ",")),
                 to: .text(targets.map(String.init).joined(separator: ","))
             )],
             apply: DiagnosisApply(route: .workflowPR, host: nil, keys: [], command: nil)

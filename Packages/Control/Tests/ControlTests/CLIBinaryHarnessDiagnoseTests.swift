@@ -7,90 +7,7 @@ import XCTest
 
 /// `analytics diagnose` through the shipped `tartelet` binary, over stores seeded in a temporary folder.
 @MainActor
-final class CLIBinaryHarnessDiagnoseTests: XCTestCase {
-    private static let types = [
-        "vmRightSize", "poolRebalance", "timeOfDayShift", "redundantCI", "selectiveTests", "cacheKey", "preinstalledTemplate"
-    ]
-    private var served: [HookServe] = []
-    private var folders: [URL] = []
-
-    override func tearDown() async throws {
-        for serve in served {
-            serve.server.stop()
-            unlink(serve.socket)
-        }
-        served = []
-        for folder in folders {
-            try? FileManager.default.removeItem(at: folder)
-        }
-        folders = []
-        try await super.tearDown()
-    }
-
-    private func folder() -> URL {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "diagnose-\(UUID().uuidString)")
-        folders.append(folder)
-        return folder
-    }
-
-    /// Serves the stores in `folder` without starting telemetry, so nothing but a command can write there.
-    private func serve(_ folder: URL) async throws -> HookServe {
-        let binary = try CLIBinaryHarness.requireBinary()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let world = World(historyDirectory: folder)
-        world.configurePoolsReady()
-        let socket = "/tmp/tt-dg-\(UUID().uuidString.prefix(8)).sock"
-        let server = ControlServer(
-            socketPath: socket, logger: SilentLogger(),
-            stream: { request, write in await world.service.stream(request, write: write) },
-            handle: { request in await world.service.handle(request) }
-        )
-        XCTAssertEqual(server.start(), .listening)
-        let serve = HookServe(world: world, server: server, harness: CLIBinaryHarness(binary: binary, socketPath: socket), socket: socket)
-        served.append(serve)
-        return serve
-    }
-
-    private func diagnose(
-        _ serve: HookServe, _ extra: [String] = [], home: URL? = nil, file: StaticString = #filePath, line: UInt = #line
-    ) async throws -> CLIBinaryHarness.Reply {
-        var environment: [String: String] = [:]
-        if let home {
-            environment["HOME"] = home.path
-        }
-        let reply = try await serve.harness.run(["analytics", "diagnose"] + extra, environment: environment)
-        CLIEnvelope.assertValid(reply, file: file, line: line)
-        let command = try await diagnoseSchema(serve)
-        let key = reply.ok ? "result" : "error"
-        let schema = try XCTUnwrap(command["\(key)Schema"] as? [String: Any], file: file, line: line)
-        let body: Any = reply.json[key] ?? NSNull()
-        ControlJSONSchemaCheck.assertValid(body, schema: schema, file: file, line: line)
-        return reply
-    }
-
-    private func diagnoseSchema(_ serve: HookServe) async throws -> [String: Any] {
-        let schema = try await serve.harness.run(["schema"])
-        let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
-        return try XCTUnwrap(commands.first { ($0["words"] as? [String]) == ["analytics", "diagnose"] })
-    }
-
-    private func recommendations(_ reply: CLIBinaryHarness.Reply) -> [[String: Any]] {
-        reply.result["recommendations"] as? [[String: Any]] ?? []
-    }
-
-    private func coverage(_ reply: CLIBinaryHarness.Reply) -> [String: [String: Any]] {
-        let rows = reply.result["coverage"] as? [[String: Any]] ?? []
-        return Dictionary(uniqueKeysWithValues: rows.compactMap { row in (row["type"] as? String).map { ($0, row) } })
-    }
-
-    private func first(_ reply: CLIBinaryHarness.Reply, type: String) throws -> [String: Any] {
-        try XCTUnwrap(recommendations(reply).first { $0["type"] as? String == type }, "no \(type) in \(reply.stdoutText)")
-    }
-
-    private func number(_ value: Any?) -> Double? {
-        (value as? NSNumber)?.doubleValue
-    }
-
+final class CLIBinaryHarnessDiagnoseTests: DiagnoseHarnessTestCase {
     func testRichFleetGivesRankedRecommendationsOfEveryKindWithEvidenceEstimatesAndApplyRoutes() async throws {
         let folder = folder()
         try await DiagnoseScenarios.rich(folder)
@@ -140,6 +57,8 @@ final class CLIBinaryHarnessDiagnoseTests: XCTestCase {
         XCTAssertEqual(mix["route"] as? String, "allocation apply")
         XCTAssertEqual(mix["host"] as? String, "local")
         XCTAssertEqual(mix["command"] as? String, "tartelet allocation apply")
+        XCTAssertTrue(byPool["macOS"]?["estimatedQueueWaitChange"] is NSNull, "allocation apply picks the counts, so no estimate")
+        XCTAssertTrue(byPool["macOS"]?["estimatedSavedSeconds"] is NSNull)
         let spread = try XCTUnwrap(byPool["linux"]?["apply"] as? [String: Any])
         XCTAssertEqual(spread["route"] as? String, "settings set")
         XCTAssertEqual(spread["host"] as? String, "fleet-studio")
@@ -151,7 +70,8 @@ final class CLIBinaryHarnessDiagnoseTests: XCTestCase {
 
         let shift = try first(reply, type: "timeOfDayShift")
         XCTAssertEqual((shift["target"] as? [String: Any])?["workflow"] as? String, "Nightly")
-        XCTAssertEqual((shift["target"] as? [String: Any])?["hours"] as? [Int], [14, 15])
+        XCTAssertEqual((shift["target"] as? [String: Any])?["hours"] as? [Int], [14], "only hours the workflow ran and queued in")
+        XCTAssertEqual((shift["changes"] as? [[String: Any]])?.first?["from"] as? String, "14")
         XCTAssertEqual((shift["changes"] as? [[String: Any]])?.first?["to"] as? String, "2,3,4")
         XCTAssertEqual((shift["apply"] as? [String: Any])?["route"] as? String, "workflow PR")
 
@@ -321,16 +241,5 @@ final class CLIBinaryHarnessDiagnoseTests: XCTestCase {
         XCTAssertEqual(badSince.code, "invalidSince")
         let again = try await diagnose(serve, ["--since", "soon"])
         XCTAssertEqual(again.stdout, badSince.stdout)
-    }
-
-    private func tree(_ root: URL) throws -> [String: Data] {
-        var files: [String: Data] = [:]
-        let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])
-        while let url = walker?.nextObject() as? URL {
-            if (try url.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true {
-                files[url.path.replacingOccurrences(of: root.path, with: "")] = try Data(contentsOf: url)
-            }
-        }
-        return files
     }
 }

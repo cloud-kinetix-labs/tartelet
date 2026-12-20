@@ -6,7 +6,15 @@ import VirtualMachineDomain
 public protocol JobHistoryStore: Sendable {
     /// Nil when nothing has been saved yet.
     func load() async throws -> JobHistoryLedger?
+    /// What is saved, without changing the file: nothing expires, nothing is written, and an unreadable file stays put.
+    func read() async throws -> JobHistoryLedger?
     func save(_ ledger: JobHistoryLedger) async throws
+}
+
+public extension JobHistoryStore {
+    func read() async throws -> JobHistoryLedger? {
+        try await load()
+    }
 }
 
 /// The app's job history: records fleet lifecycle events as they happen and imports GitHub jobs
@@ -137,6 +145,15 @@ public final class JobHistory {
         return matches
             .filter { TelemetryLedger.covers($0, at: date) }
             .max { ($0.startedAt ?? .distantPast) < ($1.startedAt ?? .distantPast) }
+    }
+
+    /// Imported jobs without loading: the ledger in memory once loaded, else the saved file read without expiring,
+    /// saving or moving it. Callers that must change nothing read this instead of calling `load()`.
+    public func savedJobs() async -> [JobRecord] {
+        if isLoaded {
+            return ledger.jobs
+        }
+        return (try? await store.read())?.jobs ?? []
     }
 
     public func refreshReport() {

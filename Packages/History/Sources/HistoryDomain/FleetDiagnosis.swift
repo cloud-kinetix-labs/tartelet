@@ -183,8 +183,9 @@ public enum FleetDiagnosis {
                 coverage.append(DiagnosisCoverage(kind: kind, status: .withheld(reason), detail: detail))
             }
         }
+        let localUsed = input.host == nil || input.host == FleetLedger.thisMac
         let dates = fleet.jobs.flatMap { [$0.job.createdAt, $0.job.completedAt].compactMap { $0 } }
-            + local.jobs.flatMap { [$0.createdAt, $0.completedAt].compactMap { $0 } }
+            + (localUsed ? local.jobs : []).flatMap { [$0.createdAt, $0.completedAt].compactMap { $0 } }
         return Diagnosis(
             from: dates.min(), to: dates.max(), hosts: fleet.hosts,
             recommendations: ranked(recommendations), coverage: coverage
@@ -254,6 +255,7 @@ enum DiagnosisRules {
     static let minimumDays = 3
     static let minimumReports = 10
     static let minimumDuplicatePairs = 3
+    static let minimumMatchedJobs = 5
 
     static let cpuBusy = 0.9
     static let cpuIdle = 0.4
@@ -261,7 +263,6 @@ enum DiagnosisRules {
     static let memoryBusy = 0.9
     static let memoryIdle = 0.5
     static let memoryHeadroom = 1.3
-    static let memoryPressureShare = 0.1
     static let minimumVCPUs = 2
     static let minimumMemory: UInt64 = 4 << 30
     static let shrinkMemoryFrom: UInt64 = 8 << 30
@@ -277,7 +278,6 @@ enum DiagnosisRules {
     static let cacheHitRate = 0.8
     static let slowRestoreSeconds = 30.0
 
-    static let memoryPressureCap = 0.5
     static let timeOfDayCap = 0.6
     static let selectiveCap = 0.7
     static let redundantCap = 0.6
@@ -291,7 +291,7 @@ enum DiagnosisRules {
 
     static func round(_ value: Double, places: Int = 3) -> Double {
         let scale = pow(10, Double(places))
-        return (value * scale).rounded() / scale
+        return (value * scale).rounded() / scale + 0
     }
 
     static func p50(_ values: [Double]) -> Double? {

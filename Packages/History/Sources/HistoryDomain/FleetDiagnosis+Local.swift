@@ -69,9 +69,13 @@ extension LocalEvidence {
         guard jobs.count >= rules.minimumGroupJobs else {
             return .withheld(.tooFewJobs, "\(jobs.count) jobs in the window; duplicate-run detection needs \(rules.minimumGroupJobs).")
         }
+        // A run a concurrency group cancelled, a skipped job, or an unnamed one is no evidence of a duplicate.
         var groups: [JobKey: [JobRecord]] = [:]
-        for job in jobs {
-            groups[JobKey(repository: job.repository, workflow: job.workflow ?? "", name: job.name ?? ""), default: []].append(job)
+        for job in jobs where job.status == .completed && !["cancelled", "skipped"].contains(job.conclusion ?? "") {
+            guard let name = job.name, !name.isEmpty else {
+                continue
+            }
+            groups[JobKey(repository: job.repository, workflow: job.workflow ?? "", name: name), default: []].append(job)
         }
         let found = groups.keys.sorted().compactMap { key -> DiagnosisRecommendation? in
             let runs = (groups[key] ?? []).sorted { ($0.createdAt, $0.jobID) < ($1.createdAt, $1.jobID) }
@@ -80,17 +84,17 @@ extension LocalEvidence {
             for (earlier, later) in zip(runs, runs.dropFirst())
                 where later.runID != earlier.runID && later.createdAt.timeIntervalSince(earlier.createdAt) <= rules.duplicateGapSeconds {
                 pairs += 1
-                seconds += later.occupiedSeconds ?? 0
+                seconds += max(0, later.occupiedSeconds ?? 0)
             }
             guard pairs >= rules.minimumDuplicatePairs else {
                 return nil
             }
-            let name = key.name.isEmpty ? "A job" : key.name
+            let name = key.name
             let workflow = key.workflow.isEmpty ? "an unnamed workflow" : key.workflow
             return DiagnosisRecommendation(
                 kind: .redundantCI,
                 target: DiagnosisTarget(
-                    repository: key.repository, workflow: key.workflow.isEmpty ? nil : key.workflow, jobName: key.name.isEmpty ? nil : key.name
+                    repository: key.repository, workflow: key.workflow.isEmpty ? nil : key.workflow, jobName: key.name
                 ),
                 summary: "\(name) in \(workflow) of \(key.repository) started again from a different workflow run within "
                     + "\(Int(rules.duplicateGapSeconds)) s, \(pairs) times. If both runs test the same commit (history keeps no commit, "
@@ -123,9 +127,9 @@ extension LocalEvidence {
         guard !jobs.isEmpty else {
             return noHistory
         }
-        let tested = jobs.filter { $0.tests != nil }
+        let tested = jobs.filter { ($0.tests?.total ?? 0) > 0 }
         guard !tested.isEmpty else {
-            return .withheld(.noTestData, "No job in the window uploaded a JUnit test report.")
+            return .withheld(.noTestData, "No job in the window uploaded a JUnit report with at least one test.")
         }
         let adopted = Set(selective.map(\.repository))
         let byRepository = Dictionary(grouping: tested, by: \.repository)
@@ -224,6 +228,7 @@ extension LocalEvidence {
             return thinCache
         }
         let pools = Dictionary(allJobs.map { (JobMatch(repository: $0.repository, jobID: $0.jobID), $0.pool) }) { first, _ in first }
+        var unattributed = 0
         let found = groups.keys.sorted().compactMap { key -> DiagnosisRecommendation? in
             let reports = groups[key] ?? []
             let hits = reports.filter { $0.result == .hit }
@@ -232,8 +237,11 @@ extension LocalEvidence {
             let persistent = Double(reports.filter(\.persistent).count) / Double(reports.count)
             let matched = reports.compactMap { pools[JobMatch(repository: $0.repository, jobID: $0.jobID)].flatMap { $0 } }
             let counted = Dictionary(grouping: matched, by: \.rawValue).mapValues(\.count)
-            guard rate >= rules.cacheHitRate, restore >= rules.slowRestoreSeconds, persistent < 0.5,
-                  let pool = counted.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key else {
+            guard rate >= rules.cacheHitRate, restore >= rules.slowRestoreSeconds, persistent < 0.5 else {
+                return nil
+            }
+            guard matched.count >= rules.minimumMatchedJobs, let pool = counted.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key else {
+                unattributed += 1
                 return nil
             }
             let restored = hits.map(\.restoreSeconds).reduce(0, +)
@@ -259,6 +267,13 @@ extension LocalEvidence {
                 apply: DiagnosisApply(
                     route: .settingsSet, host: FleetLedger.thisMac, keys: [settingsKey], command: "tartelet settings set \(settingsKey) TEMPLATE"
                 )
+            )
+        }
+        if found.isEmpty, unattributed > 0 {
+            return .withheld(
+                .noJobHistory,
+                "\(unattributed) cache key\(unattributed == 1 ? "" : "s") would qualify, but fewer than \(rules.minimumMatchedJobs) of their jobs are in "
+                    + "this Mac's job history, so the pool to preinstall into is unknown. `tartelet history import` reads them."
             )
         }
         return found.isEmpty ? .noFinding("No cache key both hits 80% of the time and takes 30 s or more to restore.") : .found(found)

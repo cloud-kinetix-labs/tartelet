@@ -2,8 +2,8 @@ import ControlProtocol
 import Foundation
 import HistoryDomain
 
-/// `analytics diagnose`: advice from data already stored. It loads stores and never saves one, expires nothing,
-/// drains no hook inbox and asks no other Mac.
+/// `analytics diagnose`: advice from data already stored. It reads stores without loading them, so it saves, expires
+/// and moves nothing, drains no hook inbox and asks no other Mac.
 extension AnalyticsCommands {
     func diagnose(_ invocation: ControlInvocation) async -> Data {
         let since = invocation.strings["--since"]?.first ?? ControlCommands.diagnoseDefaultSince
@@ -12,12 +12,9 @@ extension AnalyticsCommands {
                 .usage, code: "invalidSince", message: "--since needs a duration such as 30s, 5m, 1h or 7d.", app: app
             )
         }
-        await history.load()
-        await hooks.load()
-        await fleet.load()
-        let ledger = fleet.snapshot()
+        let (ledger, storageProblem) = await fleet.savedLedger()
         let host = invocation.strings["--host"]?.first
-        if let host, host != FleetLedger.thisMac, ledger.hosts[host] == nil {
+        if let host, host != FleetLedger.thisMac, ledger.hosts[host] == nil, storageProblem == nil {
             let names = ([FleetLedger.thisMac] + ledger.hosts.keys.filter { $0 != FleetLedger.thisMac }.sorted()).joined(separator: ", ")
             return ControlJSON.failure(
                 .usage, code: "unknownHost",
@@ -26,13 +23,17 @@ extension AnalyticsCommands {
             )
         }
         let now = Date()
+        let reports = await hooks.savedReports()
+        // Stores drop records older than their retention when the app loads them; a window inside it reads the same
+        // records whether or not that has happened yet.
+        let window = min(duration, JobHistoryLedger.window)
         let diagnosis = FleetDiagnosis.diagnose(DiagnosisInput(
-            ledger: ledger, storageProblem: fleet.storageProblem, localJobs: history.recordedJobs,
-            cache: hooks.stored.cache, selective: hooks.stored.selective,
-            since: now.addingTimeInterval(-duration), host: host, now: now
+            ledger: ledger, storageProblem: storageProblem, localJobs: await history.savedJobs(),
+            cache: reports.cache, selective: reports.selective,
+            since: now.addingTimeInterval(-window), host: host, now: now
         ))
         return ControlJSON.line(ControlReply(
-            app: app, result: DiagnoseProjection(diagnosis, since: since, host: host, storageProblem: fleet.storageProblem)
+            app: app, result: DiagnoseProjection(diagnosis, since: since, host: host, storageProblem: storageProblem)
         ))
     }
 }

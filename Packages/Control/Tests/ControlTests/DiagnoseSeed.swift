@@ -24,7 +24,7 @@ enum DiagnoseSeed {
         var id: Int
         var repository = app
         var workflow: String
-        var name: String
+        var name: String?
         var pool: RunnerPool
         var created: Date
         var queue: Double
@@ -35,12 +35,15 @@ enum DiagnoseSeed {
         var peakMemory: UInt64?
         var runID: Int?
         var tests: JobTestRecord?
+        var conclusion = "success"
+        /// Every sample reports critical host memory pressure.
+        var pressure = false
     }
 
     static func record(_ job: Job, host: String = "Example Mac") -> JobRecord {
         JobRecord(
             repository: job.repository, jobID: job.id, runID: job.runID ?? job.id, runAttempt: 1, workflow: job.workflow,
-            pool: job.pool, ranHere: true, status: .completed, conclusion: "success", createdAt: job.created,
+            pool: job.pool, ranHere: true, status: .completed, conclusion: job.conclusion, createdAt: job.created,
             startedAt: job.created.addingTimeInterval(job.queue),
             completedAt: job.created.addingTimeInterval(job.queue + job.duration),
             runnerName: "\(job.pool.rawValue)-runner", name: job.name, labels: ["tartelet"], tests: job.tests
@@ -53,7 +56,8 @@ enum DiagnoseSeed {
         let samples = job.cpu.enumerated().map { index, cpu in
             JobTelemetrySample(
                 date: start.addingTimeInterval(Double(index) * 5), host: host, pool: job.pool, runner: record.runnerName ?? "",
-                jobID: job.id, cpuPercent: cpu, memoryUsedBytes: job.peakMemory, vcpus: job.vcpus, memoryBytes: job.memory
+                jobID: job.id, cpuPercent: cpu, memoryUsedBytes: job.peakMemory, outOfMemory: job.pressure, vcpus: job.vcpus,
+                memoryBytes: job.memory
             )
         }
         return SnapshotJob(record, samples: samples, host: host)

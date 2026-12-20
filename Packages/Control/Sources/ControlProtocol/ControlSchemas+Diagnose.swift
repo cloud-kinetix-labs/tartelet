@@ -42,7 +42,7 @@ extension ControlSchemas {
             "estimatedUtilizationChange": diagnosisEstimate,
             "estimatedSavedSeconds": nullableNumber,
             "changes": .array(.object(
-                ["name": .string(), "from": diagnosisValue, "to": diagnosisValue],
+                ["name": .string(), "from": diagnosisValue, "to": ControlJSONSchema(type: .union(["number", "string"]))],
                 required: ["name", "from", "to"]
             )),
             "apply": .object(

@@ -4,7 +4,15 @@ import Observation
 public protocol HookTelemetryStore: Sendable {
     /// Nil when nothing has been saved yet.
     func load() async throws -> HookTelemetryLedger?
+    /// What is saved, without changing the file: nothing expires, nothing is written, and an unreadable file stays put.
+    func read() async throws -> HookTelemetryLedger?
     func save(_ ledger: HookTelemetryLedger) async throws
+}
+
+public extension HookTelemetryStore {
+    func read() async throws -> HookTelemetryLedger? {
+        try await load()
+    }
 }
 
 /// Cache and selective-execution hook reports kept beside job history for 28 days.
@@ -88,6 +96,15 @@ public final class HookTelemetry {
 
     public var stored: HookTelemetryLedger {
         ledger
+    }
+
+    /// Stored reports without loading: the ledger in memory once loaded, else the saved file read without expiring,
+    /// saving or moving it.
+    public func savedReports() async -> HookTelemetryLedger {
+        if isLoaded {
+            return ledger
+        }
+        return (try? await store.read()) ?? HookTelemetryLedger()
     }
 
     public func load() async {

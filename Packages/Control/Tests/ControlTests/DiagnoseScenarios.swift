@@ -22,8 +22,8 @@ enum DiagnoseScenarios {
         let macQueue = (0 ..< 15).map { index in
             Job(id: 2_000 + index, workflow: "CI", name: "ui-tests", pool: .macOS, created: seed.at(day: 1 + index % 5, hour: 15, minute: index), queue: 300)
         }
-        let linuxQuiet = (0 ..< 5).map { index in
-            Job(id: 2_100 + index, workflow: "CI", name: "lint", pool: .linux, created: seed.at(day: 1 + index, hour: 11), queue: 2)
+        let linuxQuiet = (0 ..< 10).map { index in
+            Job(id: 2_100 + index, workflow: "CI", name: "lint", pool: .linux, created: seed.at(day: 1 + index % 5, hour: 11, minute: index), queue: 2)
         }
         let nightly = (0 ..< 25).map { index in
             Job(

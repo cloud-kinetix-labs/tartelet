@@ -32,6 +32,19 @@ public final class FleetRepository {
         ledger
     }
 
+    /// The fleet store without loading it: the ledger in memory once loaded, else the saved file read without moving
+    /// an unreadable one aside. The problem says why it could not be read.
+    public func savedLedger() async -> (ledger: FleetLedger, problem: String?) {
+        if isLoaded {
+            return (ledger, storageProblem)
+        }
+        do {
+            return (try await store.read() ?? FleetLedger(), nil)
+        } catch {
+            return (FleetLedger(), "Saved fleet snapshots could not be read: \(error.localizedDescription)")
+        }
+    }
+
     public func importSnapshot(_ snapshot: AnalyticsSnapshot, named name: String) async {
         await apply { ledger, now in
             ledger.importSnapshot(snapshot, named: name, reachable: true, now: now)

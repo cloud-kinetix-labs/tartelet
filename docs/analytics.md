@@ -90,7 +90,7 @@ The app reads the file, not the `tartelet` command, so `TARTELET_HOSTS_FILE` ove
 
 ## Diagnose
 
-`tartelet analytics diagnose [--since D] [--host H]` returns ranked recommendations as JSON. It is advisory: it reads the stored fleet store, this Mac's job history and its hook reports, and changes nothing. It contacts no Mac and imports nothing, so run `analytics fleet` first for fresh fleet data. It does not drain the hook inbox or expire old reports. `--since` defaults to `28d`, the retention window.
+`tartelet analytics diagnose [--since D] [--host H]` returns ranked recommendations as JSON. It is advisory: it reads the stored fleet store, this Mac's job history and its hook reports, and changes nothing. It contacts no Mac and imports nothing, so run `analytics fleet` first for fresh fleet data. It reads the stores without loading them, so it saves nothing, expires nothing, leaves an unreadable store where it is, and does not drain the hook inbox. `--since` defaults to `28d`, the retention window, and a longer window is cut to it.
 
 Each recommendation has:
 
@@ -106,13 +106,13 @@ Recommendations are ranked by confidence, then by estimated seconds saved, then 
 
 | Type | Reads | Recommends when | Route |
 |---|---|---|---|
-| `vmRightSize` | fleet store | A host, pool and VM size with 10 or more jobs peaks (p90 of each job's p95 CPU) at 40% or less of its vCPUs, or 90% or more; or the VM process peaks at 50% or less of RAM of 8 GiB or more, or 90% or more, or the host reported memory pressure during 10% of its jobs. Shrinking targets 70% CPU and 1.3× the largest memory peak; growing adds half again. Memory-pressure advice is capped at 0.5 confidence, because pressure is the host's, not the VM's. | `settings set <pool>.template` |
-| `poolRebalance` | fleet store | A pool with 20 or more jobs waits 120 s or more at p90. A host below that pool's VM limit whose other pool has jobs waiting 10 s or less at p90 gets `allocation apply`, which picks the counts itself; otherwise the least busy fresh host averaging 40% or less, with that pool's template and room under its VM limit, gets one more VM. A pool with no recorded jobs is not taken as quiet. Queue wait and pool busy time are estimated to scale with pool size. | `allocation apply`, or `settings set <pool>.count` |
-| `timeOfDayShift` | fleet store | Three or more days of hourly readings and 30 or more jobs; an hour with 5 or more jobs waiting 120 s or more at p90, and hours below 30% busy with quiet queues. Names the workflow with the most jobs in the busy hours. Capped at 0.6, because whether it runs on a schedule is not known. | workflow PR |
-| `redundantCI` | job history | The same job of the same workflow starts again from a different run within 120 s, 3 or more times. Capped at 0.6, because history keeps no commit, so two quick pushes look the same as a duplicate trigger. | workflow PR |
-| `selectiveTests` | job history, hook reports | A repository with 10 or more jobs with JUnit reports passes every test in 90% or more of them and sends no selective-execution reports. Capped at 0.7. | workflow PR |
+| `vmRightSize` | fleet store | A host, pool and VM size with 10 or more jobs peaks (p90 of each job's p95 CPU) at 40% or less of its vCPUs, or 90% or more; or, where 10 or more of those jobs read the VM's memory, the VM process peaks at 50% or less of RAM of 8 GiB or more, or 90% or more. Shrinking targets 70% CPU and 1.3× the largest memory peak; growing adds half again. Host memory pressure is reported as evidence but never grows a VM, because a bigger VM would add to it. | `settings set <pool>.template` |
+| `poolRebalance` | fleet store | A pool with 20 or more jobs on Macs that report their pool sizes waits 120 s or more at p90. A Mac below that pool's VM limit with 10 or more of its own jobs waiting 120 s or more, and 10 or more jobs of its other pool waiting 10 s or less, gets `allocation apply`; that review picks the counts, so its estimates are null. Otherwise the least busy fresh Mac averaging 40% or less over three or more days of readings, with that pool's template and room under its VM limit, gets one more VM; queue wait and pool busy time are estimated to scale with pool size. With `--host`, only that Mac is a candidate. | `allocation apply`, or `settings set <pool>.count` |
+| `timeOfDayShift` | fleet store | Three or more days of hourly readings and 30 or more jobs; an hour with 5 or more jobs waiting 120 s or more at p90, and hours below 30% busy with quiet queues. Names the workflow with the most jobs queued in the busy hours, counting only hours where its own jobs waited 120 s or more at p90, and names those hours alone. Capped at 0.6, because whether it runs on a schedule is not known. | workflow PR |
+| `redundantCI` | job history | The same named job of the same workflow starts again from a different run within 120 s, 3 or more times, counting only completed runs that were not cancelled or skipped. Capped at 0.6, because history keeps no commit, so two quick pushes look the same as a duplicate trigger. | workflow PR |
+| `selectiveTests` | job history, hook reports | A repository with 10 or more jobs whose JUnit reports hold at least one test passes every test in 90% or more of them and sends no selective-execution reports. Capped at 0.7. | workflow PR |
 | `cacheKey` | hook reports | A cache key with 10 or more reports hits less than half the time. | workflow PR |
-| `preinstalledTemplate` | hook reports, job history | A cache key with 10 or more reports hits 80% or more of the time, takes 30 s or more at p50 to restore, and is not persistent. | `settings set <pool>.template` |
+| `preinstalledTemplate` | hook reports, job history | A cache key with 10 or more reports hits 80% or more of the time, takes 30 s or more at p50 to restore, and is not persistent; the pool comes from 5 or more of its jobs in this Mac's job history, and without them the type is withheld. | `settings set <pool>.template` |
 
 `coverage` lists every type once, as `recommended`, `noFinding` (enough data, nothing past a threshold), or `withheld` with a reason:
 
@@ -124,8 +124,8 @@ Recommendations are ranked by confidence, then by estimated seconds saved, then 
 | `noVMSpec` | No job in the window has CPU samples with its VM's vCPU count and RAM. |
 | `noPoolCounts` | No fresh snapshot carries its pool sizes. |
 | `tooFewJobs`, `tooFewDays`, `tooFewReports` | Below the type's minimum. |
-| `noJobHistory` | No imported job falls in the window. |
-| `noTestData` | No job in the window uploaded a JUnit report. |
+| `noJobHistory` | No imported job falls in the window, or too few to name the pool of a cache that would qualify for a template. |
+| `noTestData` | No job in the window uploaded a JUnit report with at least one test. |
 | `noHookData` | No cache hook report falls in the window. |
 | `localDataOnly` | `--host` names another Mac; job history and hook reports are kept per Mac. |
 

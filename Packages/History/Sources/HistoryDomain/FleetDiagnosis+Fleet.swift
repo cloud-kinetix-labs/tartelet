@@ -42,7 +42,9 @@ struct FleetEvidence {
         var hours: [String: [SnapshotHostHour]] = [:]
         var pools: [String: [SnapshotPool]] = [:]
         let firstHour = FleetCalendar.hourStart(input.since)
-        for host in fresh {
+        var macs = Set<String>()
+        // Two fleet names can reach the same Mac; count its hours and VMs once, under the first name.
+        for host in fresh where host.snapshot?.hostID.map({ macs.insert($0).inserted }) ?? true {
             for job in host.snapshot?.jobs ?? [] where job.createdAt >= input.since && seen.insert(job.identity).inserted {
                 collected.append(FleetJob(host: host.name, job: job))
             }
@@ -89,9 +91,14 @@ struct FleetEvidence {
         pools[host]?.first { $0.pool == pool }
     }
 
+    /// Mean hourly utilization, only when readings span enough days to call the host idle.
     func meanUtilization(_ host: String) -> Double? {
-        let values = (hours[host] ?? []).compactMap(\.utilization)
-        return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+        let readings = (hours[host] ?? []).filter { $0.utilization != nil }
+        guard Set(readings.map { FleetCalendar.utc.startOfDay(for: $0.hourStart) }).count >= DiagnosisRules.minimumDays else {
+            return nil
+        }
+        let values = readings.compactMap(\.utilization)
+        return values.reduce(0, +) / Double(values.count)
     }
 }
 
@@ -128,7 +135,8 @@ extension FleetEvidence {
         if found.isEmpty {
             return .noFinding(
                 "\(eligible.count) VM size\(eligible.count == 1 ? "" : "s") checked: CPU peaks stay between 40% and 90% of the vCPUs, "
-                    + "and memory between 50% and 90% of RAM without host memory pressure."
+                    + "and memory, where \(DiagnosisRules.minimumGroupJobs) or more jobs read it, between 50% and 90% of RAM. "
+                    + "Host memory pressure alone never grows a VM."
             )
         }
         return .found(found)
@@ -142,9 +150,9 @@ extension FleetEvidence {
             return nil
         }
         let memoryShares = rows.compactMap { $0.peakMemoryBytes.map { Double($0) / Double(key.memoryBytes) } }
-        let memoryPeak = rules.p90(memoryShares)
+        // Memory advice needs as many VM readings as CPU advice needs jobs.
+        let memoryPeak = memoryShares.count >= rules.minimumGroupJobs ? rules.p90(memoryShares) : nil
         let pressureJobs = rows.filter { ($0.memoryPressureSamples ?? 0) > 0 }.count
-        let pressureShare = Double(pressureJobs) / Double(rows.count)
 
         var vcpus = key.vcpus
         var memory = key.memoryBytes
@@ -165,15 +173,15 @@ extension FleetEvidence {
                 reasons.append(cpuText)
             }
         }
-        if (memoryPeak ?? 0) >= rules.memoryBusy || pressureShare >= rules.memoryPressureShare {
+        // Host memory pressure is the Mac's, not the VM's: a bigger VM would make it worse, so it is evidence, never a reason to grow.
+        if let memoryPeak, memoryPeak >= rules.memoryBusy {
             memory = rules.roundUpGiB(Double(key.memoryBytes) * 1.5)
-            let strength = max(((memoryPeak ?? 0) - rules.memoryBusy) / 0.1, pressureShare)
             confidences.append(rules.confidence(
-                samples: rows.count, minimum: rules.minimumGroupJobs, strength: strength, cap: rules.memoryPressureCap
+                samples: memoryShares.count, minimum: rules.minimumGroupJobs, strength: (memoryPeak - rules.memoryBusy) / 0.1
             ))
-            var memoryText = "the host was under memory pressure during \(pressureJobs) of \(rows.count) jobs"
-            if let memoryPeak {
-                memoryText = "the VM process reaches \(Int((memoryPeak * 100).rounded()))% of \(rules.gib(key.memoryBytes)), and " + memoryText
+            var memoryText = "the VM process reaches \(Int((memoryPeak * 100).rounded()))% of \(rules.gib(key.memoryBytes))"
+            if pressureJobs > 0 {
+                memoryText += ", and the host was under memory pressure during \(pressureJobs) of \(rows.count) jobs"
             }
             reasons.append(memoryText)
         } else if let memoryPeak, memoryPeak <= rules.memoryIdle, key.memoryBytes >= rules.shrinkMemoryFrom,
@@ -182,7 +190,7 @@ extension FleetEvidence {
             if proposed < key.memoryBytes {
                 memory = proposed
                 confidences.append(rules.confidence(
-                    samples: rows.count, minimum: rules.minimumGroupJobs, strength: (rules.memoryIdle - memoryPeak) / rules.memoryIdle
+                    samples: memoryShares.count, minimum: rules.minimumGroupJobs, strength: (rules.memoryIdle - memoryPeak) / rules.memoryIdle
                 ))
                 reasons.append("the VM process uses at most \(rules.gib(largest)) of \(rules.gib(key.memoryBytes))")
             }
@@ -243,6 +251,9 @@ extension FleetEvidence {
 
 extension FleetEvidence {
     func poolRebalance() -> DiagnosisOutcome {
+        if let filter, pools[filter] == nil {
+            return .withheld(.noPoolCounts, "\(filter)'s snapshot carries no pool sizes. Snapshots from older versions leave them out.")
+        }
         guard !pools.isEmpty else {
             return .withheld(.noPoolCounts, "No fresh snapshot carries its pool sizes. Snapshots from older versions leave them out.")
         }
@@ -250,7 +261,8 @@ extension FleetEvidence {
         var notes: [String] = []
         var thin = 0
         for pool in RunnerPool.allCases.map(\.rawValue) {
-            let rows = fleetJobs.filter { $0.job.pool == pool && $0.job.queueWaitSeconds != nil }
+            // Only Macs that report their pool sizes, so the queue and the VM count describe the same capacity.
+            let rows = fleetJobs.filter { pools[$0.host] != nil && $0.job.pool == pool && $0.job.queueWaitSeconds != nil }
             guard rows.count >= DiagnosisRules.minimumPoolJobs else {
                 thin += 1
                 notes.append("\(pool) has \(rows.count) jobs with a queue wait; needs \(DiagnosisRules.minimumPoolJobs)")
@@ -263,9 +275,7 @@ extension FleetEvidence {
                 continue
             }
             if let recommendation = rebalance(pool, rows: rows, fleetP90: fleetP90) {
-                if filter == nil || recommendation.apply.host == filter {
-                    found.append(recommendation)
-                }
+                found.append(recommendation)
             } else {
                 notes.append("\(pool) queues, but no fresh host with its template is below its VM limit and quiet enough to take one more")
             }
@@ -282,14 +292,14 @@ extension FleetEvidence {
     private func rebalance(_ pool: String, rows: [FleetJob], fleetP90: Double) -> DiagnosisRecommendation? {
         let rules = DiagnosisRules.self
         let running = pools.keys.sorted().filter { !(count(of: pool, on: $0)?.template ?? "").isEmpty }
-        let candidates = running.filter { count(of: pool, on: $0)?.canGrow == true }
+        let candidates = running.filter { count(of: pool, on: $0)?.canGrow == true && (filter == nil || $0 == filter) }
         let total = max(1, running.compactMap { count(of: pool, on: $0)?.count }.reduce(0, +))
         let created = rows.map(\.job.createdAt)
         let ended = rows.compactMap(\.job.completedAt)
         let span = max(3_600, (ended.max() ?? .distantPast).timeIntervalSince(created.min() ?? .distantPast))
-        let busy = rows.compactMap(\.job.durationSeconds).reduce(0, +) / (Double(total) * span)
+        let busy = rows.compactMap(\.job.durationSeconds).map { max(0, $0) }.reduce(0, +) / (Double(total) * span)
         let scale = Double(total) / Double(total + 1)
-        let waits = rows.compactMap(\.job.queueWaitSeconds)
+        let waits = rows.compactMap(\.job.queueWaitSeconds).map { max(0, $0) }
         let base = DiagnosisRecommendation(
             kind: .poolRebalance,
             target: DiagnosisTarget(pool: pool),
@@ -339,7 +349,7 @@ extension FleetEvidence {
         let rules = DiagnosisRules.self
         let ranked = candidates.compactMap { host -> (String, Double)? in
             let waits = jobs(on: host, pool: pool)
-            guard let p90 = rules.p90(waits), p90 >= rules.queueBusySeconds else {
+            guard waits.count >= rules.minimumGroupJobs, let p90 = rules.p90(waits), p90 >= rules.queueBusySeconds else {
                 return nil
             }
             return (host, p90)
@@ -349,7 +359,9 @@ extension FleetEvidence {
                 guard let spare = count(of: other, on: host), spare.count >= 1, let current = count(of: pool, on: host)?.count else {
                     continue
                 }
-                guard let otherP90 = rules.p90(jobs(on: host, pool: other)), otherP90 <= rules.queueQuietSeconds else {
+                let otherWaits = jobs(on: host, pool: other)
+                guard otherWaits.count >= rules.minimumGroupJobs, let otherP90 = rules.p90(otherWaits),
+                      otherP90 <= rules.queueQuietSeconds else {
                     continue
                 }
                 var next = base
@@ -360,6 +372,14 @@ extension FleetEvidence {
                     + "\(Int(otherP90.rounded())) s with \(spare.count) VM\(spare.count == 1 ? "" : "s") and \(pool) at \(current). "
                     + "Let the allocation review there rebalance the two pools; it picks the counts, so preview it with --dry-run."
                 next.changes = []
+                // The review picks the counts, so a model of one more VM would estimate a change nobody asked for.
+                next.queueWait = nil
+                next.utilization = nil
+                next.savedSeconds = nil
+                next.confidence = rules.confidence(
+                    samples: min(jobs(on: host, pool: pool).count, otherWaits.count), minimum: rules.minimumGroupJobs,
+                    strength: (hostP90 - rules.queueBusySeconds) / 480
+                )
                 next.apply = DiagnosisApply(
                     route: .allocationApply, host: host, keys: ["\(pool).count", "\(other).count"], command: "tartelet allocation apply"
                 )

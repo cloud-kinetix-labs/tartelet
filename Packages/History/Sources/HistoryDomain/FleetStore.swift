@@ -2,7 +2,15 @@ import Foundation
 
 public protocol FleetStore: Sendable {
     func load() async throws -> FleetLedger?
+    /// What is saved, without changing the file: nothing expires, nothing is written, and an unreadable file stays put.
+    func read() async throws -> FleetLedger?
     func save(_ ledger: FleetLedger) async throws
+}
+
+public extension FleetStore {
+    func read() async throws -> FleetLedger? {
+        try await load()
+    }
 }
 
 /// Snapshots imported from this Mac and every configured host. Jobs are unique by repository and job ID.
