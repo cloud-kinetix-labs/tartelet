@@ -150,6 +150,18 @@ class AutotuneHarnessTestCase: DiagnoseHarnessTestCase {
         }
     }
 
+    /// Finished macOS jobs on the runner `runner` (a template's `<template>-1` by default naming), one a minute from `start`.
+    func macJobs(from start: Date, count: Int, queue: Double, runner: String, firstID: Int) -> [GitHubWorkflowJob] {
+        (0 ..< count).map { index in
+            let created = start.addingTimeInterval(Double(index) * 60)
+            return GitHubWorkflowJob(
+                id: firstID + index, runID: firstID + index, runAttempt: 1, workflowName: "CI", status: "completed",
+                conclusion: "success", createdAt: created, startedAt: created.addingTimeInterval(queue),
+                completedAt: created.addingTimeInterval(queue + 30), labels: ["self-hosted", "macOS"], runnerName: runner
+            )
+        }
+    }
+
     /// What GitHub answers to the `history import` a holdout judgement makes.
     func gitHubHas(_ serve: HookServe, _ jobs: [GitHubWorkflowJob]) {
         serve.world.historyClient.tokenError = nil
