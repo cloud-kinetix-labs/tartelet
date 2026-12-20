@@ -63,6 +63,46 @@ final class CLIBinaryHarnessAutotuneRollbackTests: AutotuneHarnessTestCase {
     }
 
     func testATemplateChangeRollsBackOnARegression() async throws {
+        let serve = try await templateChangeThatRegressed()
+
+        let judged = try await tune(serve, ["run"])
+        let rollback = try XCTUnwrap(decisions(judged).first)
+        XCTAssertEqual(rollback["action"] as? String, "rolledBack", judged.stdoutText)
+        XCTAssertEqual(rollback["reason"] as? String, "queueWaitRegression")
+        XCTAssertEqual(evidence(rollback)["jobsBefore"], 25, "jobs on the old template's runners still count as this Mac's")
+        XCTAssertEqual(targets(rollback), [["macOS.template", "mac-small", "mac-template"]])
+        try await expect(serve, "macOS.template", "mac-template")
+    }
+
+    func testADryRunPredictsTheRefusalOfATemplateRollbackWhileThePoolRuns() async throws {
+        let serve = try await templateChangeThatRegressed()
+        let started = try await serve.harness.run(["pool", "start"])
+        XCTAssertEqual(started.exit, 0, started.stdoutText)
+        try await waitUntil { !serve.world.runners.running.isEmpty }
+        // A dry run judges the jobs already stored, so import them as a real run would.
+        let imported = try await serve.harness.run(["history", "import"])
+        XCTAssertEqual(imported.exit, 0, imported.stdoutText)
+
+        let dryRun = try await tune(serve, ["run", "--dry-run"])
+        let realRun = try await tune(serve, ["run"])
+        let dry = try XCTUnwrap(decisions(dryRun).first, dryRun.stdoutText)
+        let real = try XCTUnwrap(decisions(realRun).first, realRun.stdoutText)
+        XCTAssertEqual(real["action"] as? String, "skipped")
+        XCTAssertEqual(real["reason"] as? String, "refused")
+        XCTAssertEqual(dry["action"] as? String, real["action"] as? String, "a dry run keeps the action a real pass takes: \(dry)")
+        XCTAssertEqual(dry["reason"] as? String, real["reason"] as? String, "\(dry)")
+        XCTAssertEqual(targets(dry), targets(real))
+        let detail = dry["detail"] as? String ?? ""
+        XCTAssertTrue(detail.contains("macOS.template cannot change while the macOS pool is running"), detail)
+        XCTAssertTrue(detail.contains("Dry run: nothing was changed."), detail)
+        try await expect(serve, "macOS.template", "mac-small", "the refused rollback is retried once the pool stops")
+        serve.world.stopPools()
+    }
+
+    // MARK: Helpers
+
+    /// `mac-template` switched to `mac-small`, then a holdout whose queue waits are ten times the period before.
+    private func templateChangeThatRegressed() async throws -> HookServe {
         let folder = folder()
         let serve = try await serve(folder)
         try await seedOversizedMac(serve, folder: folder)
@@ -81,17 +121,8 @@ final class CLIBinaryHarnessAutotuneRollbackTests: AutotuneHarnessTestCase {
             + macJobs(from: appliedAt.addingTimeInterval(120), count: 25, queue: 600, runner: "mac-small-1", firstID: 200))
         advance(serve, by: 3_660)
         try await seedOversizedMac(serve, folder: folder)
-
-        let judged = try await tune(serve, ["run"])
-        let rollback = try XCTUnwrap(decisions(judged).first)
-        XCTAssertEqual(rollback["action"] as? String, "rolledBack", judged.stdoutText)
-        XCTAssertEqual(rollback["reason"] as? String, "queueWaitRegression")
-        XCTAssertEqual(evidence(rollback)["jobsBefore"], 25, "jobs on the old template's runners still count as this Mac's")
-        XCTAssertEqual(targets(rollback), [["macOS.template", "mac-small", "mac-template"]])
-        try await expect(serve, "macOS.template", "mac-template")
+        return serve
     }
-
-    // MARK: Helpers
 
     /// linux.count 1 with `autotune.linux.count` `limits`; the controller's first run moves it to `to`.
     private func changed(limits: String, to: String) async throws -> (HookServe, URL) {

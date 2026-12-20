@@ -22,6 +22,13 @@ class AutotuneHarnessTestCase: DiagnoseHarnessTestCase {
         Date().addingTimeInterval(serve.world.serviceClockOffset)
     }
 
+    func waitUntil(_ condition: @escaping () -> Bool) async throws {
+        for _ in 0 ..< 500 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(condition(), "timed out")
+    }
+
     func advance(_ serve: HookServe, by seconds: TimeInterval) {
         serve.world.serviceClockOffset += seconds
     }

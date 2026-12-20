@@ -256,11 +256,4 @@ final class CLIBinaryHarnessAutotuneSafetyTests: AutotuneHarnessTestCase {
         advance(serve, by: 3_660)
         try await seedLinuxQueue(serve, linuxCount: 2, folder: folder)
     }
-
-    private func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0 ..< 500 where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertTrue(condition(), "timed out")
-    }
 }
