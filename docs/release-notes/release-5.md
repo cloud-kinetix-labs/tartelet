@@ -6,7 +6,7 @@ Milestone: Release 5, issue #81. It builds on `analytics diagnose` from [Release
 
 ## What's new
 
-- **An opt-in controller (#81).** Four commands control it: `tartelet analytics autotune status`, `tartelet analytics autotune enable`, `tartelet analytics autotune disable` and `tartelet analytics autotune run [--dry-run]`. While it is on, the app runs one pass every 15 minutes, in the menu-bar app and in the headless daemon. A pass takes the highest-ranked `poolRebalance` or `vmRightSize` recommendation for this Mac that passes every check, and applies at most one change. `run` makes a pass now. `run --dry-run` reports the decisions a pass would make, whether auto-tuning is on or off, and changes, saves and records nothing. Its decisions keep the action a real pass would take (`changed`, `rolledBack`, `cancelled`), and each `detail` ends "Dry run: nothing was changed."
+- **An opt-in controller (#81).** Four commands control it: `tartelet analytics autotune status`, `tartelet analytics autotune enable`, `tartelet analytics autotune disable` and `tartelet analytics autotune run [--dry-run]`. While it is on, the app runs one pass every 15 minutes, in the menu-bar app and in the headless daemon. A pass takes the highest-ranked `poolRebalance` or `vmRightSize` recommendation for this Mac that passes every check, and applies at most one change. `run` makes a pass now. `run --dry-run` reports the decisions a pass would make, whether auto-tuning is on or off, and changes, saves and records nothing. Its decisions keep the action a real pass would take (`changed`, `rolledBack`, `cancelled`), and each `detail` ends "Dry run: nothing was changed." Where a real run would write a setting, a dry run asks `settings set --dry-run` instead, so a write a real run would have refused, such as a template rollback while that pool runs, is reported as the same `skipped` decision with reason `refused`.
 - **Guardrails you set.** The limits are settings, and a pool count or VM size without limits is never changed:
 
   | Key | Takes | Default |
@@ -71,7 +71,7 @@ tartelet audit --last 10
 
 - queue wait at p75 is worse by more than `autotune.regressionPercent`, where a wait under 60 seconds counts as 60 seconds, so a quiet pool never reads as a regression (`queueWaitRegression`);
 - or the failure rate, counting `failure`, `timed_out` and `startup_failure`, is worse by more than that percentage, where a rate under 5% counts as 5%, and at least 3 more jobs failed than the earlier rate predicts (`failureRateRegression`);
-- or 20 or more jobs finished before the change and fewer than a quarter as many finished during the holdout (`throughputDrop`), which is how a pool that stopped taking jobs shows.
+- or 20 or more jobs finished before the change, and fewer than 20 and fewer than a quarter as many finished during the holdout (`throughputDrop`), which is how a pool that stopped taking jobs shows.
 
 Otherwise, with fewer than 20 jobs on either side, the change is kept as `insufficientEvidence`. If the import fails or job history cannot be read, the change stays in its holdout and is judged on a later run (`historyUnavailable`). A rollback restores the exact value the controller changed from, even when that value was outside the limits. It leaves alone a value someone changed since (`changedSince`), and a previous value the limits allowed when the change was made but forbid now, because someone tightened them during the holdout (`outsideLimits`). A template rollback waits until its pool stops and is retried on each pass.
 
