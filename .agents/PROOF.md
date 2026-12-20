@@ -66,6 +66,12 @@ Use only these verdicts:
 
 On a cloud macOS VM (`kern.hv_support = 0`), never mark hypervisor, guest-VM, live menu-bar/Settings interaction, `NSRunningApplication` window activation, Developer ID signing, notarization, or Keychain access-group `566MC7D8D4.dk.shape.Tartelet` as `PROVEN`. Those claims are `UNTESTABLE (needs bare metal)` until Tier 2 runs.
 
+### What counts as a finding
+
+Count only the defects the PR causes or makes worse. A defect that behaves the same on the base (`main`) is pre-existing: list it under its own `Pre-existing` heading in the report, and leave it out of `findings=` and `Findings:`.
+
+Show it is the same on the base, do not assume it. Check out the base SHA in a separate checkout under `$TMPDIR` (`git worktree add --detach`), run the same command there, and compare its output and exit status with the head's. Remove the checkout afterwards. Write the base SHA, the command and the result in the report. A defect the base run does not reproduce, or that the head makes worse, is a finding. So is one you could not run on the base.
+
 ### Anti-theater rule
 
 A test that only restates the implementation, or a mock that never crosses the real boundary, is not proof.
@@ -397,7 +403,7 @@ A merge gate reads this line, not the prose below it, and any finding blocks the
 | `head` | The 40-hex SHA of the PR head that was proved (`git rev-parse HEAD` in the proof checkout). When the PR head moves, the report no longer covers it: post a new one. |
 | `verdict` | `proven` for PROVEN. `partial` for PARTIALLY PROVEN. `disproven` for DISPROVEN or any failed claim. `untestable` when the run could not happen at all (infrastructure, toolchain, quota). An infrastructure failure is never `disproven`. |
 | `rest` | Only for `partial`: `deferred` when every unproven claim is a named deferral (see the bare-metal deferrals), `open` when one unproven claim could still be false. Otherwise `-`. |
-| `findings` | The number of defects found. Equal to the `Findings:` line in the visible part. A `disproven` verdict has at least one. |
+| `findings` | The number of defects the PR causes or makes worse, never a pre-existing one (see "What counts as a finding"). Equal to the `Findings:` line in the visible part. A `disproven` verdict has at least one. |
 | `run` | `hosted` for the hosted routine. A local run writes the opaque id its brief gives (lowercase hexadecimal, 8 to 40 characters). |
 | `td` | `0` only when no claim or finding of the run concerns tests or docs. Otherwise `1`. When unsure, `1`: a later push that touches only tests or docs skips a new proof only after a `td=0` run (rule 5 in section 1). |
 
@@ -405,7 +411,7 @@ The rubric's `UNTESTABLE (needs bare metal)` describes one claim. When the basel
 
 ### Visible part and details
 
-Keep the visible part of the comment to about 25 lines: the verdict line, the verdict, a `Findings: N` line, a claims tally, the main claim, the tier, the head SHA and one line per finding. Put everything else inside a collapsed `<details>` block, with a blank line after `<summary>` and before `</details>` so the tables render.
+Keep the visible part of the comment to about 25 lines: the verdict line, the verdict, a `Findings: N` line, a claims tally, the main claim, the tier, the head SHA and one line per finding. Add a `Pre-existing` heading with one line per pre-existing defect, and leave it out when there are none. Put everything else inside a collapsed `<details>` block, with a blank line after `<summary>` and before `</details>` so the tables render.
 
 ### Standard proof report template
 
@@ -414,12 +420,15 @@ Keep the visible part of the comment to about 25 lines: the verdict line, the ve
 # Proof report
 
 - Verdict: PROVEN | PARTIALLY PROVEN | DISPROVEN | UNTESTABLE (needs bare metal)
-- Findings: N
+- Findings: N (PR-caused only)
 - Claims: N total — P proven, X partially proven, D disproven, U untestable (needs bare metal)
 - Main claim:
 - Tier run: 1 (cloud macOS, kern.hv_support=0) | 2 (bare-metal host, kern.hv_support=1)
 - Head SHA:
 - One line per finding: location, problem
+
+## Pre-existing
+- One line per defect that behaves the same on the base, not counted: location, problem, how it was shown the same on the base (base SHA, command, result)
 
 <details>
 <summary>Details</summary>
