@@ -20,6 +20,9 @@ public final class FakeManualHost: ManualMachineHost {
     public var broughtForward: [ManualMachineID] = []
     public var shutdownRequests: [ManualMachineID] = []
     public var clones: [ManualMachineID] = []
+    public private(set) var deleted: [ManualMachineID] = []
+    /// Names whose delete throws, as a Tart delete that refuses would.
+    public var deleteFailures: [String: String] = [:]
     public var launchFailure: String?
     public var shutdownFailure: String?
     public var stopOnShutdown = false
@@ -29,6 +32,9 @@ public final class FakeManualHost: ManualMachineHost {
     public private(set) var libraryReads = 0
     /// Awaited by every spec read, so a test can hold a refresh half way through.
     public var beforeSpec: (@MainActor () async -> Void)?
+    /// Awaited by every library read, with how many reads there have been, after the machines were read and before they
+    /// are returned: what a test changes there happens while a caller waits for the list.
+    public var afterListing: (@MainActor (Int) async -> Void)?
     /// What the host says each library really is, as the file system would: two spellings of one folder share a value.
     /// A library not listed is its own folder, named by its path.
     public var libraryIdentities: [String: String] = [:]
@@ -61,7 +67,9 @@ public final class FakeManualHost: ManualMachineHost {
         guard let machines = libraries[library] else {
             throw ManualMachineError.libraryUnavailable(library)
         }
-        return machines.filter { !omittedFromList.contains(ManualMachineID(library: library, name: $0.key)) }
+        let listed = machines.filter { !omittedFromList.contains(ManualMachineID(library: library, name: $0.key)) }
+        await afterListing?(libraryReads)
+        return listed
     }
 
     public func spec(of id: ManualMachineID) async throws -> GuestSpec {
@@ -81,6 +89,15 @@ public final class FakeManualHost: ManualMachineHost {
     public func clone(_ source: String, as id: ManualMachineID) async throws {
         clones.append(id)
         libraries[id.library]?[id.name] = .stopped
+    }
+
+    public func delete(_ id: ManualMachineID) async throws {
+        if let message = deleteFailures[id.name] {
+            throw FakeHostError(message: message)
+        }
+        deleted.append(id)
+        libraries[id.library]?[id.name] = nil
+        running.removeAll { $0 == id }
     }
 
     public func launch(_ id: ManualMachineID) async throws -> ManualLaunch {
@@ -154,6 +171,142 @@ public final class FakeManualHost: ManualMachineHost {
         }
         return address
     }
+
+    /// Files a test planted in a guest, by machine name then guest path.
+    public var guestFiles: [String: [String: Data]] = [:]
+    /// Directories a test planted in a guest, by machine name.
+    public var guestDirectories: [String: Set<String>] = [:]
+    public private(set) var copyRequests: [GuestCopy] = []
+
+    public func seedGuestFile(machine: String, path: String, data: Data) {
+        guestFiles[machine, default: [:]][path] = data
+        var directory = (path as NSString).deletingLastPathComponent
+        while !directory.isEmpty, directory != "/" {
+            guestDirectories[machine, default: []].insert(directory)
+            directory = (directory as NSString).deletingLastPathComponent
+        }
+    }
+
+    public func guestFile(machine: String, path: String) -> Data? {
+        guestFiles[machine]?[path]
+    }
+
+    public func copy(_ id: ManualMachineID, _ request: GuestCopyRequest) async throws -> GuestCopyResult {
+        copyRequests.append(GuestCopy(id: id, request: request))
+        switch request.direction {
+        case .toGuest:
+            return try copyToGuest(id, request)
+        case .fromGuest:
+            return try copyFromGuest(id, request)
+        }
+    }
+
+    private func copyToGuest(_ id: ManualMachineID, _ request: GuestCopyRequest) throws -> GuestCopyResult {
+        let host = request.hostPath
+        let guest = request.guestPath
+        guard GuestCopyItems.exists(host) else {
+            throw GuestCopyError(.missingSource, "No file or folder is at \(host). Nothing was copied.")
+        }
+        if guestItemExists(machine: id.name, path: guest) {
+            guard request.overwrite else {
+                throw GuestCopyError(
+                    .destinationExists, "\(guest) already exists in \(id.name). Pass --overwrite to replace it. Nothing was changed."
+                )
+            }
+            removeGuestItem(machine: id.name, path: guest)
+        }
+        let bytes = try GuestCopyItems.bytes(at: host)
+        var isDirectory: ObjCBool = false
+        FileManager.default.fileExists(atPath: host, isDirectory: &isDirectory)
+        if isDirectory.boolValue {
+            guestDirectories[id.name, default: []].insert(guest)
+            if let enumerator = FileManager.default.enumerator(atPath: host) {
+                for case let relative as String in enumerator {
+                    let item = (host as NSString).appendingPathComponent(relative)
+                    let destination = (guest as NSString).appendingPathComponent(relative)
+                    var directory: ObjCBool = false
+                    FileManager.default.fileExists(atPath: item, isDirectory: &directory)
+                    if directory.boolValue {
+                        guestDirectories[id.name, default: []].insert(destination)
+                    } else {
+                        guestFiles[id.name, default: [:]][destination] = try Data(contentsOf: URL(fileURLWithPath: item))
+                    }
+                }
+            }
+        } else {
+            guestFiles[id.name, default: [:]][guest] = try Data(contentsOf: URL(fileURLWithPath: host))
+        }
+        return GuestCopyResult(destination: guest, bytesCopied: bytes)
+    }
+
+    private func copyFromGuest(_ id: ManualMachineID, _ request: GuestCopyRequest) throws -> GuestCopyResult {
+        let host = request.hostPath
+        let guest = request.guestPath
+        guard guestItemExists(machine: id.name, path: guest) else {
+            throw GuestCopyError(.missingSource, "No file or folder is at \(guest) in \(id.name). Nothing was copied.")
+        }
+        if GuestCopyItems.exists(host) {
+            guard request.overwrite else {
+                throw GuestCopyError(
+                    .destinationExists, "\(host) already exists. Pass --overwrite to replace it. Nothing was changed."
+                )
+            }
+            try GuestCopyItems.removeIfPresent(host)
+        }
+        if guestDirectories[id.name]?.contains(guest) == true {
+            try FileManager.default.createDirectory(atPath: host, withIntermediateDirectories: true)
+            var bytes: Int64 = 0
+            let prefix = guest.hasSuffix("/") ? guest : guest + "/"
+            for (path, data) in guestFiles[id.name] ?? [:] where path.hasPrefix(prefix) {
+                let relative = String(path.dropFirst(prefix.count))
+                let destination = (host as NSString).appendingPathComponent(relative)
+                try FileManager.default.createDirectory(
+                    atPath: (destination as NSString).deletingLastPathComponent, withIntermediateDirectories: true
+                )
+                try data.write(to: URL(fileURLWithPath: destination))
+                bytes += Int64(data.count)
+            }
+            for directory in guestDirectories[id.name] ?? [] where directory.hasPrefix(prefix) {
+                let relative = String(directory.dropFirst(prefix.count))
+                try FileManager.default.createDirectory(
+                    atPath: (host as NSString).appendingPathComponent(relative), withIntermediateDirectories: true
+                )
+            }
+            return GuestCopyResult(destination: host, bytesCopied: bytes)
+        }
+        let data = guestFiles[id.name]?[guest] ?? Data()
+        let parent = (host as NSString).deletingLastPathComponent
+        if !parent.isEmpty {
+            try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)
+        }
+        try data.write(to: URL(fileURLWithPath: host))
+        return GuestCopyResult(destination: host, bytesCopied: Int64(data.count))
+    }
+
+    private func guestItemExists(machine: String, path: String) -> Bool {
+        if guestFiles[machine]?[path] != nil {
+            return true
+        }
+        if guestDirectories[machine]?.contains(path) == true {
+            return true
+        }
+        let prefix = path.hasSuffix("/") ? path : path + "/"
+        return (guestFiles[machine] ?? [:]).keys.contains { $0.hasPrefix(prefix) }
+    }
+
+    private func removeGuestItem(machine: String, path: String) {
+        guestFiles[machine]?[path] = nil
+        guestDirectories[machine]?.remove(path)
+        let prefix = path.hasSuffix("/") ? path : path + "/"
+        guestFiles[machine] = (guestFiles[machine] ?? [:]).filter { !$0.key.hasPrefix(prefix) }
+        guestDirectories[machine] = (guestDirectories[machine] ?? []).filter { !$0.hasPrefix(prefix) }
+    }
+}
+
+/// One copy a test's Tart was asked to make.
+public struct GuestCopy: Equatable, Sendable {
+    public var id: ManualMachineID
+    public var request: GuestCopyRequest
 }
 
 /// Records the last SSH probe. The password is kept only so a test can see the login was used; replies never include it.

@@ -26,6 +26,15 @@ struct SlotsCommands {
                 )))
             case ["role", "remove"]:
                 return reply(SlotRolesProjection(try await controller.removeRole(arguments[0], dryRun: dryRun, ifGeneration: ifGeneration)))
+            case ["role", "restart"]:
+                let on = invocation.switches.contains("--on")
+                let off = invocation.switches.contains("--off")
+                guard on != off else {
+                    return usage("slots role restart needs exactly one of --on or --off. Usage: tartelet \(invocation.command.usage)")
+                }
+                return reply(SlotRolesProjection(try await controller.setRestart(
+                    arguments[0], enabled: on, dryRun: dryRun, ifGeneration: ifGeneration
+                )))
             case ["set"]:
                 guard let pool = invocation.counts["--pool"] else {
                     return usage("slots set needs --pool N. Usage: tartelet \(invocation.command.usage)")
@@ -106,6 +115,8 @@ struct SlotsStatusProjection: Encodable {
         var name: String
         var state: String
         var inPlan: Bool
+        var restart: Bool
+        var restartAttempts: Int
     }
 
     struct Actual: Encodable {
@@ -166,7 +177,13 @@ struct SlotsStatusProjection: Encodable {
         actual = Actual(
             pool: pool,
             poolReport: poolReport,
-            vms: inventory.roles.map { Machine(name: $0.name, state: Self.name(of: $0.state), inPlan: wanted.contains($0.name)) },
+            vms: inventory.roles.map {
+                Machine(
+                    name: $0.name, state: Self.name(of: $0.state), inPlan: wanted.contains($0.name),
+                    restart: observation.config.restart.contains($0.name),
+                    restartAttempts: observation.restarts[$0.name]?.attempts ?? 0
+                )
+            },
             ownPool: inventory.ownPoolSeats,
             hostMacOSGuests: inventory.hostMacOSGuests,
             outsidePlan: assessment?.outsidePlan
@@ -206,6 +223,7 @@ struct SlotRolesProjection: Encodable {
         var memoryBytes: UInt64?
         var state: String
         var inPlan: Bool
+        var restart: Bool
     }
 
     var roles: [Role]
@@ -225,7 +243,8 @@ struct SlotRolesProjection: Encodable {
                 cpuCount: spec?.cpuCount,
                 memoryBytes: spec?.memoryBytes,
                 state: states[id.name].map(SlotsStatusProjection.name) ?? "unavailable",
-                inPlan: wanted.contains(id.name)
+                inPlan: wanted.contains(id.name),
+                restart: observation.config.restart.contains(id.name)
             )
         }
         dryRun = observation.dryRun

@@ -20,6 +20,7 @@ struct OpsCommands<Store: SettingsStore> {
     let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     let gitHubCredentialsStore: GitHubCredentialsStore
     let maximumCounts: [RunnerPool: Int]
+    let operations: OperationLog
     let status: () -> StatusProjection
     let history: () -> HistoryProjection
     let vmList: () async -> ManualMachinesProjection
@@ -34,7 +35,7 @@ struct OpsCommands<Store: SettingsStore> {
         case ["logs", "export"]:
             return await exportLogs(invocation)
         case ["history", "import"]:
-            return await importHistory()
+            return await importHistory(wait: invocation.counts["--wait"])
         case ["allocation", "check"]:
             return await allocationCheck()
         case ["allocation", "apply"]:
@@ -153,9 +154,65 @@ private extension OpsCommands {
         }
     }
 
-    func importHistory() async -> Data {
-        await jobHistory.load()
-        let summary = await jobHistory.importJobs()
+    func importHistory(wait: Int?) async -> Data {
+        let id = startHistoryImportIfNeeded()
+        if let wait {
+            let finished = await waitForHistoryImport(seconds: wait)
+            if !finished {
+                return ControlJSON.failure(
+                    .pending, code: "stillPending",
+                    message: "The history import is still running after \(wait) s. The app goes on with it; "
+                        + "`tartelet tasks status \(id)` shows how it ended.",
+                    id: id, app: app
+                )
+            }
+        } else {
+            _ = await operations.historyImport?.value
+        }
+        return historyImportReply(id: id)
+    }
+
+    func startHistoryImportIfNeeded() -> String {
+        if operations.historyImport != nil, operations.historyImportSummary == nil, let id = operations.historyImportID {
+            return id
+        }
+        let operation = operations.start(kind: "history import")
+        operations.historyImportID = operation.id
+        operations.historyImportSummary = nil
+        let history = jobHistory
+        let operations = operations
+        operations.historyImport = Task { @MainActor in
+            await history.load()
+            let summary = await history.importJobs()
+            operations.historyImportSummary = summary
+            let failed: Bool
+            switch summary.outcome {
+            case .complete, .partial:
+                failed = false
+            case .permissionNotGranted, .failed:
+                failed = true
+            }
+            operations.finish(operation.id, outcome: failed ? OperationLog.failed : OperationLog.succeeded)
+            return summary
+        }
+        return operation.id
+    }
+
+    func waitForHistoryImport(seconds: Int) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+        while operations.historyImportSummary == nil {
+            if ContinuousClock.now >= deadline || Task.isCancelled {
+                return false
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return true
+    }
+
+    func historyImportReply(id: String) -> Data {
+        guard let summary = operations.historyImportSummary else {
+            return ControlJSON.failure(.internalError, code: "internal", message: "The history import produced no summary.", app: app)
+        }
         switch summary.outcome {
         case .permissionNotGranted:
             return ControlJSON.failure(
@@ -166,7 +223,9 @@ private extension OpsCommands {
         case let .failed(reason):
             return ControlJSON.failure(.refused, code: "unreachable", message: reason, app: app)
         case .complete, .partial:
-            return reply(HistoryImportProjection(added: summary.added, updated: summary.updated, jobs: summary.jobs, state: summary.state))
+            return reply(HistoryImportProjection(
+                added: summary.added, updated: summary.updated, jobs: summary.jobs, state: summary.state, id: id
+            ))
         }
     }
 
@@ -363,6 +422,7 @@ struct HistoryImportProjection: Encodable {
     var updated: Int
     var jobs: Int
     var state: String
+    var id: String?
 }
 
 struct AllocationCheckProjection: Encodable {
