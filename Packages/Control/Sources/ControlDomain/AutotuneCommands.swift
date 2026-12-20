@@ -195,6 +195,12 @@ struct AutotuneCommands<Store: SettingsStore> {
 
     static var dryRunNote: String { "Dry run: nothing was changed." }
 
+    /// What `settings set` would refuse, asked through its own dry run, so a dry pass reports the refusal a real write meets.
+    func writeRefusal(_ pairs: [String]) -> String? {
+        let checked = settingsSet(pairs + ["--dry-run"])
+        return ControlJSON.isOK(checked) ? nil : ControlJSON.errorMessage(checked)
+    }
+
     func reply(_ result: some Encodable) -> Data {
         ControlJSON.line(ControlReply(app: app, result: result))
     }

@@ -57,8 +57,8 @@ if [ "$skipped" -ne 0 ]; then
   echo "FAILED: CLI binary harness skipped $skipped tests; TARTELET_CLI must be set"
   exit 1
 fi
-if [ "$passed" -lt 277 ]; then
-  echo "FAILED: CLI binary harness ran $passed tests, expected at least 277"
+if [ "$passed" -lt 278 ]; then
+  echo "FAILED: CLI binary harness ran $passed tests, expected at least 278"
   exit 1
 fi
 echo "ok: $passed tests passed"

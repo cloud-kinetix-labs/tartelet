@@ -69,10 +69,12 @@ extension AutotuneCommands {
             rolledBack.lastChanged[target.key] = now
             rolledBack.blocked[target.key, default: []].append(target.to)
         }
-        if !dryRun {
-            if let refusal = writeRollback(pending, limits: limits, saving: rolledBack, restoring: state, skipped: { decision(.skipped, $0, $1) }) {
-                return [refusal]
+        if dryRun {
+            if let refusal = writeRefusal(pending.targets.flatMap { [$0.key, $0.from] }) {
+                return [decision(.skipped, "refused", "A run's rollback would be refused: \(refusal) \(Self.dryRunNote)")]
             }
+        } else if let refusal = writeRollback(pending, limits: limits, saving: rolledBack, restoring: state, skipped: { decision(.skipped, $0, $1) }) {
+            return [refusal]
         }
         state = rolledBack
         return [AutotuneDecision(

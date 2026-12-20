@@ -109,7 +109,8 @@ public extension ControlCommands {
                 + "Every change, skip, keep and rollback is recorded in `audit` with its reason "
                 + "and evidence; a skip is recorded again only when its reason changes. Off, `run` exits 1 with disabled; "
                 + "`--dry-run` reports what it would do whether on or off, records and changes nothing, and never makes another "
-                + "run busy.",
+                + "run busy; where a run would write a setting it asks `settings set --dry-run`, so a write that would be refused "
+                + "is reported as refused.",
             writes: true,
             result: autotuneResult,
             errors: [AutotuneErrors.disabled, AutotuneErrors.busy, AutotuneErrors.stateUnreadable]

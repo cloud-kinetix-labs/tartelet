@@ -135,7 +135,7 @@ Only hosts whose snapshot is fresh are used; `hosts` lists each with its status 
 
 ## Auto-tuning
 
-`tartelet analytics autotune status|enable|disable|run [--dry-run]` is an opt-in controller that applies `diagnose`'s `poolRebalance` and `vmRightSize` advice for this Mac. It is off by default; `analytics autotune enable` or `settings set autotune.enabled true` turns it on, and the app then runs one pass every 15 minutes. `run` makes a pass now; `run --dry-run` reports the decisions a pass would make, on or off, and changes, saves and records nothing. A dry run's decisions keep the action a real pass would take (`changed`, `rolledBack`, `cancelled`); their `detail` says what a run would do and ends "Dry run: nothing was changed."
+`tartelet analytics autotune status|enable|disable|run [--dry-run]` is an opt-in controller that applies `diagnose`'s `poolRebalance` and `vmRightSize` advice for this Mac. It is off by default; `analytics autotune enable` or `settings set autotune.enabled true` turns it on, and the app then runs one pass every 15 minutes. `run` makes a pass now; `run --dry-run` reports the decisions a pass would make, on or off, and changes, saves and records nothing. A dry run's decisions keep the action a real pass would take (`changed`, `rolledBack`, `cancelled`); their `detail` says what a run would do and ends "Dry run: nothing was changed." Where a run would write a setting, a dry run asks `settings set --dry-run` instead, so a write a real run would have refused, such as a template rollback while that pool runs, is reported as the same `skipped`/`refused`.
 
 Guardrails are settings, and a value without limits is never changed:
 

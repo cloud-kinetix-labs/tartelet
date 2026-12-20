@@ -77,7 +77,11 @@ extension AutotuneCommands {
         for target in plan.targets {
             applied.lastChanged[target.key] = now
         }
-        if !dryRun {
+        if dryRun {
+            if let refusal = writeRefusal(plan.targets.flatMap { [$0.key, $0.to] }) {
+                return (decision(.skipped, "refused", "\(refusal) \(Self.dryRunNote)", plan.targets), nil)
+            }
+        } else {
             guard !switchedOff else {
                 return (offDuringPass(plan.targets, type: recommendation.kind.rawValue), nil)
             }
