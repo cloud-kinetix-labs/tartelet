@@ -149,14 +149,11 @@ private extension AnalyticsCommands {
                 kind: identity.kind, repository: identity.repository, jobID: identity.jobID
             ))
         }
-        guard await hooks.recordAndWait([parsed]) else {
-            return reply(HookReportProjection(
-                accepted: true, stored: false, reason: "storageProblem",
-                kind: identity.kind, repository: identity.repository, jobID: identity.jobID
-            ))
-        }
+        hooks.record(parsed)
+        await hooks.flush()
+        let saved = !hooks.lastSaveFailed
         return reply(HookReportProjection(
-            accepted: true, stored: true, reason: nil,
+            accepted: true, stored: saved, reason: saved ? nil : "saveFailed",
             kind: identity.kind, repository: identity.repository, jobID: identity.jobID
         ))
     }

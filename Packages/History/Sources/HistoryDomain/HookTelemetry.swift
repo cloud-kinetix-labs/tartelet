@@ -69,6 +69,8 @@ public struct HookTelemetryLedger: Codable, Equatable, Sendable {
 @MainActor
 @Observable
 public final class HookTelemetry {
+    private static let saveProblemPrefix = "Hook reports could not be saved"
+
     public private(set) var storageProblem: String?
 
     @ObservationIgnored private var ledger: HookTelemetryLedger
@@ -119,21 +121,6 @@ public final class HookTelemetry {
         persist()
     }
 
-    /// Records reports and waits until they reach the store. A failed save restores the previous ledger.
-    public func recordAndWait(_ reports: [ParsedHookReport]) async -> Bool {
-        guard !reports.isEmpty else {
-            return true
-        }
-        let previous = ledger
-        record(reports)
-        await flush()
-        guard storageProblem?.hasPrefix("Hook reports could not be saved") != true else {
-            ledger = previous
-            return false
-        }
-        return true
-    }
-
     public func expire() {
         if ledger.expire(now: now()) {
             persist()
@@ -143,6 +130,11 @@ public final class HookTelemetry {
     /// Returns once every save asked for so far has reached the store.
     public func flush() async {
         await saving?.value
+    }
+
+    /// True when the newest finished save failed, so what `record` accepted exists only in memory.
+    public var lastSaveFailed: Bool {
+        storageProblem?.hasPrefix(Self.saveProblemPrefix) == true
     }
 }
 
@@ -172,14 +164,14 @@ private extension HookTelemetry {
                 try await store.save(snapshot)
                 await MainActor.run { self.clearSaveProblem() }
             } catch {
-                let message = "Hook reports could not be saved: \(error.localizedDescription)"
+                let message = "\(Self.saveProblemPrefix): \(error.localizedDescription)"
                 await MainActor.run { self.storageProblem = message }
             }
         }
     }
 
     func clearSaveProblem() {
-        if storageProblem?.hasPrefix("Hook reports could not be saved") == true {
+        if lastSaveFailed {
             storageProblem = nil
         }
     }
