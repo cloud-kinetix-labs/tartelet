@@ -32,7 +32,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         return (rig, harness)
     }
 
-    private func run(
+    fileprivate func run(
         _ harness: CLIBinaryHarness, _ arguments: [String], file: StaticString = #filePath, line: UInt = #line
     ) async throws -> CLIBinaryHarness.Reply {
         let reply = try await harness.run(arguments)
@@ -126,6 +126,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["vm", "list"],
             ["vm", "start", "ci-mac"],
             ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
+            ["vm", "copy-file", "ci-mac", "--to-guest", "/tmp/a", "/tmp/b"],
             ["vm", "ip", "ci-mac"],
             ["vm", "wait", "ci-mac", "--timeout", "1"],
             ["vm", "stop", "ci-mac"],
@@ -134,6 +135,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["vm", "launcher", "qa-1"],
             ["vm", "protect", "ci-mac"],
             ["vm", "remove", "desk"],
+            ["vm", "prune"],
             ["history"],
             ["version"],
             ["schema"],
@@ -157,12 +159,16 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["images", "list"],
             ["auth", "status"],
             ["auth", "clear", "linux.sshPassword"],
+            ["ssh-config", "--print"],
             ["daemon", "start"],
             ["daemon", "stop"],
             ["logs", "export"],
             ["history", "import"],
             ["allocation", "check"],
             ["allocation", "apply", "--dry-run"],
+            ["tasks"],
+            ["tasks", "--all"],
+            ["tasks", "status", "no-such-operation"],
             ["analytics", "job", "1"],
             ["analytics", "host"],
             ["analytics", "steps"],
@@ -170,6 +176,11 @@ final class CLIBinaryHarnessTests: XCTestCase {
             ["analytics", "cache"],
             ["analytics", "selective"],
             ["analytics", "report"],
+            ["audit"],
+            ["hooks", "list"],
+            ["hooks", "set", "poolStarted", "true"],
+            ["hooks", "test", "poolStarted"],
+            ["hooks", "remove", "poolStarted"],
             ["not-a-command"],
             ["status", "--verbose"]
         ]
@@ -181,15 +192,20 @@ final class CLIBinaryHarnessTests: XCTestCase {
         for arguments in [
             ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
             ["vm", "ip", "ci-mac"], ["vm", "wait", "ci-mac"], ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
+            ["vm", "copy-file", "ci-mac", "--to-guest", "/tmp/a", "/tmp/b"],
             ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
-            ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"],
+            ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"], ["vm", "prune"],
             ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
-            ["auth", "status"], ["auth", "clear", "gitHub.appID"], ["daemon", "stop"],
+            ["auth", "status"], ["auth", "clear", "gitHub.appID"],
+            ["ssh-config", "--print"], ["daemon", "stop"],
             ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
+            ["tasks"], ["tasks", "--all"], ["tasks", "status", "no-such-operation"],
             ["analytics", "job", "1"], ["analytics", "host"],
             ["analytics", "steps"], ["analytics", "tests"],
             ["analytics", "cache"], ["analytics", "selective"], ["analytics", "report"],
-            ["events", "--duration", "0"]
+            ["events", "--duration", "0"], ["audit"],
+            ["hooks", "list"], ["hooks", "set", "poolStarted", "true"], ["hooks", "remove", "poolStarted"],
+            ["hooks", "test", "poolStarted"]
         ] {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
@@ -309,6 +325,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["allocation", "check", "--nope"], command: "allocation check")
         try await check(["allocation", "apply", "--dry-run"], command: "allocation apply")
         try await check(["allocation", "apply", "--nope"], command: "allocation apply")
+        try await checkTaskCommands(self, harness: harness, byName: byName, envelope: envelope, sawSuccess: &sawSuccess, sawError: &sawError)
         try await CLIAnalyticsSchema.check(rig, check: check)
         try await CLIAnalyticsSchema.checkReport(harness, envelope: envelope, byName: byName, sawSuccess: &sawSuccess)
         try await check(["analytics", "report"], command: "analytics report")
@@ -352,16 +369,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             "every command except help produced an error reply"
         )
 
-        let current = try await run(harness, ["slots"])
-        let generation = try XCTUnwrap((current.result["plan"] as? [String: Any])?["generation"] as? Int)
-        try await check(
-            ["slots", "set", "--pool", "1", "--if-generation", String(generation + 9)],
-            command: "slots set"
-        )
-        let conflict = try await run(harness, ["slots", "set", "--pool", "1", "--if-generation", String(generation + 9)])
-        XCTAssertEqual(conflict.exit, 1)
-        XCTAssertEqual(conflict.code, "generationConflict")
-        XCTAssertEqual(conflict.error?["generation"] as? Int, generation)
+        try await checkGenerationConflict(harness, byName: byName, envelope: envelope, sawError: &sawError)
     }
 
     /// Templates so capacity can admit, a stopped persistent copy, a launcher role VM, and a pool report.
@@ -378,9 +386,64 @@ final class CLIBinaryHarnessTests: XCTestCase {
         ]
         try rig.report(applied: 0, running: 0)
     }
+
+    private func checkGenerationConflict(
+        _ harness: CLIBinaryHarness,
+        byName: [String: [String: Any]],
+        envelope: [String: Any],
+        sawError: inout Set<String>
+    ) async throws {
+        let current = try await run(harness, ["slots"])
+        let generation = try XCTUnwrap((current.result["plan"] as? [String: Any])?["generation"] as? Int)
+        let stale = ["slots", "set", "--pool", "1", "--if-generation", String(generation + 9)]
+        let refused = try await run(harness, stale)
+        sawError.insert("slots set")
+        ControlJSONSchemaCheck.assertValid(refused.json, schema: envelope)
+        ControlJSONSchemaCheck.assertValid(
+            try XCTUnwrap(refused.json["error"]), schema: try XCTUnwrap(byName["slots set"]?["errorSchema"] as? [String: Any])
+        )
+        XCTAssertEqual(refused.exit, 1)
+        XCTAssertEqual(refused.code, "generationConflict")
+        XCTAssertEqual(refused.error?["generation"] as? Int, generation)
+    }
 }
 
-/// Running-guest commands so `vm exec`, `vm ip` and `vm wait` can succeed against their schemas.
+@MainActor
+private func checkTaskCommands(
+    _ tests: CLIBinaryHarnessTests,
+    harness: CLIBinaryHarness,
+    byName: [String: [String: Any]],
+    envelope: [String: Any],
+    sawSuccess: inout Set<String>,
+    sawError: inout Set<String>
+) async throws {
+    func check(_ arguments: [String], command name: String) async throws {
+        let reply = try await tests.run(harness, arguments)
+        ControlJSONSchemaCheck.assertValid(reply.json, schema: envelope)
+        let command = try XCTUnwrap(byName[name], name)
+        if reply.ok {
+            sawSuccess.insert(name)
+            ControlJSONSchemaCheck.assertValid(
+                try XCTUnwrap(reply.json["result"]), schema: try XCTUnwrap(command["resultSchema"] as? [String: Any])
+            )
+        } else {
+            sawError.insert(name)
+            ControlJSONSchemaCheck.assertValid(
+                try XCTUnwrap(reply.json["error"]), schema: try XCTUnwrap(command["errorSchema"] as? [String: Any])
+            )
+        }
+    }
+
+    try await check(["tasks"], command: "tasks")
+    try await check(["tasks", "--nope"], command: "tasks")
+    try await check(["tasks", "--all"], command: "tasks")
+    try await check(["tasks", "status", "no-such-operation"], command: "tasks status")
+    let listed = try await tests.run(harness, ["tasks", "--all"])
+    let id = (listed.result["operations"] as? [[String: Any]])?.compactMap { $0["id"] as? String }.first
+    try await check(["tasks", "status", try XCTUnwrap(id, "a slots write reports an operation id")], command: "tasks status")
+}
+
+/// Running-guest commands so `vm exec`, `vm copy-file`, `vm ip` and `vm wait` can succeed against their schemas.
 @MainActor
 private enum CLIGuestSchema {
     static func check(
@@ -392,6 +455,13 @@ private enum CLIGuestSchema {
         rig.world.host.ipAddresses["ci-mac"] = "192.168.64.21"
         try await check(["vm", "exec", "ci-mac", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
         try await check(["vm", "exec", "no-such-vm", "--", "/usr/bin/true"], "vm exec", #filePath, #line)
+        let copySource = FileManager.default.temporaryDirectory.appending(path: "tt-schema-copy-\(UUID().uuidString.prefix(8)).txt")
+        try Data("schema-copy".utf8).write(to: copySource)
+        defer { try? FileManager.default.removeItem(at: copySource) }
+        try await check(
+            ["vm", "copy-file", "ci-mac", "--to-guest", copySource.path, "/tmp/schema-copy.txt"], "vm copy-file", #filePath, #line
+        )
+        try await check(["vm", "copy-file", "ci-mac"], "vm copy-file", #filePath, #line)
         try await check(["vm", "ip", "ci-mac"], "vm ip", #filePath, #line)
         try await check(["vm", "ip", "no-such-vm"], "vm ip", #filePath, #line)
         try await check(["vm", "wait", "ci-mac", "--timeout", "1"], "vm wait", #filePath, #line)
@@ -514,8 +584,10 @@ private enum CLISchemaContracts {
         }
         if [
             "logs export", "history import", "allocation check", "allocation apply",
+            "tasks", "tasks status",
             "analytics job", "analytics host", "analytics steps", "analytics tests",
-            "analytics report", "analytics cache", "analytics selective"
+            "analytics report", "analytics cache", "analytics selective", "audit",
+            "hooks list", "hooks set", "hooks remove", "hooks test", "vm copy-file"
         ].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
@@ -563,6 +635,8 @@ private enum CLIBinaryHarnessCatalog {
         (["vm", "protect", "no-such"], "vm protect"),
         (["vm", "remove", "desk"], "vm remove"),
         (["vm", "remove", "no-such"], "vm remove"),
+        (["vm", "prune"], "vm prune"),
+        (["vm", "prune", "--nope"], "vm prune"),
         (["history"], "history"),
         (["history", "--nope"], "history"),
         (["version"], "version"),
@@ -578,6 +652,8 @@ private enum CLIBinaryHarnessCatalog {
         (["slots", "role", "add", "linux-1"], "slots role add"),
         (["slots", "role", "add", "qa-1", "--macos"], "slots role add"),
         (["slots", "role", "remove", "no-such"], "slots role remove"),
+        (["slots", "role", "restart", "qa-1", "--on"], "slots role restart"),
+        (["slots", "role", "restart", "no-such", "--on"], "slots role restart"),
         (["slots", "set", "--pool", "2"], "slots set"),
         (["slots", "set"], "slots set"),
         (["slots", "switch", "pool", "off"], "slots switch"),
@@ -607,21 +683,38 @@ private enum CLIBinaryHarnessCatalog {
         (["daemon", "start", "--nope"], "daemon start"),
         (["daemon", "stop"], "daemon stop"),
         (["daemon", "stop", "--nope"], "daemon stop"),
-        (["mcp", "serve", "--nope"], "mcp serve")
+        (["mcp", "serve", "--nope"], "mcp serve"),
+        (["ssh-config"], "ssh-config"),
+        (["ssh-config", "--print", "--install"], "ssh-config"),
+        (["audit"], "audit"),
+        (["audit", "--since", "not-a-time"], "audit"),
+        (["hooks", "list"], "hooks list"),
+        (["hooks", "list", "--nope"], "hooks list"),
+        (["hooks", "set", "poolStarted", "true"], "hooks set"),
+        (["hooks", "set", "notAnEvent", "true"], "hooks set"),
+        (["hooks", "test", "poolStarted"], "hooks test"),
+        (["hooks", "list"], "hooks list"),
+        (["hooks", "remove", "poolStarted"], "hooks remove"),
+        (["hooks", "remove", "notAnEvent"], "hooks remove"),
+        (["hooks", "test", "poolStopped"], "hooks test")
     ]
 
     static let listedCommands: Set<String> = [
         "status", "pool start", "pool stop", "pool drain", "capacity", "vm list", "vm start", "vm stop", "history", "version", "schema", "help",
         "completion",
-        "vm exec", "vm ip", "vm wait", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher", "images list",
-        "slots", "slots roles", "slots role add", "slots role remove", "slots set", "slots switch", "slots drain",
+        "vm exec", "vm copy-file", "vm ip", "vm wait", "vm add", "vm copy", "vm remove", "vm protect", "vm launcher", "vm prune", "images list",
+        "slots", "slots roles", "slots role add", "slots role remove", "slots role restart", "slots set", "slots switch", "slots drain",
         "slots use", "slots cancel", "slots preset list", "slots preset save", "slots preset remove",
         "settings get", "settings set",
         "auth status", "auth set", "auth clear",
         "daemon start", "daemon stop",
         "mcp serve",
+        "ssh-config",
         "events", "logs export", "history import", "allocation check", "allocation apply",
+        "tasks", "tasks status",
         "analytics job", "analytics host", "analytics steps", "analytics tests",
-        "analytics report", "analytics cache", "analytics selective"
+        "analytics report", "analytics cache", "analytics selective",
+        "audit",
+        "hooks list", "hooks set", "hooks remove", "hooks test"
     ]
 }

@@ -157,6 +157,7 @@ final class CountingHistoryClient: GitHubJobHistoryClient, @unchecked Sendable {
     private(set) var calls = 0
     var tokenError: Error? = GitHubJobHistoryError.permissionNotGranted
     var unreachable = false
+    var delayNanoseconds: UInt64 = 0
     var repositories = ["example-org/app"]
     var jobs: [GitHubWorkflowJob] = []
     var artifacts: [Int: [GitHubRunArtifact]] = [:]
@@ -164,6 +165,9 @@ final class CountingHistoryClient: GitHubJobHistoryClient, @unchecked Sendable {
 
     func getHistoryAccessToken(runnerScope: GitHubRunnerScope) async throws -> GitHubAppAccessToken {
         calls += 1
+        if delayNanoseconds > 0 {
+            try await Task.sleep(nanoseconds: delayNanoseconds)
+        }
         if unreachable {
             throw URLError(.notConnectedToInternet)
         }
@@ -247,7 +251,9 @@ final class World {
     let opsFolder: URL
     let logsFolder: URL
     let eventLog: EventLog
+    let auditLog: AuditLog
     var eventRetention = ControlCommands.eventRetention
+    var auditRetention = ControlCommands.auditRetention
     let lifecycleSink: LifecycleSink
     let ownsOpsFolder: Bool
     let ssh = [RunnerPool.macOS: MemorySSHCredentials(), .linux: MemorySSHCredentials()]
@@ -257,6 +263,11 @@ final class World {
     let selectedLibrary = "/Users/runner/.tart"
     /// The Slots folder, a temporary one per world.
     let slotsFolder = FileManager.default.temporaryDirectory.appending(path: "ControlTests-slots-\(UUID().uuidString)")
+    /// Temporary SSH configuration files, so tests never touch the real `~/.ssh`.
+    let sshFolder = FileManager.default.temporaryDirectory.appending(path: "ControlTests-ssh-\(UUID().uuidString)")
+    var sshConfigGenerated: URL { sshFolder.appending(path: "ssh_config") }
+    var userSSHConfig: URL { sshFolder.appending(path: "ssh_user_config") }
+    var userSSHConfigBackup: URL { sshFolder.appending(path: "ssh_user_config.tartelet-backup") }
     /// What the host says about its macOS guests, and the seats Tartelet's own macOS pool takes.
     var macOSGuests: @MainActor () -> Int? = { 0 }
     var ownPoolSeats = 0
@@ -267,19 +278,30 @@ final class World {
     var editorStarted = false
     /// Called before each settings key is written; a throw restores the previous settings.
     var settingsWriteHook: ((Int) throws -> Void)?
-    private(set) lazy var slots = SlotController(
-        store: FileSlotStore(directory: slotsFolder), manualMachines: manualMachines,
-        macOSGuests: { [weak self] in self?.macOSGuests() },
-        ownPoolSeats: { [weak self] in
-            guard let self else {
-                return 0
-            }
-            let started = self.pools.fleet(.macOS).isStarted
-                ? self.settings[pool: .macOS, \.numberOfVirtualMachines] : 0
-            return max(self.ownPoolSeats, started)
-        },
-        now: { [weak self] in self?.clock ?? .distantPast }, retryAfter: slotRetryAfter
-    )
+    private(set) lazy var slots: SlotController = {
+        let controller = SlotController(
+            store: FileSlotStore(directory: slotsFolder), manualMachines: manualMachines,
+            macOSGuests: { [weak self] in self?.macOSGuests() },
+            ownPoolSeats: { [weak self] in
+                guard let self else {
+                    return 0
+                }
+                let started = self.pools.fleet(.macOS).isStarted
+                    ? self.settings[pool: .macOS, \.numberOfVirtualMachines] : 0
+                return max(self.ownPoolSeats, started)
+            },
+            now: { [weak self] in self?.clock ?? .distantPast }, retryAfter: slotRetryAfter
+        )
+        controller.onRestart = { [weak self] attempt in
+            self?.service.emit("slotsRoleRestart", data: [
+                "name": attempt.name,
+                "attempt": String(attempt.attempt),
+                "limit": String(attempt.limit),
+                "outcome": attempt.outcome
+            ])
+        }
+        return controller
+    }()
     private(set) lazy var keepAwake = KeepAwakeController(
         settings: settings, pools: pools, manualMachines: manualMachines, slots: slots
     )
@@ -291,18 +313,25 @@ final class World {
     private(set) lazy var service = ControlService(
         app: app, settingsStore: settings, pools: pools, manualMachines: manualMachines, jobHistory: history,
         telemetry: telemetry,
-        hooks: hooks,
+        hookTelemetry: hooks,
         hookInbox: { [unowned self] in self.hookInbox },
         readCapacity: { [admission] in try await admission.read(templates: $0) },
-        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, sshProbe: sshProbe, slots: slots, keepAwake: keepAwake,
+        sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, sshProbe: sshProbe,
+        sshConfig: SSHConfigFiles(generated: sshConfigGenerated, userConfig: userSSHConfig, backup: userSSHConfigBackup),
+        slots: slots, keepAwake: keepAwake,
         loginRestore: loginRestore,
         isEditorStarted: { [unowned self] in self.editorStarted },
         beforeSettingsWrite: { [unowned self] index in try self.settingsWriteHook?(index) },
         eventLog: eventLog,
-        logsDirectory: logsFolder
+        auditLog: auditLog,
+        logsDirectory: logsFolder,
+        hooksDirectory: self.opsFolder.appending(path: "Hooks")
     )
 
-    init(opsFolder: URL? = nil, eventRetention: Int = ControlCommands.eventRetention, historyDirectory: URL? = nil) {
+    init(
+        opsFolder: URL? = nil, eventRetention: Int = ControlCommands.eventRetention,
+        auditRetention: Int = ControlCommands.auditRetention, historyDirectory: URL? = nil
+    ) {
         defaults = UserDefaults(suiteName: suiteName)!
         settings = AppStorageSettingsStore(userDefaults: defaults)
         admission = HostCapacityAdmission(snapshotProvider: capacityHost, logger: SilentLogger())
@@ -311,7 +340,9 @@ final class World {
         self.opsFolder = opsFolder ?? FileManager.default.temporaryDirectory.appending(path: "ControlTests-ops-\(UUID().uuidString)")
         logsFolder = self.opsFolder.appending(path: "Logs")
         self.eventRetention = eventRetention
+        self.auditRetention = auditRetention
         eventLog = EventLog(directory: self.opsFolder.appending(path: "Events"), retention: eventRetention)
+        auditLog = AuditLog(directory: self.opsFolder.appending(path: "Audit"), retention: auditRetention)
         try? FileManager.default.createDirectory(at: logsFolder, withIntermediateDirectories: true)
         let settings = settings
         let runners = runners
@@ -344,7 +375,7 @@ final class World {
             selectedLibrary: { library }, reservedNames: { [] },
             shutdownTimeout: .milliseconds(30), startTimeout: .milliseconds(30), pollInterval: .milliseconds(1),
             launcherHost: launcher, launcherStore: launcherStore, protectionStore: protectionStore,
-            statusTimeout: .milliseconds(30)
+            statusTimeout: .milliseconds(30), launcherSettle: .milliseconds(10)
         )
         let settingsForRouting = settings
         let historyBacking: JobHistoryStore = historyDirectory.map { directory in
@@ -418,6 +449,7 @@ final class World {
         runners.finishAll()
         UserDefaults().removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(at: slotsFolder)
+        try? FileManager.default.removeItem(at: sshFolder)
         if ownsOpsFolder {
             try? FileManager.default.removeItem(at: opsFolder)
         }

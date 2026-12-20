@@ -45,6 +45,38 @@ public enum UnixSocket {
         return getpeereid(fd, &uid, &gid) == 0 ? uid : nil
     }
 
+    /// The process at the other end of a connected Unix socket, or nil when the system does not say.
+    public static func peerPID(_ fd: Int32) -> pid_t? {
+        var pid = pid_t()
+        var length = socklen_t(MemoryLayout<pid_t>.size)
+        // SOL_LOCAL / LOCAL_PEERPID: Darwin reports the connecting process on a Unix socket.
+        let local: Int32 = 0
+        let peerPID: Int32 = 0x002
+        guard getsockopt(fd, local, peerPID, &pid, &length) == 0, pid > 0 else {
+            return nil
+        }
+        return pid
+    }
+
+    /// The last path component of the peer's executable, or `unknown` when it cannot be read.
+    public static func processName(_ pid: pid_t) -> String {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &buffer, UInt32(MAXPATHLEN))
+        guard length > 0 else {
+            return "unknown"
+        }
+        let path = String(cString: buffer)
+        return URL(fileURLWithPath: path).lastPathComponent
+    }
+
+    /// Caller identity for a connected control socket.
+    public static func caller(_ fd: Int32) -> ControlCaller {
+        let pid = peerPID(fd) ?? 0
+        let uid = peerUID(fd) ?? 0
+        let name = pid > 0 ? processName(pid) : "unknown"
+        return ControlCaller(pid: pid, uid: uid, name: name)
+    }
+
     /// Gives up on a write that waits longer than `timeout`, so a peer that never reads cannot hold a thread for good.
     public static func limitWrites(_ fd: Int32, to timeout: Duration) {
         let parts = timeout.components

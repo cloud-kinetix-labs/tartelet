@@ -20,7 +20,7 @@ A pool already in the requested state is left as it is, so a retry succeeds. `ta
 
 Start is refused, and nothing is started, when a pool with a count is missing a template, SSH login or GitHub App, when this Mac is served elsewhere, when a pool is draining, or when capacity refuses the saved counts. The error names the reasons.
 
-`--wait S` stays until start has started, or until stop or drain has stopped. If S seconds pass first, the command exits `3` (`stillPending`) and the app goes on with the change.
+`--wait S` stays until start has started, or until stop or drain has stopped. If S seconds pass first, the command exits `3` (`stillPending`) with the operation `id`, and the app goes on with the change. `tartelet tasks` lists running operations.
 
 `tartelet schema` lists each command's flags, result schema, error schema and error codes.
 

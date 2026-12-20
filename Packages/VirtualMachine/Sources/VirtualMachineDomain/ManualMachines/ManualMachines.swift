@@ -9,6 +9,8 @@ public protocol ManualMachineHost: AnyObject, Sendable {
     /// Running `tart run` guests, by library and name, and running guests outside Tart.
     func runningGuests() async -> (tart: [ManualMachineID], other: [RunningGuest])
     func clone(_ source: String, as id: ManualMachineID) async throws
+    /// Deletes a Tart machine. Used to remove an orphaned runner clone; never used for a template, copy or manual VM.
+    func delete(_ id: ManualMachineID) async throws
     /// Starts the guest with its window and without clipboard sharing. A launched process is not yet a running guest.
     func launch(_ id: ManualMachineID) async throws -> ManualLaunch
     /// Asks the guest's own system to shut down. Never stops the virtual machine itself.
@@ -18,6 +20,8 @@ public protocol ManualMachineHost: AnyObject, Sendable {
     /// Runs a command inside the guest through Tart's agent and waits for it to end, for at most the command's timeout.
     /// The command runs as given, never through a shell. Throws `GuestCommandError` when it did not run or had no answer.
     func exec(_ id: ManualMachineID, _ command: GuestCommand) async throws -> GuestCommandResult
+    /// Copies a file or folder between the host and the guest. Throws `GuestCopyError` when nothing was copied.
+    func copy(_ id: ManualMachineID, _ request: GuestCopyRequest) async throws -> GuestCopyResult
     /// The guest's current IP address, as Tart reports it. Throws when Tart has no address yet.
     func ipAddress(of id: ManualMachineID) async throws -> String
     /// What the file system says the library is, so two spellings of one folder (a symlink, a firmlink) share a value.
@@ -90,6 +94,10 @@ public final class ManualMachines {
     }
 
     public let selectedLibrary: () -> String
+    /// Called when Tartelet asks a manual VM to shut down, so slots can tell that stop from a guest that stopped on its own.
+    public var onShutdownRequested: (@MainActor (ManualMachineID) -> Void)?
+    /// Called when that shutdown request is refused, so a later unexpected stop can still be restarted.
+    public var onShutdownRefused: (@MainActor (ManualMachineID) -> Void)?
     /// Runner template and clone names the selected library must not reuse.
     public var reservedTemplateNames: Set<String> {
         reservedNames()
@@ -172,6 +180,12 @@ public final class ManualMachines {
 
     public func machine(_ id: ManualMachineID) -> ManualMachine? {
         machines.first { $0.id == id }
+    }
+
+    /// Re-reads the state of machines already on the list. It does not discover guests.
+    /// When `savingGone` is false, a machine Tart no longer has stays on the saved list.
+    public func refreshListed(savingGone: Bool = true) async {
+        await readStates(savingGone: savingGone)
     }
 
     /// Reads every referenced library and adds running guests found in other libraries. Read-only towards Tart.
@@ -329,12 +343,19 @@ public final class ManualMachines {
     @discardableResult
     public func requestShutdown(_ id: ManualMachineID) async throws -> ManualShutdownOutcome {
         try requireAvailable(.shutDown, id)
+        onShutdownRequested?(id)
         if let launcher = launcher(id) {
-            return try await stopLauncher(launcher)
+            do {
+                return try await stopLauncher(launcher)
+            } catch {
+                onShutdownRefused?(id)
+                throw error
+            }
         }
         do {
             try await host.requestShutdown(id, os: machine(id)?.spec?.os)
         } catch {
+            onShutdownRefused?(id)
             throw ManualMachineError.shutdownNotAccepted(error.localizedDescription)
         }
         transitions[id] = .stopping
@@ -383,7 +404,7 @@ public final class ManualMachines {
 }
 
 extension ManualMachines {
-    func readStates() async {
+    func readStates(savingGone: Bool = true) async {
         await readLibraryIdentities(librariesInUse(), onlyMissing: true)
         // A reference added while the libraries are read has no state in this snapshot, so it is never judged gone by it.
         let knownBefore = Set(list.references.map(\.id))
@@ -438,7 +459,7 @@ extension ManualMachines {
                 isProtected: protectedNames.contains(id.name)
             ))
         }
-        if !gone.isEmpty {
+        if savingGone, !gone.isEmpty {
             list.references.removeAll { gone.contains($0.id) }
             persist()
         }

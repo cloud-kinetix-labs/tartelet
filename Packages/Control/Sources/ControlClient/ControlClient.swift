@@ -222,6 +222,7 @@ extension ControlClient {
     }
 
     func forward(_ argv: [String]) -> ControlClientResult {
+        let argv = resolvedCopyFileArgv(argv)
         var limit = timeout
         var input: (() throws -> Data?)?
         if let invocation = try? ControlCommands.parse(argv) {
@@ -229,6 +230,9 @@ extension ControlClient {
                 // The app ends the command at --timeout; a minute more covers its start and the reply.
                 limit = max(timeout, .seconds(Int64((invocation.counts["--timeout"] ?? ControlCommands.defaultExecTimeout) + 60)))
                 input = standardInput
+            } else if invocation.command.words == ["vm", "copy-file"] {
+                // A copy can outlast the default wait; the app itself gives up after ten minutes.
+                limit = max(timeout, .seconds(600))
             } else if invocation.command.words == ["vm", "ip"], let wait = invocation.counts["--wait"] {
                 limit = max(timeout, .seconds(Int64(wait + 60)))
             } else if invocation.command.words == ["vm", "wait"] {
@@ -236,6 +240,8 @@ extension ControlClient {
                 limit = max(timeout, .seconds(Int64(wait + 60)))
             } else if invocation.command.words == ["analytics", "report"] {
                 input = standardInput
+            } else if invocation.command.words == ["history", "import"], let wait = invocation.counts["--wait"] {
+                limit = max(timeout, .seconds(Int64(wait + 60)))
             } else if invocation.command.words == ["auth", "set"] {
                 if let resolved = authSecret(invocation) {
                     switch resolved {
@@ -253,6 +259,35 @@ extension ControlClient {
         case let .failure(exit, code, message):
             return failure(exit, code: code, message: message)
         }
+    }
+
+    /// Host paths are resolved against this process's working directory, so a relative path names the caller's file
+    /// rather than a file beside the app.
+    func resolvedCopyFileArgv(_ argv: [String]) -> [String] {
+        guard let invocation = try? ControlCommands.parse(argv), invocation.command.words == ["vm", "copy-file"] else {
+            return argv
+        }
+        var resolved = argv
+        if let index = resolved.firstIndex(of: "--to-guest"), index + 1 < resolved.count {
+            resolved[index + 1] = Self.absoluteHostPath(resolved[index + 1])
+        }
+        if invocation.strings["--from-guest"] != nil, let path = invocation.arguments.last {
+            // The host path is the positional one: when it reads the same as the guest path, the flag's value comes later.
+            let host = resolved.indices.last { $0 > 0 && resolved[$0] == path && resolved[$0 - 1] != "--from-guest" }
+            if let host {
+                resolved[host] = Self.absoluteHostPath(path)
+            }
+        }
+        return resolved
+    }
+
+    static func absoluteHostPath(_ path: String) -> String {
+        if path.hasPrefix("/") {
+            return URL(fileURLWithPath: path).standardizedFileURL.path
+        }
+        return URL(
+            fileURLWithPath: path, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        ).standardizedFileURL.path
     }
 
     /// `--wait S` on a slots write or a pool command: the write is sent without it, then the command waits until the
@@ -281,7 +316,7 @@ extension ControlClient {
             guard let result = SlotsReply.decode(data), !result.dryRun, let generation = result.plan?.generation else {
                 return output(data)
             }
-            return settle(generation, reply: data, result: result, deadline: deadline, seconds: seconds)
+            return settle(generation, reply: data, result: result, deadline: deadline, seconds: seconds, id: result.id)
         }
     }
 
@@ -297,6 +332,9 @@ extension ControlClient {
         case let .reply(data):
             reply = data
         }
+        if !PoolReply.succeeded(reply) {
+            return output(reply)
+        }
         while PoolReply.state(reply) != wanted {
             let remaining = ContinuousClock.now.duration(to: deadline)
             guard remaining > .zero else {
@@ -309,6 +347,9 @@ extension ControlClient {
             case let .reply(data):
                 reply = data
             }
+            if !PoolReply.succeeded(reply) {
+                return output(reply)
+            }
         }
         if PoolReply.state(reply) == wanted {
             return output(reply)
@@ -318,11 +359,14 @@ extension ControlClient {
             .pending, code: "stillPending",
             message: "The pool is still \(state) after \(seconds) s. The app goes on with the change; "
                 + "`tartelet status` shows each pool.",
-            reasons: ["pool \(action) is still being carried out"]
+            reasons: ["pool \(action) is still being carried out"],
+            id: PoolReply.id(reply)
         )
     }
 
-    func settle(_ generation: Int, reply: Data, result: SlotsResult, deadline: ContinuousClock.Instant, seconds: Int) -> ControlClientResult {
+    func settle(
+        _ generation: Int, reply: Data, result: SlotsResult, deadline: ContinuousClock.Instant, seconds: Int, id: String?
+    ) -> ControlClientResult {
         var (reply, result) = (reply, result)
         while result.state != "settled" {
             let remaining = ContinuousClock.now.duration(to: deadline)
@@ -360,7 +404,8 @@ extension ControlClient {
             .pending, code: "stillPending",
             message: "Generation \(generation) is still being carried out after \(seconds) s. The app goes on with it; "
                 + "`tartelet slots` shows what is left.",
-            reasons: steps
+            reasons: steps,
+            id: id ?? result.id
         )
     }
 
@@ -481,8 +526,10 @@ extension ControlClient {
 }
 
 extension ControlClient {
-    func failure(_ exit: ControlExit, code: String, message: String, reasons: [String]? = nil) -> ControlClientResult {
-        let line = ControlJSON.failure(exit, code: code, message: message, reasons: reasons)
+    func failure(
+        _ exit: ControlExit, code: String, message: String, reasons: [String]? = nil, id: String? = nil
+    ) -> ControlClientResult {
+        let line = ControlJSON.failure(exit, code: code, message: message, reasons: reasons, id: id)
         return ControlClientResult(exit: exit.rawValue, stdout: String(bytes: line, encoding: .utf8) ?? "", stderr: message + "\n")
     }
 

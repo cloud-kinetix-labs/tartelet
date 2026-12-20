@@ -29,7 +29,8 @@ extension ControlSchemas {
             "blocked": .array(block),
             "notes": .array(.string()),
             "directory": .string(),
-            "dryRun": .bool()
+            "dryRun": .bool(),
+            "id": .string(description: "The operation carrying this plan out, when a write started one.")
         ],
         required: ["seats", "settledGeneration", "actual", "state", "steps", "blocked", "notes", "directory", "dryRun"]
     )
@@ -58,8 +59,11 @@ extension ControlSchemas {
             ),
             "poolReport": .string(enum: ["missing", "unreadable", "stale", "fresh"]),
             "vms": .array(.object(
-                ["name": .string(), "state": .string(), "inPlan": .bool()],
-                required: ["name", "state", "inPlan"]
+                [
+                    "name": .string(), "state": .string(), "inPlan": .bool(),
+                    "restart": .bool(), "restartAttempts": .integer(minimum: 0)
+                ],
+                required: ["name", "state", "inPlan", "restart", "restartAttempts"]
             )),
             "ownPool": .integer(minimum: 0),
             "hostMacOSGuests": .integer(minimum: 0),
@@ -94,9 +98,10 @@ extension ControlSchemas {
                     "cpuCount": .integer(minimum: 0),
                     "memoryBytes": .integer(minimum: 0),
                     "state": .string(),
-                    "inPlan": .bool()
+                    "inPlan": .bool(),
+                    "restart": .bool()
                 ],
-                required: ["name", "source", "state", "inPlan"]
+                required: ["name", "source", "state", "inPlan", "restart"]
             )),
             "dryRun": .bool()
         ],

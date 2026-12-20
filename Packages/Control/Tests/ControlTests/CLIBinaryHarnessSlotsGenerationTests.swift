@@ -174,6 +174,7 @@ final class CLIBinaryHarnessSlotsGenerationTests: XCTestCase {
             ("slots cancel", ["slots", "cancel", "--if-generation", stale]),
             ("slots role add", ["slots", "role", "add", "qa-1", "--macos", "--if-generation", stale]),
             ("slots role remove", ["slots", "role", "remove", "ci-mac", "--if-generation", stale]),
+            ("slots role restart", ["slots", "role", "restart", "qa-1", "--on", "--if-generation", stale]),
             ("slots preset save", ["slots", "preset", "save", "solo", "--pool", "1", "--if-generation", stale]),
             ("slots preset remove", ["slots", "preset", "remove", "two-runners", "--if-generation", stale])
         ]

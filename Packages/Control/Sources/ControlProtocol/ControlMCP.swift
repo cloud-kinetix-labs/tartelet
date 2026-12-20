@@ -67,6 +67,11 @@ public enum ControlMCP {
                 required.append("arguments")
             }
         }
+        for argument in command.trailingArguments {
+            let key = propertyName(argument)
+            properties[key] = ["type": "string", "description": argument]
+            required.append(key)
+        }
         if command.name == "help" {
             properties["command"] = [
                 "type": "string",
@@ -126,6 +131,11 @@ public enum ControlMCP {
         }
         for flag in command.flags {
             append(flag, from: arguments, onto: &argv)
+        }
+        for argument in command.trailingArguments {
+            if let value = string(value(arguments, named: argument)) {
+                argv.append(value)
+            }
         }
         if let rest = command.rest, let values = strings(value(arguments, named: rest)), !values.isEmpty {
             argv.append("--")

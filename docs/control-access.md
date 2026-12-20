@@ -15,9 +15,9 @@ The value is a comma-separated list of local user names. An empty value grants n
 
 ## What a granted caller may do
 
-A granted read-only caller may run every command `schema` marks as a read, including `status`, `capacity`, `vm list`, `vm ip`, `vm wait`, `images list`, `history`, `events`, `logs export`, `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`, `analytics selective`, `slots` reads, `settings get`, and `auth status`. The results match the owner's, and secrets stay reported only as set or unset.
+A granted read-only caller may run every command `schema` marks as a read, including `status`, `capacity`, `vm list`, `vm ip`, `vm wait`, `images list`, `history`, `events`, `logs export`, `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`, `analytics selective`, `audit`, `tasks`, `hooks list`, `slots` reads, `settings get`, and `auth status`. The results match the owner's, and secrets stay reported only as set or unset, except that `hooks list` shows a hook's event and last exit but not its command or output. Writes, including `ssh-config`, `vm prune`, `slots role restart`, `hooks set`, `hooks remove`, `hooks test`, `analytics report`, and `vm copy-file`, are refused.
 
-Every write is refused with exit `77` and error code `readOnly`. Nothing changes.
+Every write is refused with exit `77` and error code `readOnly`. Nothing changes. The refused write is still recorded in the audit log.
 
 A caller with no grant is refused entirely, as when the socket belongs to another user: exit `77`, code `forbidden`.
 

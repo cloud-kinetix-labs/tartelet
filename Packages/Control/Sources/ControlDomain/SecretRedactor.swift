@@ -30,4 +30,8 @@ struct SecretRedactor {
     func redact(_ data: [String: String]) -> [String: String] {
         Dictionary(uniqueKeysWithValues: data.map { ($0.key, redact($0.value)) })
     }
+
+    func redact(_ values: [String]) -> [String] {
+        values.map(redact)
+    }
 }
