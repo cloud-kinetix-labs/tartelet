@@ -332,6 +332,27 @@ final class CLIBinaryHarnessDaemonTests: XCTestCase {
         try await clearAppKey(harness)
     }
 
+    func testTheAppKeyTakesEveryFormTheSignerAcceptsAndKeepsTheOldKeyWhenOneIsRefused() async throws {
+        let harness = try requireHarness()
+        try await startDaemon(harness)
+        try await storeAppKey(harness)
+
+        let refused = try await harness.run(
+            ["auth", "set", "gitHub.privateKey", "--stdin"], stdin: PrivateKeyFixture.crlf(PrivateKeyFixture.pem())
+        )
+        CLIEnvelope.assertValid(refused)
+        XCTAssertEqual(refused.exit, 2, refused.stdoutText)
+        XCTAssertEqual(refused.code, "invalidValue")
+        expectAppKey(in: try await run(harness, ["auth", "status"]), "after a key the signer refuses")
+
+        let pkcs8 = try await harness.run(["auth", "set", "gitHub.privateKey", "--stdin"], stdin: PrivateKeyFixture.pkcs8PEM())
+        CLIEnvelope.assertValid(pkcs8)
+        XCTAssertEqual(pkcs8.exit, 0, "a BEGIN PRIVATE KEY key is stored: \(pkcs8.stdoutText)")
+        expectAppKey(in: try await run(harness, ["auth", "status"]), "after a BEGIN PRIVATE KEY key")
+
+        try await clearAppKey(harness)
+    }
+
     func testDaemonRepliesMatchTheSchemasTheHelperReports() async throws {
         let harness = try requireHarness()
         let schemaReply = try await harness.run(["schema"], socketPath: .some(nil))

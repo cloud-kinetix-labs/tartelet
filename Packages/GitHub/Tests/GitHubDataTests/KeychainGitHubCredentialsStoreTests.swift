@@ -7,14 +7,15 @@ import Security
 import XCTest
 
 /// Drives the real Keychain from an unsigned test process, which holds no keychain entitlements, like a build signed
-/// without a provisioning profile. Each test uses its own service name, so nothing else in the keychain is touched.
+/// without a provisioning profile. Each test has its own service name and its own legacy key tag, and no access group,
+/// so it can reach nothing but the items it creates: never an item of the installed app, whatever its group.
 final class KeychainGitHubCredentialsStoreTests: XCTestCase {
-    private static let accessGroup = "566MC7D8D4.dk.shape.Tartelet"
     private static let privateKeyAccount = "github.credentials.privateKey"
 
     private let serviceName = "Tartelet GitHub Account Tests \(UUID().uuidString)"
-    private let keychain = Keychain(logger: SilentLogger(), accessGroup: KeychainGitHubCredentialsStoreTests.accessGroup)
-    private lazy var store = KeychainGitHubCredentialsStore(keychain: keychain, serviceName: serviceName)
+    private let legacyKeyTag = "tartelet.tests.legacy-key.\(UUID().uuidString)"
+    private let keychain = Keychain(logger: SilentLogger())
+    private lazy var store = makeStore()
 
     override func setUpWithError() throws {
         try XCTSkipUnless(Self.defaultKeychainIsUnlocked(), "needs an unlocked default keychain")
@@ -39,7 +40,7 @@ final class KeychainGitHubCredentialsStoreTests: XCTestCase {
         let pem = try PrivateKeyFixture.pem()
         store.setPrivateKey(pem)
 
-        let other = KeychainGitHubCredentialsStore(keychain: keychain, serviceName: serviceName)
+        let other = makeStore()
 
         XCTAssertEqual(other.privateKey, pem)
     }
@@ -80,6 +81,29 @@ final class KeychainGitHubCredentialsStoreTests: XCTestCase {
         XCTAssertNil(store.privateKey)
     }
 
+    func testAPKCS8KeyIsStoredLikeAnyOtherFormTheSignerAccepts() throws {
+        let pkcs8 = try PrivateKeyFixture.pkcs8PEM()
+        XCTAssertTrue(PrivateKeyFixture.signs(pkcs8), "the fixture is a form the JWT signer accepts")
+
+        store.setPrivateKey(pkcs8)
+
+        XCTAssertEqual(store.privateKey, pkcs8)
+    }
+
+    func testAKeyTheSignerRefusesLeavesTheStoredKeyAlone() throws {
+        let pem = try PrivateKeyFixture.pem()
+        let refused = PrivateKeyFixture.crlf(try PrivateKeyFixture.pem())
+        XCTAssertFalse(PrivateKeyFixture.signs(refused), "the fixture is a form the JWT signer refuses")
+        store.setPrivateKey(pem)
+
+        store.setPrivateKey(refused)
+        XCTAssertEqual(store.privateKey, pem, "a PEM the signer refuses")
+        store.setPrivateKey(Data("not a key".utf8))
+        XCTAssertEqual(store.privateKey, pem, "text that is not a key")
+        store.setPrivateKey(Data())
+        XCTAssertEqual(store.privateKey, pem, "empty data")
+    }
+
     func testAKeyDoesNotDisturbTheAppID() throws {
         store.setAppID("12345")
 
@@ -91,6 +115,10 @@ final class KeychainGitHubCredentialsStoreTests: XCTestCase {
 }
 
 private extension KeychainGitHubCredentialsStoreTests {
+    func makeStore() -> KeychainGitHubCredentialsStore {
+        KeychainGitHubCredentialsStore(keychain: keychain, serviceName: serviceName, legacyKeyTag: legacyKeyTag)
+    }
+
     static func defaultKeychainIsUnlocked() -> Bool {
         var status: SecKeychainStatus = 0
         return SecKeychainGetStatus(nil, &status) == errSecSuccess && status & UInt32(kSecUnlockStateStatus) != 0
