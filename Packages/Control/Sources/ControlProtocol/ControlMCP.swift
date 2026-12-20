@@ -5,6 +5,9 @@ public enum ControlMCP {
     public static let protocolVersions = ["2025-06-18", "2025-03-26", "2024-11-05"]
     public static let defaultProtocolVersion = "2024-11-05"
 
+    /// What a connecting agent reads first: how the tools answer, and the VM layout convention to follow before acting.
+    public static let instructions = "Each tool is one tartelet control command. Results are the CLI JSON envelope.\n" + VMLayout.mcpInstructions
+
     /// Commands exposed as tools: everything that is not CLI-only and not streaming.
     public static var commands: [ControlCommand] {
         ControlCommands.all.filter { !$0.cliOnly && !$0.streaming }

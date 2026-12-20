@@ -103,7 +103,8 @@ extension ControlSchemas {
                 ],
                 required: ["name", "source", "state", "inPlan", "restart"]
             )),
-            "dryRun": .bool()
+            "dryRun": .bool(),
+            "hints": hints
         ],
         required: ["roles", "dryRun"]
     )

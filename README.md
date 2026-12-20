@@ -33,6 +33,8 @@ To read per-job and host resource samples, step timings, test summaries, wait de
 
 To run a saved host command when a pool, runner or `slots` event happens, see [Host lifecycle hooks](docs/hooks.md).
 
+To name and arrange a Mac's VMs, and to check a Mac against that layout, see [Recommended VM layout](docs/layout.md).
+
 ## 👨‍🔧 How does it work?
 
 ![Screenshot of Tartelet running two virtual machines](screenshot.jpg)

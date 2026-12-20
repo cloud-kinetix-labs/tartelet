@@ -20,10 +20,7 @@ struct SlotsCommands {
             case ["roles"]:
                 return reply(SlotRolesProjection(try await controller.observe()))
             case ["role", "add"]:
-                let assumeMacOS = invocation.switches.contains("--macos")
-                return reply(SlotRolesProjection(try await controller.addRole(
-                    arguments[0], assumeMacOS: assumeMacOS, dryRun: dryRun, ifGeneration: ifGeneration
-                )))
+                return reply(try await addRole(invocation, dryRun: dryRun, ifGeneration: ifGeneration))
             case ["role", "remove"]:
                 return reply(SlotRolesProjection(try await controller.removeRole(arguments[0], dryRun: dryRun, ifGeneration: ifGeneration)))
             case ["role", "restart"]:
@@ -80,6 +77,17 @@ struct SlotsCommands {
         } catch {
             return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
         }
+    }
+
+    /// Tags the role, then names the layout convention when the VM's name does not follow it. A role is a macOS VM, so a
+    /// conforming name is a `-mac-` one; the taken names are the roles already tagged.
+    private func addRole(_ invocation: ControlInvocation, dryRun: Bool, ifGeneration: Int?) async throws -> SlotRolesProjection {
+        let name = invocation.arguments[0]
+        let observation = try await controller.addRole(
+            name, assumeMacOS: invocation.switches.contains("--macos"), dryRun: dryRun, ifGeneration: ifGeneration
+        )
+        let hint = VMLayout.hint(for: name, system: .mac, taken: Set(observation.config.roles.map(\.name)))
+        return SlotRolesProjection(observation, hints: hint.map { [$0] })
     }
 
     private func reply(_ result: some Encodable) -> Data {
@@ -228,8 +236,11 @@ struct SlotRolesProjection: Encodable {
 
     var roles: [Role]
     var dryRun: Bool
+    /// A non-fatal hint, such as a conforming name for a role named outside the VM layout convention.
+    var hints: [String]?
 
-    init(_ observation: SlotObservation) {
+    init(_ observation: SlotObservation, hints: [String]? = nil) {
+        self.hints = hints
         let wanted = Set(observation.plan?.vms ?? [])
         let states = Dictionary(observation.inventory.roles.map { ($0.name, $0.state) }) { first, _ in first }
         roles = observation.config.roles.map { id in

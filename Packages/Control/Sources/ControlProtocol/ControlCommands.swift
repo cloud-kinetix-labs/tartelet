@@ -248,8 +248,10 @@ public enum ControlCommands {
                 + "CLI-only: success prints the script, not the JSON envelope, so it is not an MCP tool.",
             answeredLocally: true, cliOnly: true
         )
-    ] + pool + exec + copyFile + guest + sshConfig + vmManagement + slots + settings + auth + daemon + mcp + events + logs
-        + historyImport + allocation + tasks + analytics + autotune + audit + hooks
+    ] + [
+        pool, exec, copyFile, guest, sshConfig, vmManagement, slots, settings, auth, daemon, mcp, events, logs,
+        historyImport, allocation, tasks, analytics, autotune, audit, hooks, layout
+    ].flatMap { $0 }
 
     /// The longest command whose words start `argv`, and the arguments after them.
     public static func match(_ argv: [String]) -> (command: ControlCommand, arguments: [String])? {
@@ -321,6 +323,11 @@ public enum ControlCommands {
         if let rest = command.rest, invocation.rest.isEmpty {
             throw ControlUsageError(message: "\(command.name) needs `--` and a \(rest) after it. Usage: tartelet \(command.usage)")
         }
+        if command.words == ["layout", "plan"], !invocation.switches.contains("--dry-run") {
+            throw ControlUsageError(
+                message: "layout plan has no write mode yet; pass --dry-run to see the plan. Usage: tartelet layout plan --dry-run"
+            )
+        }
         if command.words == ["vm", "copy-file"] {
             let toGuest = invocation.strings["--to-guest"]?.isEmpty == false
             let fromGuest = invocation.strings["--from-guest"]?.isEmpty == false
@@ -366,7 +373,13 @@ public enum ControlCommands {
         return values + extra
     }
 
+    /// Topics `help` answers besides a command: `help layout` is the VM layout convention.
+    public static let helpTopics = ["layout"]
+
     public static func helpText(for argv: [String] = []) -> String {
+        if argv == ["layout"] {
+            return VMLayout.helpText
+        }
         if let (command, _) = match(argv), command.name != "help" {
             return (["Usage: tartelet \(command.usage)", "", command.summary] + [command.details].compactMap { $0 }
                 + command.flags.map { "  \($0.name)\($0.value.isEmpty ? "" : " " + $0.value)  \($0.summary)" }).joined(separator: "\n") + "\n"
@@ -408,6 +421,8 @@ public enum ControlCommands {
             "hooks set saves a host command for a documented event; each run lasts at most \(hookTimeLimitSeconds) seconds.",
             "mcp serve speaks the Model Context Protocol on stdin and stdout; each tool is one control command.",
             "Streaming commands stay CLI-only in `schema` and are not MCP tools.",
+            "VMs are named \(VMLayout.pattern) (role dev, ci or agt; os mac or lnx). `tartelet help layout` has the recommended layout, "
+                + "`layout check` reads this Mac's, and `layout plan --dry-run` shows the steps. Names are never refused.",
             "",
             "A read can wait on macOS: status reads the Keychain, and capacity, vm list and images list run tart against each Tart library,",
             "which can raise a Files & Folders prompt. While such a prompt waits on a locked screen, the command ends with 75."
@@ -422,6 +437,8 @@ public enum ControlCommands {
         public var transportErrors = ControlSchemas.transportErrors
         /// JSON Schema of a cache or selective-execution hook report.
         public var hookReport = ControlSchemas.hookReport
+        /// The recommended VM layout, as `tartelet help layout` prints it.
+        public var layout = VMLayout.convention
 
         public init() {}
     }

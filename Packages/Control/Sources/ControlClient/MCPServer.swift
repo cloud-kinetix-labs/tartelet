@@ -64,7 +64,7 @@ public enum MCPServer {
                 "name": "tartelet",
                 "version": client.version.version
             ],
-            "instructions": "Each tool is one tartelet control command. Results are the CLI JSON envelope."
+            "instructions": ControlMCP.instructions
         ]
     }
 
