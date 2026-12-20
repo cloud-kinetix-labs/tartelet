@@ -193,6 +193,139 @@ extension ControlSchemas {
         ]
     )
 
+    static let analyticsReport = ControlJSONSchema.object(
+        [
+            "accepted": .bool(),
+            "stored": .bool(),
+            "reason": nullableString,
+            "kind": nullableString,
+            "repository": nullableString,
+            "jobID": nullableInteger
+        ],
+        required: ["accepted", "stored", "reason", "kind", "repository", "jobID"]
+    )
+
+    static let cacheFilters = ControlJSONSchema.object(
+        ["repo": nullableString, "since": nullableString],
+        required: ["repo", "since"]
+    )
+
+    static let analyticsCache = ControlJSONSchema.object(
+        [
+            "reports": .integer(minimum: 0),
+            "hits": .integer(minimum: 0),
+            "partials": .integer(minimum: 0),
+            "misses": .integer(minimum: 0),
+            "hitRate": nullableNumber,
+            "restoreSeconds": durationPair,
+            "restoreTotalSeconds": .number(),
+            "saveSeconds": durationPair,
+            "saveTotalSeconds": .number(),
+            "sizeBytes": durationPair,
+            "sizeTotalBytes": .integer(minimum: 0),
+            "persistentReports": .integer(minimum: 0),
+            "persistentHitRate": nullableNumber,
+            "slowSetup": .array(.object(
+                [
+                    "repository": .string(),
+                    "jobID": .integer(minimum: 0),
+                    "setupSeconds": .number(),
+                    "hitRate": .number()
+                ],
+                required: ["repository", "jobID", "setupSeconds", "hitRate"]
+            )),
+            "filters": cacheFilters
+        ],
+        required: [
+            "reports", "hits", "partials", "misses", "hitRate", "restoreSeconds", "restoreTotalSeconds",
+            "saveSeconds", "saveTotalSeconds", "sizeBytes", "sizeTotalBytes", "persistentReports",
+            "persistentHitRate", "slowSetup", "filters"
+        ]
+    )
+
+    static let analyticsSelective = ControlJSONSchema.object(
+        [
+            "skippedJobs": .array(.object(
+                [
+                    "repository": .string(),
+                    "jobID": .integer(minimum: 0),
+                    "step": nullableInteger,
+                    "stepName": nullableString,
+                    "estimatedSavedSeconds": nullableNumber
+                ],
+                required: ["repository", "jobID", "step", "stepName", "estimatedSavedSeconds"]
+            )),
+            "reducedRuns": .array(.object(
+                [
+                    "repository": .string(),
+                    "jobID": .integer(minimum: 0),
+                    "step": nullableInteger,
+                    "stepName": nullableString,
+                    "testsRun": .integer(minimum: 0),
+                    "testsSkipped": .integer(minimum: 0),
+                    "estimatedSavedSeconds": nullableNumber
+                ],
+                required: ["repository", "jobID", "step", "stepName", "testsRun", "testsSkipped", "estimatedSavedSeconds"]
+            )),
+            "testsRun": .integer(minimum: 0),
+            "testsSkipped": .integer(minimum: 0),
+            "estimatedSavedSeconds": nullableNumber,
+            "unknownRepositories": .array(.string())
+        ],
+        required: [
+            "skippedJobs", "reducedRuns", "testsRun", "testsSkipped", "estimatedSavedSeconds", "unknownRepositories"
+        ]
+    )
+
+    /// JSON Schema of a hook report `analytics report` and the cache-share inbox accept.
+    static let hookReport = ControlJSONSchema(
+        type: .name("object"),
+        description: "A cache report has kind cache, repository, jobID, key, result hit|partial|miss, sizeBytes, "
+            + "restoreSeconds, saveSeconds and persistent. A selective-execution report has kind selective, repository, "
+            + "jobID and outcome skipped|reduced; reduced also needs testsRun and testsSkipped. Optional: step, stepName, "
+            + "template, estimatedSavedSeconds. Limits: jobID up to 2^53-1, step up to 10000, sizeBytes up to 100 TB, seconds "
+            + "up to 10000000, testsRun and testsSkipped up to 1000000000. Secret-named fields and string values that look "
+            + "like a token are refused. Unknown fields are dropped.",
+        oneOf: [
+            .object(
+                [
+                    "kind": .string(enum: ["cache"]),
+                    "repository": .string(),
+                    "jobID": .integer(minimum: 1),
+                    "key": .string(),
+                    "result": .string(enum: ["hit", "partial", "miss"]),
+                    "sizeBytes": .integer(minimum: 0),
+                    "restoreSeconds": .number(),
+                    "saveSeconds": .number(),
+                    "persistent": .bool(),
+                    "step": .integer(minimum: 0),
+                    "stepName": .string(),
+                    "template": .string()
+                ],
+                required: [
+                    "kind", "repository", "jobID", "key", "result", "sizeBytes", "restoreSeconds", "saveSeconds", "persistent"
+                ],
+                additional: .allowed(true)
+            ),
+            .object(
+                [
+                    "kind": .string(enum: ["selective"]),
+                    "repository": .string(),
+                    "jobID": .integer(minimum: 1),
+                    "outcome": .string(enum: ["skipped", "reduced"]),
+                    "testsRun": .integer(minimum: 0),
+                    "testsSkipped": .integer(minimum: 0),
+                    "estimatedSavedSeconds": .number(),
+                    "step": .integer(minimum: 0),
+                    "stepName": .string(),
+                    "template": .string()
+                ],
+                required: ["kind", "repository", "jobID", "outcome"],
+                additional: .allowed(true)
+            )
+        ]
+    )
+
     static let snapshotCoverage = ControlJSONSchema.object(
         [
             "from": ControlJSONSchema(type: .union(["string", "null"])),

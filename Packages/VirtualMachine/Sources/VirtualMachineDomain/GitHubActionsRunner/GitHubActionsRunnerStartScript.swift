@@ -13,6 +13,7 @@ struct GitHubActionsRunnerStartScript {
     let registrationToken: String
     let disableUpdates: Bool
     let disableDefaultLabels: Bool
+    let analyticsHooksEnabled: Bool
 
     // Writes the script privately and launches it in one command, so the acknowledgement
     // is printed only when every step succeeded. The SSH layer does not report exit codes.
@@ -91,6 +92,7 @@ struct GitHubActionsRunnerStartScript {
         if [ -f "$POST_RUN_SCRIPT_PATH" ]; then
           printf '%s\\n' "ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$POST_RUN_SCRIPT_PATH" >> "$ENV_FILE"
         fi
+        \(analyticsHooksEnabled ? hookEnvironment : "")
 
         cd "$ACTIONS_RUNNER_DIRECTORY"
         set -- --url "$RUNNER_URL" --unattended --ephemeral --replace \\
@@ -102,6 +104,34 @@ struct GitHubActionsRunnerStartScript {
         set --
         RUNNER_TOKEN=""
         ./run.sh
+        """
+    }
+
+    /// Tells the job where to drop hook reports on the cache share. Only a folder on the host's shared filesystem counts,
+    /// because the host never reads a plain `cache` folder inside the guest, in the job user's home or anywhere else.
+    /// A blocked inbox is skipped so the runner still starts. A Linux guest names the shared file system
+    /// `com.apple.virtio-fs.automount`; a macOS guest shows a disk name and the type `AppleVirtIOFS` in `mount`.
+    var hookEnvironment: String {
+        """
+        tartelet_is_shared_folder() {
+          share_filesystem=$(df -P "$1" 2>/dev/null | awk 'NR==2 {print $1}')
+          if [ "$share_filesystem" = "com.apple.virtio-fs.automount" ]; then
+            return 0
+          fi
+          share_mount_point=$(df -P "$1" 2>/dev/null | awk 'NR==2 { for (i = 6; i <= NF; i++) printf "%s%s", $i, (i < NF ? " " : "") }')
+          [ -n "$share_mount_point" ] && mount 2>/dev/null | grep -F "on $share_mount_point (AppleVirtIOFS" > /dev/null
+        }
+        guest_root="${TARTELET_GUEST_ROOT:-}"
+        for candidate in "$guest_root/Volumes/My Shared Files/cache" "$guest_root/mnt/shared/cache" "$guest_root/mnt/cache" \\
+          "$guest_root/Volumes/cache"; do
+          if [ -d "$candidate" ] && tartelet_is_shared_folder "$candidate"; then
+            if [ ! -L "$candidate/tartelet-hooks" ] && mkdir -p "$candidate/tartelet-hooks" 2>/dev/null; then
+              printf '%s\\n' "TARTELET_ANALYTICS_HOOKS=1" >> "$ENV_FILE"
+              printf '%s\\n' "TARTELET_HOOKS_INBOX=$candidate/tartelet-hooks" >> "$ENV_FILE"
+            fi
+            break
+          fi
+        done
         """
     }
 }

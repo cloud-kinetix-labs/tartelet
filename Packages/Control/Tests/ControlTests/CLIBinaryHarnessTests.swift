@@ -110,98 +110,19 @@ final class CLIBinaryHarnessTests: XCTestCase {
             XCTAssertFalse((exit["meaning"] as? String ?? "").isEmpty)
         }
         XCTAssertNotNil(reply.result["envelope"] as? [String: Any], "schema documents the reply envelope")
+        XCTAssertNotNil(reply.result["hookReport"] as? [String: Any], "schema documents the hook report format")
     }
 
     func testEveryExistingCommandAnswersWithOneEnvelopeWhoseExitMatchesTheProcess() async throws {
         let (rig, harness) = try await started()
         try await prepareWorld(rig)
 
-        let scenarios: [[String]] = [
-            ["status"],
-            ["pool", "start"],
-            ["pool", "drain"],
-            ["pool", "stop"],
-            ["capacity"],
-            ["vm", "list"],
-            ["vm", "start", "ci-mac"],
-            ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
-            ["vm", "copy-file", "ci-mac", "--to-guest", "/tmp/a", "/tmp/b"],
-            ["vm", "ip", "ci-mac"],
-            ["vm", "wait", "ci-mac", "--timeout", "1"],
-            ["vm", "stop", "ci-mac"],
-            ["vm", "add", "desk"],
-            ["vm", "copy", "base", "--as", "cli-copy"],
-            ["vm", "launcher", "qa-1"],
-            ["vm", "protect", "ci-mac"],
-            ["vm", "remove", "desk"],
-            ["vm", "prune"],
-            ["history"],
-            ["version"],
-            ["schema"],
-            ["help"],
-            ["help", "status"],
-            ["completion", "powershell"],
-            ["slots"],
-            ["slots", "roles"],
-            ["slots", "role", "add", "qa-1", "--macos"],
-            ["slots", "preset", "list"],
-            ["slots", "preset", "save", "two-runners", "--pool", "2"],
-            ["slots", "set", "--pool", "2"],
-            ["slots", "switch", "pool", "off"],
-            ["slots", "drain", "--seats", "0"],
-            ["slots", "use", "two-runners"],
-            ["slots", "cancel"],
-            ["slots", "preset", "remove", "two-runners"],
-            ["slots", "role", "remove", "qa-1"],
-            ["settings", "get"],
-            ["settings", "set", "cpuOvercommit", "2"],
-            ["images", "list"],
-            ["auth", "status"],
-            ["auth", "clear", "linux.sshPassword"],
-            ["ssh-config", "--print"],
-            ["daemon", "start"],
-            ["daemon", "stop"],
-            ["logs", "export"],
-            ["history", "import"],
-            ["allocation", "check"],
-            ["allocation", "apply", "--dry-run"],
-            ["tasks"],
-            ["tasks", "--all"],
-            ["tasks", "status", "no-such-operation"],
-            ["analytics", "job", "1"],
-            ["analytics", "host"],
-            ["analytics", "steps"],
-            ["analytics", "tests"],
-            ["audit"],
-            ["hooks", "list"],
-            ["hooks", "set", "poolStarted", "true"],
-            ["hooks", "test", "poolStarted"],
-            ["hooks", "remove", "poolStarted"],
-            ["not-a-command"],
-            ["status", "--verbose"]
-        ]
-        for arguments in scenarios {
+        for arguments in CLIBinaryHarnessCatalog.envelopeScenarios {
             _ = try await run(harness, arguments)
         }
 
         rig.stopServer()
-        for arguments in [
-            ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
-            ["vm", "ip", "ci-mac"], ["vm", "wait", "ci-mac"], ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
-            ["vm", "copy-file", "ci-mac", "--to-guest", "/tmp/a", "/tmp/b"],
-            ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
-            ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"], ["vm", "prune"],
-            ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
-            ["auth", "status"], ["auth", "clear", "gitHub.appID"],
-            ["ssh-config", "--print"], ["daemon", "stop"],
-            ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
-            ["tasks"], ["tasks", "--all"], ["tasks", "status", "no-such-operation"],
-            ["analytics", "job", "1"], ["analytics", "host"],
-            ["analytics", "steps"], ["analytics", "tests"],
-            ["events", "--duration", "0"], ["audit"],
-            ["hooks", "list"], ["hooks", "set", "poolStarted", "true"], ["hooks", "remove", "poolStarted"],
-            ["hooks", "test", "poolStarted"]
-        ] {
+        for arguments in CLIBinaryHarnessCatalog.closedAppScenarios {
             let reply = try await harness.run(arguments)
             CLIEnvelope.assertValid(reply)
             XCTAssertEqual(reply.exit, 69, arguments.joined(separator: " "))
@@ -322,6 +243,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["allocation", "apply", "--nope"], command: "allocation apply")
         try await checkTaskCommands(self, harness: harness, byName: byName, envelope: envelope, sawSuccess: &sawSuccess, sawError: &sawError)
         try await CLIAnalyticsSchema.check(rig, check: check)
+        try await CLIAnalyticsSchema.checkReport(harness, envelope: envelope, byName: byName, sawSuccess: &sawSuccess)
+        try await check(["analytics", "report"], command: "analytics report")
 
         let authSet = try await harness.run(["auth", "set", "linux.sshUsername", "--stdin"], stdin: Data("runner\n".utf8))
         CLIEnvelope.assertValid(authSet)
@@ -492,11 +415,41 @@ private enum CLIAnalyticsSchema {
         try await check(["analytics", "steps", "--since", "nope"], "analytics steps", #filePath, #line)
         try await check(["analytics", "tests"], "analytics tests", #filePath, #line)
         try await check(["analytics", "tests", "--since", "nope"], "analytics tests", #filePath, #line)
+        try await check(["analytics", "cache"], "analytics cache", #filePath, #line)
+        try await check(["analytics", "cache", "--since", "nope"], "analytics cache", #filePath, #line)
+        try await check(["analytics", "selective"], "analytics selective", #filePath, #line)
+        try await check(["analytics", "selective", "--nope"], "analytics selective", #filePath, #line)
         try await check(["analytics", "snapshot"], "analytics snapshot", #filePath, #line)
         try await check(["analytics", "snapshot", "--nope"], "analytics snapshot", #filePath, #line)
         try await check(["analytics", "fleet"], "analytics fleet", #filePath, #line)
         try await check(["analytics", "fleet", "--group-by", "planet"], "analytics fleet", #filePath, #line)
         rig.world.historyClient.tokenError = GitHubJobHistoryError.permissionNotGranted
+    }
+
+    static func checkReport(
+        _ harness: CLIBinaryHarness,
+        envelope: [String: Any],
+        byName: [String: [String: Any]],
+        sawSuccess: inout Set<String>
+    ) async throws {
+        _ = try await harness.run(["settings", "set", "analytics.hooks.repositories", "example-org/app"])
+        let reported = try await harness.run(
+            ["analytics", "report"],
+            stdin: Data(
+                (
+                    #"{"kind":"cache","repository":"example-org/app","jobID":76,"key":"k","result":"hit","#
+                        + #""sizeBytes":1,"restoreSeconds":1,"saveSeconds":0,"persistent":false}"#
+                ).utf8
+            )
+        )
+        CLIEnvelope.assertValid(reported)
+        ControlJSONSchemaCheck.assertValid(reported.json, schema: envelope)
+        XCTAssertEqual(reported.exit, 0, reported.stdoutText)
+        if reported.ok {
+            sawSuccess.insert("analytics report")
+            let schema = try XCTUnwrap(byName["analytics report"]?["resultSchema"] as? [String: Any])
+            ControlJSONSchemaCheck.assertValid(try XCTUnwrap(reported.json["result"]), schema: schema)
+        }
     }
 }
 
@@ -553,6 +506,7 @@ private enum CLISchemaContracts {
             "logs export", "history import", "allocation check", "allocation apply",
             "tasks", "tasks status",
             "analytics job", "analytics host", "analytics steps", "analytics tests",
+            "analytics report", "analytics cache", "analytics selective",
             "analytics snapshot", "analytics fleet", "audit",
             "hooks list", "hooks set", "hooks remove", "hooks test", "vm copy-file"
         ].contains(name) {
@@ -571,6 +525,96 @@ private enum CLISchemaContracts {
 }
 
 private enum CLIBinaryHarnessCatalog {
+    static let envelopeScenarios: [[String]] = [
+        ["status"],
+        ["pool", "start"],
+        ["pool", "drain"],
+        ["pool", "stop"],
+        ["capacity"],
+        ["vm", "list"],
+        ["vm", "start", "ci-mac"],
+        ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
+        ["vm", "copy-file", "ci-mac", "--to-guest", "/tmp/a", "/tmp/b"],
+        ["vm", "ip", "ci-mac"],
+        ["vm", "wait", "ci-mac", "--timeout", "1"],
+        ["vm", "stop", "ci-mac"],
+        ["vm", "add", "desk"],
+        ["vm", "copy", "base", "--as", "cli-copy"],
+        ["vm", "launcher", "qa-1"],
+        ["vm", "protect", "ci-mac"],
+        ["vm", "remove", "desk"],
+        ["vm", "prune"],
+        ["history"],
+        ["version"],
+        ["schema"],
+        ["help"],
+        ["help", "status"],
+        ["completion", "powershell"],
+        ["slots"],
+        ["slots", "roles"],
+        ["slots", "role", "add", "qa-1", "--macos"],
+        ["slots", "preset", "list"],
+        ["slots", "preset", "save", "two-runners", "--pool", "2"],
+        ["slots", "set", "--pool", "2"],
+        ["slots", "switch", "pool", "off"],
+        ["slots", "drain", "--seats", "0"],
+        ["slots", "use", "two-runners"],
+        ["slots", "cancel"],
+        ["slots", "preset", "remove", "two-runners"],
+        ["slots", "role", "remove", "qa-1"],
+        ["settings", "get"],
+        ["settings", "set", "cpuOvercommit", "2"],
+        ["images", "list"],
+        ["auth", "status"],
+        ["auth", "clear", "linux.sshPassword"],
+        ["ssh-config", "--print"],
+        ["daemon", "start"],
+        ["daemon", "stop"],
+        ["logs", "export"],
+        ["history", "import"],
+        ["allocation", "check"],
+        ["allocation", "apply", "--dry-run"],
+        ["tasks"],
+        ["tasks", "--all"],
+        ["tasks", "status", "no-such-operation"],
+        ["analytics", "job", "1"],
+        ["analytics", "host"],
+        ["analytics", "steps"],
+        ["analytics", "tests"],
+        ["analytics", "cache"],
+        ["analytics", "selective"],
+        ["analytics", "report"],
+        ["analytics", "snapshot"],
+        ["analytics", "fleet"],
+        ["audit"],
+        ["hooks", "list"],
+        ["hooks", "set", "poolStarted", "true"],
+        ["hooks", "test", "poolStarted"],
+        ["hooks", "remove", "poolStarted"],
+        ["not-a-command"],
+        ["status", "--verbose"]
+    ]
+
+    static let closedAppScenarios: [[String]] = [
+        ["status"], ["capacity"], ["vm", "list"], ["history"], ["slots"], ["vm", "start", "ci-mac"],
+        ["vm", "ip", "ci-mac"], ["vm", "wait", "ci-mac"], ["vm", "exec", "ci-mac", "--", "/usr/bin/true"],
+        ["vm", "copy-file", "ci-mac", "--to-guest", "/tmp/a", "/tmp/b"],
+        ["vm", "add", "desk"], ["vm", "copy", "base", "--as", "cli-copy"], ["vm", "remove", "desk"],
+        ["vm", "protect", "ci-mac"], ["vm", "launcher", "qa-1"], ["vm", "prune"],
+        ["pool", "start"], ["settings", "get"], ["settings", "set", "cpuOvercommit", "2"], ["images", "list"],
+        ["auth", "status"], ["auth", "clear", "gitHub.appID"],
+        ["ssh-config", "--print"], ["daemon", "stop"],
+        ["logs", "export"], ["history", "import"], ["allocation", "check"], ["allocation", "apply"],
+        ["tasks"], ["tasks", "--all"], ["tasks", "status", "no-such-operation"],
+        ["analytics", "job", "1"], ["analytics", "host"],
+        ["analytics", "steps"], ["analytics", "tests"],
+        ["analytics", "cache"], ["analytics", "selective"], ["analytics", "report"],
+        ["analytics", "snapshot"], ["analytics", "fleet"],
+        ["events", "--duration", "0"], ["audit"],
+        ["hooks", "list"], ["hooks", "set", "poolStarted", "true"], ["hooks", "remove", "poolStarted"],
+        ["hooks", "test", "poolStarted"]
+    ]
+
     static let schemaScenarios: [([String], String)] = [
         (["status"], "status"),
         (["status", "--verbose"], "status"),
@@ -680,6 +724,7 @@ private enum CLIBinaryHarnessCatalog {
         "events", "logs export", "history import", "allocation check", "allocation apply",
         "tasks", "tasks status",
         "analytics job", "analytics host", "analytics steps", "analytics tests",
+        "analytics report", "analytics cache", "analytics selective",
         "analytics snapshot", "analytics fleet",
         "audit",
         "hooks list", "hooks set", "hooks remove", "hooks test"

@@ -1,4 +1,4 @@
-# Analytics (`analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics snapshot`, `analytics fleet`)
+# Analytics (`analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`, `analytics selective`, `analytics snapshot`, `analytics fleet`)
 
 Tartelet samples host and runner-VM resources continuously and keeps the samples beside job history. History import also stores each job's name, requested labels, step timings, and a JUnit summary when a job uploaded a test-report artifact. Each Mac can export an analytics snapshot; one local fleet store combines snapshots from every configured host.
 
@@ -35,6 +35,34 @@ A part that cannot be determined is unknown, with a reason. Import stays read-on
 
 `tartelet analytics tests` takes the same filters and returns failure counts, repeatedly failing tests, the slowest tests across runs, and the same wait decomposition.
 
+## Cache and selective-execution hooks
+
+Hooks are off by default. `analytics.hooks.repositories` and `analytics.hooks.templates` opt repositories or runner templates in. Empty lists collect nothing, and a leftover report step does not fail the job: `tartelet analytics report` then returns `accepted` false with reason `hooksDisabled`.
+
+A workflow step or runner hook submits one JSON object on standard input:
+
+```sh
+tartelet settings set analytics.hooks.repositories example-org/app
+printf '%s\n' '{"kind":"cache","repository":"example-org/app","jobID":81,"key":"npm","result":"hit","sizeBytes":1024,"restoreSeconds":1.5,"saveSeconds":0.4,"persistent":false,"step":2}' \
+  | tartelet analytics report
+```
+
+A cache report needs `kind` `cache`, `repository`, `jobID`, `key`, `result` `hit`/`partial`/`miss`, `sizeBytes`, `restoreSeconds`, `saveSeconds` and `persistent`. A selective-execution report needs `kind` `selective`, `repository`, `jobID` and `outcome` `skipped` or `reduced`. A reduced run also needs `testsRun` and `testsSkipped`. Optional fields are `step`, `stepName`, `template` and `estimatedSavedSeconds`.
+
+Numbers have limits, and a report outside them is refused: `jobID` up to 2^53 − 1, `step` up to 10,000, `sizeBytes` up to 100 TB (100,000,000,000,000), `restoreSeconds`, `saveSeconds` and `estimatedSavedSeconds` up to 10,000,000 seconds, and `testsRun` and `testsSkipped` up to 1,000,000,000.
+
+When a pool template is opted in, or any repository is opted in, the guest start script sets `TARTELET_ANALYTICS_HOOKS=1` and `TARTELET_HOOKS_INBOX` when it finds the cache share, using the first of these that exists and is on the shared folder (a Linux guest names its file system `com.apple.virtio-fs.automount`; a macOS guest shows an `AppleVirtIOFS` volume in `mount`): `/Volumes/My Shared Files/cache` (macOS), `/mnt/shared/cache` or `/mnt/cache` (Linux, once the share is mounted as described in [Linux virtual machines](linux-virtual-machines.md)), or `/Volumes/cache`. A plain folder with one of those names, or a `cache` folder in the job user's home, is ignored, because Tartelet cannot read a folder that lives only inside the guest. If the inbox path is a link, a file, or cannot be created, the runner still starts and those variables stay unset. The same JSON may be dropped as a `.json` file in that inbox. Guests run untrusted code, so Tartelet opens the inbox folder without following a link and reads and deletes every file relative to that folder. It reads only regular files with safe names of at most 64 KiB, never executes a report, and never writes outside `History/hooks.json`. Links, oversized files and files with unsafe names are deleted unread; empty files and folders are left alone, and none of them stops later reports from being read. If the inbox itself is a link, nothing is read. Secret-named fields, a string value that looks like a token or private key, invalid JSON and missing required fields exit `2` with `malformedReport` and store nothing. If a stored job already has that ID, the report repository must match it, and template opt-in uses that job's runner name. A claimed `template` is used only when no stored job has that ID. Reports older than 28 days are dropped.
+
+`tartelet analytics report` answers after the save has finished. If the analytics store cannot be written, the reply is `accepted` true and `stored` false with reason `saveFailed`: the report is kept in memory, counted by `analytics cache` and `analytics selective`, and lost if the app quits before a later save succeeds. That save writes everything held in memory.
+
+`tartelet analytics cache [--repo R] [--since D]` returns hit rate, restore and save time, size, persistent-cache hit rate, and jobs whose setup steps are slow with a hit rate below 0.5.
+
+`tartelet analytics selective` returns skipped jobs, reduced test runs, estimated time saved, and names repositories that have imported jobs but no selective-execution hook data as unknown.
+
+`analytics report` writes. `analytics cache` and `analytics selective` change nothing. `tartelet schema` describes both commands and the hook report format.
+
+## Fleet snapshots
+
 `tartelet analytics snapshot` exports this host's analytics snapshot: jobs that ran here, queue wait, duration, resource summaries, hourly utilization and idle time, coverage, and a stable `hostID` for this Mac. Schema version is 1. The snapshot includes no secrets.
 
 `tartelet analytics fleet [--group-by repo,workflow,job-name,runner-label,host,hour]` imports a snapshot from this host and from each Mac named in `~/.config/tartelet/hosts.json`, over ssh on the local network. Jobs are matched across hosts by repository and job ID, so a second import does not duplicate them. Each record keeps its originating host. Hours are matched by `hostID` and hour, so a Mac that two names reach counts once, and two Macs that share a localized name stay distinct. The reply has cross-host p50/p90/p95/p99 for queue wait and duration, utilization, idle time and job counts. `--group-by hour` shows demand and queue wait by time of day; `--group-by host` and `--group-by hour` list every host and hour that has capacity, with zero demand where nothing ran. A group that names neither host nor hour has no utilization or idle time of its own, so those fields are null. Each host's last snapshot time and coverage are listed. Host status is `ok`, `unreachable`, `stale`, `unreachableAndStale`, or `nonLocal`. A stored snapshot is stale when it was imported more than an hour ago. Partial fleet data is labelled `partial`. `storageProblem` is null, or says that the fleet store could not be read or saved.
@@ -43,7 +71,7 @@ Hosts are asked at the same time. A Mac that does not answer within 30 seconds i
 
 A destination outside the local network is not contacted. The check runs `ssh -G` for the destination, so it follows `~/.ssh/config`: a `HostName` that is a private, loopback, link-local or `.local` address is local, and a name that ssh_config maps elsewhere is not. A destination reached through `ProxyJump` or `ProxyCommand` is `nonLocal`, because the route past the first hop is not known, and so is one for which ssh prints no host name. Addresses in 100.64.0.0/10 (carrier-grade NAT and overlay networks) are not the local network.
 
-Job, host, steps, tests and snapshot commands are read-only. `analytics fleet` writes the local fleet store and changes no pool, VM or setting. An unknown job ID exits `2` with `notFound`. A stored job with no samples exits `1` with `noSamples`. A bad `--since` exits `2` with `invalidSince`. A bad `--group-by` exits `2` with `invalidGroupBy`. When the app is not running the command exits `69`.
+Job, host, steps, tests, cache, selective and snapshot commands are read-only. `analytics report` writes one hook report. `analytics fleet` writes the local fleet store and changes no pool, VM or setting. An unknown job ID exits `2` with `notFound`. A stored job with no samples exits `1` with `noSamples`. A bad `--since` exits `2` with `invalidSince`. A bad `--group-by` exits `2` with `invalidGroupBy`. When the app is not running the command exits `69`.
 
 ## Hosts file
 

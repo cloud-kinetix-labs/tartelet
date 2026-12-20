@@ -29,7 +29,7 @@ To run Tartelet without the menu-bar UI, see [Headless daemon mode](docs/daemon.
 
 To start the headless daemon at login and restore pools and the slots plan, see [Launching the headless daemon at login](docs/login-restore.md).
 
-To read per-job and host resource samples, step timings, test summaries, wait decomposition and multi-Mac fleet analytics, see [Analytics](docs/analytics.md).
+To read per-job and host resource samples, step timings, test summaries, wait decomposition, cache or selective-execution hook reports, and multi-Mac fleet analytics, see [Analytics](docs/analytics.md).
 
 To run a saved host command when a pool, runner or `slots` event happens, see [Host lifecycle hooks](docs/hooks.md).
 

@@ -9,6 +9,7 @@ struct FakeRunnerConfiguration: GitHubActionsRunnerConfiguration {
     var runnerLabels = "tartelet-trial,label with space"
     var runnerGroup = "Trial Group"
     var runnerName = "Trial Runner"
+    var analyticsHooksEnabled = false
 }
 
 struct FakeVirtualMachineName: VirtualMachine {

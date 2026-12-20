@@ -36,7 +36,9 @@ public extension ControlCommands {
                 + "An unknown key is refused. `keepAwake` is true when Tartelet keeps the Mac awake while a runner pool "
                 + "or slots role VM is running. `launchAtLogin` is true when the headless daemon starts at login. "
                 + "`control.readOnlyUsers` is the comma-separated list of local users granted "
-                + "read-only access to the control socket.",
+                + "read-only access to the control socket. `analytics.hooks.repositories` and "
+                + "`analytics.hooks.templates` opt repositories or runner templates in to cache and "
+                + "selective-execution hook reports; both default to empty, which collects nothing.",
             result: settingsGetResult, errors: SettingsErrors.reads
         ),
         ControlCommand(
@@ -52,7 +54,9 @@ public extension ControlCommands {
                 + "`keepAwake` takes true or false and may change while a pool is running. "
                 + "`launchAtLogin` takes true or false. `--dry-run` does not install or remove the login item. "
                 + "`control.readOnlyUsers` takes comma-separated local user names; an empty value grants nobody. "
-                + "A granted caller may read and every write is refused with exit 77.",
+                + "A granted caller may read and every write is refused with exit 77. "
+                + "`analytics.hooks.repositories` takes comma-separated owner/name values; "
+                + "`analytics.hooks.templates` takes comma-separated template names. Empty values disable collection.",
             writes: true, result: settingsSetResult, errors: SettingsErrors.writes
         )
     ]

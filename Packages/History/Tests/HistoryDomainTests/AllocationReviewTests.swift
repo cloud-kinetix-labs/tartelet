@@ -4,6 +4,7 @@ import XCTest
 
 @MainActor
 final class AllocationReviewTests: XCTestCase {
+    @MainActor
     private final class Host {
         var counts = RunnerMix(macOS: 1, linux: 5)
         var capacity = SyntheticHistory.capacity()
@@ -14,6 +15,16 @@ final class AllocationReviewTests: XCTestCase {
         var now = SyntheticHistory.end
         var holdsCapacityReads = false
         var heldRead: CheckedContinuation<Void, Never>?
+
+        func readCapacity() async -> AllocationCapacity {
+            if holdsCapacityReads {
+                await withCheckedContinuation { continuation in
+                    precondition(heldRead == nil)
+                    heldRead = continuation
+                }
+            }
+            return capacity
+        }
 
         func waitForHeldRead() async {
             while heldRead == nil {
@@ -40,10 +51,7 @@ final class AllocationReviewTests: XCTestCase {
             currentCounts: { host.counts },
             limits: { host.limits },
             readCapacity: {
-                if host.holdsCapacityReads {
-                    await withCheckedContinuation { host.heldRead = $0 }
-                }
-                return host.capacity
+                await host.readCapacity()
             },
             save: { mix in
                 if host.failSave {
