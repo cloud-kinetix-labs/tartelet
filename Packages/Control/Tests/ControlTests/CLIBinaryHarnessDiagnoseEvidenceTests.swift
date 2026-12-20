@@ -126,25 +126,58 @@ final class CLIBinaryHarnessDiagnoseEvidenceTests: DiagnoseHarnessTestCase {
         let reply = try await diagnose(serve)
         XCTAssertEqual(try tree(folder), before, "nothing is set aside or rewritten")
         XCTAssertEqual(coverage(reply)["vmRightSize"]?["status"] as? String, "recommended", "the readable fleet store still answers")
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        let problem = try XCTUnwrap(reply.result["storageProblem"] as? String, reply.stdoutText)
+        XCTAssertTrue(problem.contains("history could not be read"), problem)
+        XCTAssertTrue(problem.contains("hook reports could not be read"), problem)
+        let reasons = ["redundantCI": "jobHistoryUnreadable", "selectiveTests": "jobHistoryUnreadable",
+                       "cacheKey": "hookStoreUnreadable", "preinstalledTemplate": "hookStoreUnreadable"]
+        for (type, reason) in reasons {
+            XCTAssertEqual(coverage(reply)[type]?["reason"] as? String, reason, type)
+            let detail = coverage(reply)[type]?["detail"] as? String ?? ""
+            XCTAssertTrue(detail.contains("unreadable.json"), detail)
+            XCTAssertFalse(detail.contains("No imported job") || detail.contains("collect nothing until"), detail)
+        }
 
-        // Another analytics command loads both stores, which sets the files aside; diagnose then reads them from memory.
+        // Another analytics command loads both stores, which sets the unreadable files aside. Diagnose then answers
+        // for the files as they are now, the same as a server that never saw the old ones.
         let loading = try await serve.harness.run(["analytics", "cache"])
         XCTAssertEqual(loading.exit, 0, loading.stdoutText)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appending(path: "job-history.unreadable.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appending(path: "hooks.unreadable.json").path))
         let loaded = try await diagnose(serve)
-        for answer in [reply, loaded] {
-            XCTAssertEqual(answer.exit, 0, answer.stdoutText)
-            let problem = try XCTUnwrap(answer.result["storageProblem"] as? String, answer.stdoutText)
-            XCTAssertTrue(problem.contains("history could not be read"), problem)
-            XCTAssertTrue(problem.contains("hook reports could not be read"), problem)
-            let reasons = ["redundantCI": "jobHistoryUnreadable", "selectiveTests": "jobHistoryUnreadable",
-                           "cacheKey": "hookStoreUnreadable", "preinstalledTemplate": "hookStoreUnreadable"]
-            for (type, reason) in reasons {
-                XCTAssertEqual(coverage(answer)[type]?["reason"] as? String, reason, type)
-                let detail = coverage(answer)[type]?["detail"] as? String ?? ""
-                XCTAssertTrue(detail.contains("unreadable.json"), detail)
-                XCTAssertFalse(detail.contains("No imported job") || detail.contains("collect nothing until"), detail)
-            }
+        let fresh = try await diagnose(try await self.serve(folder))
+        XCTAssertEqual(loaded.stdoutText, fresh.stdoutText)
+        XCTAssertTrue(loaded.result["storageProblem"] is NSNull, loaded.stdoutText)
+        XCTAssertEqual(coverage(loaded)["redundantCI"]?["reason"] as? String, "noJobHistory")
+        XCTAssertEqual(coverage(loaded)["cacheKey"]?["reason"] as? String, "noHookData")
+    }
+
+    func testAReadErrorEndsOnceTheStoreIsReadableAgain() async throws {
+        let folder = folder()
+        try await DiagnoseSeed.write(folder, fleet: nil, jobs: DiagnoseScenarios.localHistory(), cache: [])
+        try Data("not hook reports".utf8).write(to: folder.appending(path: "hooks.json"))
+        let running = try await serve(folder)
+        let unreadable = try await diagnose(running)
+        XCTAssertEqual(coverage(unreadable)["selectiveTests"]?["reason"] as? String, "hookStoreUnreadable", unreadable.stdoutText)
+
+        // The remedy: the app sets the unreadable file aside when it loads hook reports, then saves new ones.
+        let enabled = try await running.harness.run(["settings", "set", "analytics.hooks.repositories", DiagnoseSeed.app])
+        XCTAssertEqual(enabled.exit, 0, enabled.stdoutText)
+        for index in 0 ..< 12 {
+            let report = try JSONSerialization.data(withJSONObject: [
+                "kind": "cache", "repository": DiagnoseSeed.app, "jobID": 28_000 + index, "step": 2, "stepName": "Restore cache",
+                "key": "npm-deps", "result": "hit", "sizeBytes": 1_000, "restoreSeconds": 2, "saveSeconds": 1, "persistent": false
+            ])
+            let stored = try await running.harness.run(["analytics", "report"], stdin: report)
+            XCTAssertEqual(stored.result["stored"] as? Bool, true, stored.stdoutText)
         }
+
+        let remedied = try await diagnose(running)
+        let fresh = try await diagnose(try await serve(folder))
+        XCTAssertTrue(fresh.result["storageProblem"] is NSNull, fresh.stdoutText)
+        XCTAssertEqual(coverage(fresh)["selectiveTests"]?["status"] as? String, "recommended", fresh.stdoutText)
+        XCTAssertEqual(remedied.stdoutText, fresh.stdoutText, "the reply follows the stored files, not what the app once loaded")
     }
 
     func testOneUnreadableStoreWithholdsOnlyTheAdviceThatNeedsIt() async throws {

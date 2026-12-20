@@ -98,12 +98,11 @@ public final class HookTelemetry {
         ledger
     }
 
-    /// Stored reports without loading: the ledger in memory once loaded, else the saved file read without expiring,
-    /// saving or moving it. The problem says why the saved file could not be read.
+    /// Stored reports as saved: once pending saves finish, the file is read without expiring, saving or moving it, so
+    /// the answer depends on what is stored now and not on what the app found when it loaded. The problem says why the
+    /// saved file could not be read.
     public func savedReports() async -> (ledger: HookTelemetryLedger, problem: String?) {
-        if isLoaded {
-            return (ledger, storageProblem.flatMap { $0.hasPrefix(Self.readProblemPrefix) ? $0 : nil })
-        }
+        await flush()
         do {
             return (try await store.read() ?? HookTelemetryLedger(), nil)
         } catch {

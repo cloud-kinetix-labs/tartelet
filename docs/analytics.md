@@ -90,7 +90,7 @@ The app reads the file, not the `tartelet` command, so `TARTELET_HOSTS_FILE` ove
 
 ## Diagnose
 
-`tartelet analytics diagnose [--since D] [--host H]` returns ranked recommendations as JSON. It is advisory: it reads the stored fleet store, this Mac's job history and its hook reports, and changes nothing. It contacts no Mac and imports nothing, so run `analytics fleet` first for fresh fleet data. It reads the stores without loading them, so it saves nothing, expires nothing, leaves an unreadable store where it is, and does not drain the hook inbox. `--since` defaults to `28d`, the retention window, and a longer window is cut to it.
+`tartelet analytics diagnose [--since D] [--host H]` returns ranked recommendations as JSON. It is advisory: it reads the stored fleet store, this Mac's job history and its hook reports, and changes nothing. It contacts no Mac and imports nothing, so run `analytics fleet` first for fresh fleet data. It reads the stores as saved, once any pending save finishes, without loading them: the reply depends on the files as they are now, not on what the app found when it last loaded them. So it saves nothing, expires nothing, leaves an unreadable store where it is, and does not drain the hook inbox. `--since` defaults to `28d`, the retention window, and a longer window is cut to it.
 
 Each recommendation has:
 
@@ -120,8 +120,8 @@ Recommendations are ranked by confidence, then by estimated seconds saved, then 
 |---|---|
 | `noFleetData` | The fleet store is empty, or has no snapshot for `--host`. |
 | `fleetStoreUnreadable` | The fleet store could not be read; `storageProblem` says why. |
-| `jobHistoryUnreadable` | This Mac's saved job history could not be read, and no job in the window is in memory. Tartelet moves the file aside to `job-history.unreadable.json` when it loads job history; `tartelet history import` then reads the jobs again. |
-| `hookStoreUnreadable` | This Mac's saved hook reports could not be read, and none in the window are in memory. Tartelet moves the file aside to `hooks.unreadable.json` when it loads hook reports, as any other analytics command does. `selectiveTests` is withheld for this too, because a repository that already reports selective execution would look like one that does not. |
+| `jobHistoryUnreadable` | This Mac's saved job history cannot be read. Tartelet moves the file aside to `job-history.unreadable.json` when it loads job history; `tartelet history import` then reads the jobs again. |
+| `hookStoreUnreadable` | This Mac's saved hook reports cannot be read. Tartelet moves the file aside to `hooks.unreadable.json` when it loads hook reports, as any other analytics command does. `selectiveTests` is withheld for this too, because a repository that already reports selective execution would look like one that does not. |
 | `staleFleetData` | No host, or not the `--host` one, has a snapshot imported within the last hour. |
 | `noVMSpec` | No job in the window has CPU samples with its VM's vCPU count and RAM. |
 | `noPoolCounts` | No fresh snapshot carries its pool sizes. |

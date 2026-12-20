@@ -32,12 +32,9 @@ public final class FleetRepository {
         ledger
     }
 
-    /// The fleet store without loading it: the ledger in memory once loaded, else the saved file read without moving
-    /// an unreadable one aside. The problem says why it could not be read.
+    /// The fleet store as saved, read without moving an unreadable file aside, so the answer depends on what is
+    /// stored now and not on what the app found when it loaded. The problem says why it could not be read.
     public func savedLedger() async -> (ledger: FleetLedger, problem: String?) {
-        if isLoaded {
-            return (ledger, storageProblem)
-        }
         do {
             return (try await store.read() ?? FleetLedger(), nil)
         } catch {

@@ -147,13 +147,11 @@ public final class JobHistory {
             .max { ($0.startedAt ?? .distantPast) < ($1.startedAt ?? .distantPast) }
     }
 
-    /// Imported jobs without loading: the ledger in memory once loaded, else the saved file read without expiring,
-    /// saving or moving it. Callers that must change nothing read this instead of calling `load()`. The problem says
-    /// why the saved file could not be read.
+    /// Imported jobs as saved: once pending saves finish, the file is read without expiring, saving or moving it, so
+    /// the answer depends on what is stored now and not on what the app found when it loaded. Callers that must change
+    /// nothing read this instead of calling `load()`. The problem says why the saved file could not be read.
     public func savedJobs() async -> (jobs: [JobRecord], problem: String?) {
-        if isLoaded {
-            return (ledger.jobs, storageProblem.flatMap { $0.hasPrefix(Self.readProblemPrefix) ? $0 : nil })
-        }
+        await saving?.value
         do {
             return (try await store.read()?.jobs ?? [], nil)
         } catch {
