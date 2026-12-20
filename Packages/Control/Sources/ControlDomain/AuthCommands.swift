@@ -60,8 +60,7 @@ struct AuthCommands<Store: SettingsStore> {
                 return failure(.usage, code: "invalidValue", message: "gitHub.privateKey needs an RSA private key in PEM form.")
             }
             gitHub.setPrivateKey(input)
-            // The Keychain store keeps a parsed key, not the PEM bytes, so a successful write is one that leaves a key.
-            guard gitHub.privateKey != nil else {
+            guard gitHub.privateKey == input else {
                 return failure(.internalError, code: "storeFailed", message: "The credential store did not keep the value.")
             }
             if store.gitHubPrivateKeyName == nil {

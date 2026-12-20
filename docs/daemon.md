@@ -27,6 +27,15 @@ The daemon and the menu-bar app never own the control socket at the same time. S
 
 Settings and Keychain credentials saved through the daemon are the same ones the menu-bar app uses, and they persist across daemon restarts.
 
+## Credentials and the Keychain
+
+`tartelet auth set` never touches the Keychain itself. It hands the secret to the running app over the control socket, and the app writes it. `gitHub.privateKey` is stored as a Keychain password item, the same kind as `gitHub.appID` and the SSH logins, so it needs no keychain entitlement and works on a build signed without a provisioning profile.
+
+An older build kept the key as a Keychain key item. A build that can still reach that item reads it until the key is set again, and setting or clearing the key then removes it. A build without the keychain entitlement cannot see such an item at all: it stores a new password item and leaves the old one where it is.
+
+- **Prompts:** only the code signature that wrote an item reads it without a prompt. An ad hoc signed build gets a new signature on every rebuild, so after a rebuild the first read of an item the earlier build wrote waits for one "Always Allow" on the Mac's screen, and the command exits `75` while the app waits. A build signed with a certificate keeps the same signature across rebuilds, so its reads stay silent. The first `auth set` on a Mac creates the key item from the running build, so it raises no prompt.
+- **Locked login keychain:** with the keychain locked and no screen to ask for the password, as in a headless daemon, reads find nothing and writes fail at once. `auth status` then reports the credential `unset`, a pool cannot register, a write exits `70` (`storeFailed`) and keeps what was stored, and `auth clear` finds nothing to clear and reports `unset` while the item stays. `gitHub.privateKey` behaves exactly like `macOS.sshPassword` and `linux.sshPassword`. With a person logged in, the app waits on the unlock prompt instead and the command exits `75`.
+
 `tartelet schema` describes `daemon start`, `daemon stop`, and the `answeringProcess` field on `status`.
 
 To start the daemon at login and restore pools and the slots plan, see [Launching the headless daemon at login](login-restore.md).

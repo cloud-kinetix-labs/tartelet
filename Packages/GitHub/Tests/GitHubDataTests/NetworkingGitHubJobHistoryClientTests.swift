@@ -2,7 +2,6 @@ import Foundation
 import GitHubData
 import GitHubDomain
 import NetworkingDomain
-import Security
 import XCTest
 
 final class NetworkingGitHubJobHistoryClientTests: XCTestCase {
@@ -11,7 +10,7 @@ final class NetworkingGitHubJobHistoryClientTests: XCTestCase {
             "/app/installations": .ok(#"[{"id": 7, "app_id": 1, "account": {"login": "example-org"}}]"#),
             "/app/installations/7/access_tokens": .ok(#"{"token": "history-token"}"#)
         ])
-        let client = try makeClient(service, privateKey: makePrivateKey())
+        let client = try makeClient(service, privateKey: PrivateKeyFixture.pem())
 
         let token = try await client.getHistoryAccessToken(runnerScope: .organization)
 
@@ -26,7 +25,7 @@ final class NetworkingGitHubJobHistoryClientTests: XCTestCase {
             "/app/installations": .ok(#"[{"id": 7, "app_id": 1, "account": {"login": "example-org"}}]"#),
             "/app/installations/7/access_tokens": .status(422)
         ])
-        let client = try makeClient(service, privateKey: makePrivateKey())
+        let client = try makeClient(service, privateKey: PrivateKeyFixture.pem())
 
         do {
             _ = try await client.getHistoryAccessToken(runnerScope: .organization)
@@ -223,25 +222,6 @@ private extension NetworkingGitHubJobHistoryClientTests {
             credentialsStore: HistoryCredentialsStore(privateKey: privateKey),
             networkingService: service
         )
-    }
-
-    /// A throwaway RSA key in PEM, so the app's JWT can be signed without any real credential.
-    /// The JWT library rejects a rare generated key, so keep only one it has signed with.
-    func makePrivateKey() throws -> Data {
-        for _ in 1 ... 10 {
-            var error: Unmanaged<CFError>?
-            let attributes: [String: Any] = [kSecAttrKeyType as String: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits as String: 2_048]
-            guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &error),
-                  let der = SecKeyCopyExternalRepresentation(key, &error) as Data? else {
-                throw error!.takeRetainedValue() as Error
-            }
-            let body = der.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
-            let pem = Data("-----BEGIN RSA PRIVATE KEY-----\n\(body)\n-----END RSA PRIVATE KEY-----\n".utf8)
-            if (try? GitHubJWTTokenFactory.makeJWTToken(privateKey: pem, appID: "1")) != nil {
-                return pem
-            }
-        }
-        throw XCTSkip("Could not generate a signing key the JWT library accepts")
     }
 }
 

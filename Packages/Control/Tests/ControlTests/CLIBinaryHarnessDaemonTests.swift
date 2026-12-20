@@ -290,6 +290,7 @@ final class CLIBinaryHarnessDaemonTests: XCTestCase {
         )
         CLIEnvelope.assertValid(set)
         XCTAssertEqual(set.exit, 0, set.stdoutText)
+        try await storeAppKey(harness)
 
         let stopped = try await run(harness, ["daemon", "stop"])
         XCTAssertEqual(stopped.exit, 0, stopped.stdoutText)
@@ -307,6 +308,7 @@ final class CLIBinaryHarnessDaemonTests: XCTestCase {
             "set"
         )
         XCTAssertFalse(auth.stdoutText.contains(Self.planted))
+        expectAppKey(in: auth, "after a daemon restart")
 
         let halt = try await run(harness, ["daemon", "stop"])
         XCTAssertEqual(halt.exit, 0, halt.stdoutText)
@@ -324,8 +326,10 @@ final class CLIBinaryHarnessDaemonTests: XCTestCase {
             "set"
         )
         XCTAssertFalse(menuAuth.stdoutText.contains(Self.planted))
+        expectAppKey(in: menuAuth, "in the menu-bar app")
 
         _ = try await run(harness, ["auth", "clear", "linux.sshPassword"])
+        try await clearAppKey(harness)
     }
 
     func testDaemonRepliesMatchTheSchemasTheHelperReports() async throws {
@@ -491,6 +495,30 @@ private extension CLIBinaryHarnessDaemonTests {
         try? stdin.fileHandleForWriting.close()
         process.waitUntilExit()
         self.savedDefaults = nil
+    }
+
+    /// An app signed without keychain entitlements, as CI builds it, must keep the GitHub App key.
+    func storeAppKey(_ harness: CLIBinaryHarness) async throws {
+        let set = try await harness.run(["auth", "set", "gitHub.privateKey", "--stdin"], stdin: PrivateKeyFixture.pem())
+        CLIEnvelope.assertValid(set)
+        XCTAssertEqual(set.exit, 0, set.stdoutText)
+        XCTAssertFalse(set.stdoutText.contains("PRIVATE KEY"))
+        expectAppKey(in: try await run(harness, ["auth", "status"]), "right after it was stored")
+    }
+
+    func expectAppKey(in status: CLIBinaryHarness.Reply, _ when: String, file: StaticString = #filePath, line: UInt = #line) {
+        let key = (status.result["credentials"] as? [String: [String: Any]])?["gitHub.privateKey"]
+        XCTAssertEqual(key?["state"] as? String, "set", "the App key is set \(when)", file: file, line: line)
+        XCTAssertEqual(key?["works"] as? Bool, true, "the App key signs the App JWT \(when)", file: file, line: line)
+        XCTAssertFalse(status.stdoutText.contains("PRIVATE KEY"), file: file, line: line)
+    }
+
+    func clearAppKey(_ harness: CLIBinaryHarness) async throws {
+        let cleared = try await run(harness, ["auth", "clear", "gitHub.privateKey"])
+        XCTAssertEqual(cleared.exit, 0, cleared.stdoutText)
+        let status = try await run(harness, ["auth", "status"])
+        let key = (status.result["credentials"] as? [String: [String: Any]])?["gitHub.privateKey"]
+        XCTAssertEqual(key?["state"] as? String, "unset")
     }
 
     func requireHarness() throws -> CLIBinaryHarness {

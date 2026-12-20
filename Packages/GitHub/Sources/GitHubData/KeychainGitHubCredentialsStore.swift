@@ -9,9 +9,12 @@ public final class KeychainGitHubCredentialsStore: GitHubCredentialsStore {
         static let repositoryName = "github.credentials.repositoryName"
         static let ownerName = "github.credentials.ownerName"
         static let appId = "github.credentials.appId"
+        static let privateKey = "github.credentials.privateKey"
     }
 
-    private enum KeyTag {
+    /// Older builds kept the App key as a keychain key item under this tag. Writing one needs a keychain entitlement
+    /// that builds signed without a provisioning profile lack, so the key is a password item now and this is only read.
+    private enum LegacyKeyTag {
         static let privateKey = "github.credentials.privateKey"
     }
 
@@ -45,7 +48,11 @@ public final class KeychainGitHubCredentialsStore: GitHubCredentialsStore {
     }
     public var privateKey: Data? {
         access(keyPath: \.privateKey)
-        return keychain.key(withTag: KeyTag.privateKey)?.data
+        let password: Data? = keychain.password(
+            forAccount: PasswordAccount.privateKey,
+            belongingToService: serviceName
+        )
+        return password ?? keychain.key(withTag: LegacyKeyTag.privateKey)?.data
     }
 
     private let keychain: Keychain
@@ -123,10 +130,21 @@ public final class KeychainGitHubCredentialsStore: GitHubCredentialsStore {
 
     public func setPrivateKey(_ privateKeyData: Data?) {
         withMutation(keyPath: \.privateKey) {
-            if let privateKeyData, let key = RSAPrivateKey(privateKeyData) {
-                _ = keychain.setKey(key, withTag: KeyTag.privateKey)
+            if let privateKeyData, RSAPrivateKey(privateKeyData) != nil {
+                let stored = keychain.setPassword(
+                    privateKeyData,
+                    forAccount: PasswordAccount.privateKey,
+                    belongingToService: serviceName
+                )
+                if stored {
+                    keychain.removeKey(withTag: LegacyKeyTag.privateKey)
+                }
             } else {
-                keychain.removeKey(withTag: KeyTag.privateKey)
+                keychain.removePassword(
+                    forAccount: PasswordAccount.privateKey,
+                    belongingToService: serviceName
+                )
+                keychain.removeKey(withTag: LegacyKeyTag.privateKey)
             }
         }
     }
