@@ -69,6 +69,9 @@ struct AutotunePending: Codable, Equatable, Sendable {
     var pools: [String]
     var appliedAt: Date
     var holdoutEndsAt: Date
+    /// The `autotune.*` settings the change was made under, so a rollback can tell limits tightened since from a value
+    /// that was already outside them. Nil in a state file from before it was kept.
+    var limits: AutotuneSettings?
 }
 
 struct AutotuneState: Codable, Equatable, Sendable {

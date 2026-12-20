@@ -72,7 +72,7 @@ extension AutotuneCommands {
         let holdout = AutotuneDuration.holdout(guardrails)
         var applied = state
         applied.pending = AutotunePending(
-            targets: plan.targets, pools: plan.pools, appliedAt: now, holdoutEndsAt: now.addingTimeInterval(holdout)
+            targets: plan.targets, pools: plan.pools, appliedAt: now, holdoutEndsAt: now.addingTimeInterval(holdout), limits: guardrails
         )
         for target in plan.targets {
             applied.lastChanged[target.key] = now

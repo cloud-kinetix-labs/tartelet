@@ -26,7 +26,7 @@ extension AutotuneCommands {
                 targets: pending.targets
             )]
         }
-        let comparison = HoldoutComparison(pending, jobs: saved.jobs)
+        let comparison = HoldoutComparison(pending, jobs: saved.jobs, runnerPrefixes: templateRunnerPrefixes(pending))
         var evidence = comparison.evidence
         evidence.append(AuditEvidence(metric: "regressionPercent", value: Double(guardrails.regressionPercent)))
         guard let regression = comparison.regression(percent: guardrails.regressionPercent) else {
@@ -60,8 +60,8 @@ extension AutotuneCommands {
             )
         }
         let limits = settings.autotune
-        if let outside = await outsideLimits(pending.targets.map { ($0.key, $0.from) }, limits, listed: false) {
-            return kept("outsideLimits", "But \(outside), so the current value stays.")
+        if let forbidden = await rollbackForbidden(pending, now: limits) {
+            return kept("outsideLimits", "But \(forbidden), so the current value stays.")
         }
         var rolledBack = state
         rolledBack.pending = nil
@@ -106,6 +106,45 @@ extension AutotuneCommands {
         return nil
     }
 
+    /// A rollback restores the controller's own starting value. Only limits the operator changed since the change can
+    /// forbid it: the value must be outside today's limits and have been inside the ones the change was made under.
+    private func rollbackForbidden(_ pending: AutotunePending, now limits: AutotuneSettings) async -> String? {
+        let applied = pending.limits ?? limits
+        for target in pending.targets {
+            guard let outside = await outsideLimits([(target.key, target.from)], limits, listed: false) else {
+                continue
+            }
+            if !Self.hasLimits(target.key, limits) {
+                return outside
+            }
+            if await outsideLimits([(target.key, target.from)], applied, listed: false) == nil {
+                return "\(outside), which the limits allowed when the change was made"
+            }
+        }
+        return nil
+    }
+
+    private static func hasLimits(_ key: String, _ guardrails: AutotuneSettings) -> Bool {
+        if key.hasSuffix(".count") {
+            return (key.hasPrefix("macOS.") ? guardrails.macOSCount : guardrails.linuxCount) != nil
+        }
+        return guardrails.vcpus != nil || guardrails.memoryGiB != nil
+    }
+
+    /// Runners take their template's name unless the pool has a custom one, so a template change renames them. Jobs on
+    /// the runners of either template are this Mac's, although import attributes them only by the current name.
+    private func templateRunnerPrefixes(_ pending: AutotunePending) -> [String: [String]] {
+        var prefixes: [String: [String]] = [:]
+        for target in pending.targets {
+            guard let pool = RunnerPool.allCases.first(where: { target.key == "\($0.rawValue).template" }),
+                  settings[pool: pool, \.runnerName].trimmingCharacters(in: .whitespaces).isEmpty else {
+                continue
+            }
+            prefixes[pool.rawValue] = [target.from, target.to].filter { !$0.isEmpty }.map { $0 + "-" }
+        }
+        return prefixes
+    }
+
     static func iso(_ date: Date) -> String {
         ISO8601DateFormatter().string(from: date)
     }
@@ -116,12 +155,16 @@ struct HoldoutComparison {
     var before: [JobRecord]
     var after: [JobRecord]
 
-    /// Finished jobs a runner of this Mac took for the changed pools, by when they were created.
-    init(_ pending: AutotunePending, jobs: [JobRecord]) {
+    /// Finished jobs a runner of this Mac took for the changed pools, by when they were created. `runnerPrefixes` names,
+    /// per pool, runner names that are this Mac's too.
+    init(_ pending: AutotunePending, jobs: [JobRecord], runnerPrefixes: [String: [String]] = [:]) {
         let length = pending.holdoutEndsAt.timeIntervalSince(pending.appliedAt)
         let start = pending.appliedAt.addingTimeInterval(-length)
         let finished = jobs.filter { job in
-            job.ranHere && job.status == .completed && pending.pools.contains(job.pool?.rawValue ?? "")
+            guard job.status == .completed, let pool = job.pool?.rawValue, pending.pools.contains(pool) else {
+                return false
+            }
+            return job.ranHere || (runnerPrefixes[pool] ?? []).contains { prefix in Self.runner(job.runnerName, isNumbered: prefix) }
         }
         before = finished.filter { $0.createdAt >= start && $0.createdAt < pending.appliedAt }
         after = finished.filter { $0.createdAt >= pending.appliedAt && $0.createdAt < pending.holdoutEndsAt }
@@ -202,6 +245,14 @@ struct HoldoutComparison {
             )
         }
         return nil
+    }
+
+    static func runner(_ name: String?, isNumbered prefix: String) -> Bool {
+        guard let name, name.hasPrefix(prefix) else {
+            return false
+        }
+        let index = name.dropFirst(prefix.count)
+        return !index.isEmpty && index.allSatisfy(\.isNumber)
     }
 
     /// Only jobs that started have a queue wait; a job that never started still counts towards the failure rate.
