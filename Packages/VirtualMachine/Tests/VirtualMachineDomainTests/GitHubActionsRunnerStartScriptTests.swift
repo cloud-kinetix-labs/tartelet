@@ -170,6 +170,33 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
         XCTAssertTrue(env.contains { $0.hasPrefix("TARTELET_HOOKS_INBOX=") && $0.hasSuffix("/tartelet-hooks") })
     }
 
+    func testEveryDocumentedCacheMountGetsTheHookVariables() async throws {
+        let mounts: [(GuestFixture.System, String)] = [
+            (.macOS, "Volumes/My Shared Files/cache"),
+            (.linux, "mnt/shared/cache"),
+            (.linux, "mnt/cache"),
+            (.macOS, "Volumes/cache")
+        ]
+        for (system, mount) in mounts {
+            let fixture = try GuestFixture(system: system)
+            try fixture.installRunner(.preinstalled)
+            let share = fixture.rootURL.appending(path: mount)
+            try FileManager.default.createDirectory(at: share, withIntermediateDirectories: true)
+            fixture.environment["TARTELET_GUEST_ROOT"] = fixture.rootURL.path(percentEncoded: false)
+            var configuration = FakeRunnerConfiguration()
+            configuration.analyticsHooksEnabled = true
+            _ = try await connect(fixture, configuration: configuration)
+
+            let env = try XCTUnwrap(fixture.record("run-env")?.lines, "\(system) \(mount)")
+            XCTAssertTrue(env.contains("TARTELET_ANALYTICS_HOOKS=1"), "\(system) \(mount)")
+            XCTAssertTrue(
+                env.contains("TARTELET_HOOKS_INBOX=\(share.path(percentEncoded: false))/tartelet-hooks"),
+                "\(system) \(mount): \(env)"
+            )
+            XCTAssertTrue(FileManager.default.fileExists(atPath: share.appending(path: "tartelet-hooks").path))
+        }
+    }
+
     func testABlockedHookInboxDoesNotStopTheRunner() async throws {
         for system in [GuestFixture.System.macOS, .linux] {
             try await assertRunnerStarts(system: system, blockingInboxWith: .file)
