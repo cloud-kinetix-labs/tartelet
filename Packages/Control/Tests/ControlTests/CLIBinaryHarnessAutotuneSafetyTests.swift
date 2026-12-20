@@ -171,6 +171,39 @@ final class CLIBinaryHarnessAutotuneSafetyTests: AutotuneHarnessTestCase {
         XCTAssertEqual(refused.code, "stateUnreadable", "turning it on still needs a readable state")
     }
 
+    func testADryRunWhileOffSaysItWouldCancelTheHoldoutAndChangesNothing() async throws {
+        let folder = folder()
+        let serve = try await serve(folder)
+        try await seedLinuxQueue(serve, folder: folder)
+        try await set(serve, "autotune.linux.count", "1-3", "autotune.holdout", "1h")
+        try await tune(serve, ["enable"])
+        try await tune(serve, ["run"])
+        // An unreadable state file lets `disable` turn the controller off without cancelling the holdout.
+        let file = serve.world.opsFolder.appending(path: "Autotune/autotune.json")
+        let saved = try Data(contentsOf: file)
+        try Data("not json".utf8).write(to: file)
+        let off = try await tune(serve, ["disable"])
+        XCTAssertEqual(off.result["cancelledHoldout"] as? Bool, false, off.stdoutText)
+        try saved.write(to: file)
+
+        let dry = try await tune(serve, ["run", "--dry-run"])
+        let cancel = try XCTUnwrap(decisions(dry).first)
+        XCTAssertEqual(cancel["action"] as? String, "cancelled", dry.stdoutText)
+        let detail = cancel["detail"] as? String ?? ""
+        XCTAssertTrue(detail.contains("would cancel the holdout"), detail)
+        XCTAssertTrue(detail.contains("Dry run: nothing was changed."), detail)
+        let status = try await tune(serve, ["status"])
+        XCTAssertFalse(status.result["pending"] is NSNull, "a dry run cancels nothing")
+
+        let real = try await serve.harness.run(["analytics", "autotune", "run"])
+        XCTAssertEqual(real.code, "disabled", real.stdoutText)
+        let audit = try await audited(serve)
+        XCTAssertEqual(
+            audit.last?["detail"] as? String,
+            "Auto-tuning was turned off during the holdout. The change keeps its values and is no longer judged.", "\(audit)"
+        )
+    }
+
     func testATimedPassRecordsAnUnreadableStateFileOnce() async throws {
         let serve = try await serve(folder())
         try await tune(serve, ["enable"])

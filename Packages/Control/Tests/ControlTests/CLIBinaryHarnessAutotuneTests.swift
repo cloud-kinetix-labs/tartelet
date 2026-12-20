@@ -75,6 +75,10 @@ final class CLIBinaryHarnessAutotuneTests: AutotuneHarnessTestCase {
         XCTAssertEqual(change["type"] as? String, "poolRebalance")
         XCTAssertEqual(targets(change), [["linux.count", "1", "2"]])
         XCTAssertEqual(evidence(change)["queueWaitP90Seconds"], 600)
+        let detail = change["detail"] as? String ?? ""
+        XCTAssertFalse(detail.contains("Applied"), "a dry run must not say it applied the change: \(detail)")
+        XCTAssertTrue(detail.contains("Would apply"), detail)
+        XCTAssertTrue(detail.contains("Dry run: nothing was changed."), detail)
 
         try await expect(serve, "linux.count", 1, "nothing applied")
         let status = try await tune(serve, ["status"])
@@ -87,6 +91,9 @@ final class CLIBinaryHarnessAutotuneTests: AutotuneHarnessTestCase {
 
         let real = try await tune(serve, ["run"])
         XCTAssertEqual(targets(decisions(real).last), [["linux.count", "1", "2"]])
+        let realDetail = decisions(real).last?["detail"] as? String ?? ""
+        XCTAssertTrue(realDetail.contains(" Applied; judged after the holdout ends at "), realDetail)
+        XCTAssertFalse(realDetail.contains("Dry run"), realDetail)
         try await expect(serve, "linux.count", 2)
     }
 

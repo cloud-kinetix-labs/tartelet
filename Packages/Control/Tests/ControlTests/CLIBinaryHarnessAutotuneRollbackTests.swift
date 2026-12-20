@@ -40,6 +40,28 @@ final class CLIBinaryHarnessAutotuneRollbackTests: AutotuneHarnessTestCase {
         try await expect(serve, "linux.count", 1)
     }
 
+    func testADryRunRollbackSaysItWouldRollBackAndChangesNothing() async throws {
+        let (serve, folder) = try await changed(limits: "1-4", to: "2")
+        try await regress(serve, folder: folder, count: 2)
+        // A dry run judges the jobs already stored, so import them as a real run would.
+        let imported = try await serve.harness.run(["history", "import"])
+        XCTAssertEqual(imported.exit, 0, imported.stdoutText)
+
+        let dry = try await tune(serve, ["run", "--dry-run"])
+        let rollback = try XCTUnwrap(decisions(dry).first)
+        XCTAssertEqual(rollback["action"] as? String, "rolledBack", dry.stdoutText)
+        let detail = rollback["detail"] as? String ?? ""
+        XCTAssertFalse(detail.contains("Rolled back"), "a dry run must not say it rolled back: \(detail)")
+        XCTAssertTrue(detail.contains("Would roll back to the previous values."), detail)
+        XCTAssertTrue(detail.contains("Dry run: nothing was changed."), detail)
+        try await expect(serve, "linux.count", 2, "a dry run writes nothing")
+
+        let judged = try await tune(serve, ["run"])
+        let real = decisions(judged).first?["detail"] as? String ?? ""
+        XCTAssertTrue(real.hasSuffix(" Rolled back to the previous values."), real)
+        try await expect(serve, "linux.count", 1)
+    }
+
     func testATemplateChangeRollsBackOnARegression() async throws {
         let folder = folder()
         let serve = try await serve(folder)
