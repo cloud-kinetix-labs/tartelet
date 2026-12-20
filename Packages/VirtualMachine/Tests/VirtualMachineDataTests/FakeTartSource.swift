@@ -62,6 +62,11 @@ int main(int argc, char **argv) {
         // `agent-away-on-mv` and `agent-silent-on-mv` make the agent refuse that `mv` and stay away.
         // `fail-place-stop-after-restore` lets the first `mv` run, fails the second, then stops the VM after the restore `mv`.
         // `mv-hangs` lets the first guest `mv` finish, then waits and writes its pid to `mv-hanging`.
+        // Every guest `/bin/mv` is logged to `mv-log`. On the first one only: `away-after-mv` and `silent-after-mv` run it and
+        // then report the agent's connect message or exit 125, with `then-away` keeping the agent away afterwards.
+        // `odd-refusal-on-mv` refuses it with a message Tartelet does not know and keeps the agent away.
+        // `mv-lands-late` waits without running it and writes its pid to `mv-hanging`; the move then lands just before the
+        // next guest `rm` or `rmdir`, as a cancelled move the guest finishes later.
         // `agent-silent` and `agent-away` are an agent that cannot start the command and one that does not answer.
         static char guest[4096];
         int interactive = strcmp(argv[2], "-i") == 0;
@@ -90,6 +95,56 @@ int main(int argc, char **argv) {
                         fprintf(stderr, "VM \"%s\" is not running\n", name);
                         return 2;
                     }
+                }
+            }
+            int first_mv = 0;
+            if (strcmp(argv[a + 1], "/bin/mv") == 0) {
+                first_mv = access(vm(name, "mv-log"), F_OK) != 0;
+                FILE *log = fopen(vm(name, "mv-log"), "a");
+                if (log) {
+                    for (int i = a + 2; i < argc; i++) fprintf(log, "%s%s", argv[i], i + 1 < argc ? " " : "\n");
+                    fclose(log);
+                }
+            }
+            if (first_mv && access(vm(name, "odd-refusal-on-mv"), F_OK) == 0) {
+                FILE *away = fopen(vm(name, "agent-away"), "w");
+                if (away) fclose(away);
+                fputs("Error: simulated Tart refusal\n", stderr);
+                return 1;
+            }
+            int silent_after = first_mv && access(vm(name, "silent-after-mv"), F_OK) == 0;
+            if (silent_after || (first_mv && access(vm(name, "away-after-mv"), F_OK) == 0)) {
+                pid_t child = fork();
+                if (child == 0) { execvp(argv[a + 1], argv + a + 1); _exit(125); }
+                int status = 0;
+                if (child > 0) waitpid(child, &status, 0);
+                if (access(vm(name, "then-away"), F_OK) == 0) {
+                    FILE *away = fopen(vm(name, "agent-away"), "w");
+                    if (away) fclose(away);
+                }
+                if (silent_after) return 125;
+                fputs("Failed to connect to the VM using its control socket: code = -1, is the Tart Guest Agent running?\n", stderr);
+                return 1;
+            }
+            if (first_mv && access(vm(name, "mv-lands-late"), F_OK) == 0) {
+                FILE *late = fopen(vm(name, "late-mv"), "w");
+                if (late) { fprintf(late, "%s\n%s\n", argv[argc - 2], argv[argc - 1]); fclose(late); }
+                FILE *hanging = fopen(vm(name, "mv-hanging"), "w");
+                if (hanging) { fprintf(hanging, "%d\n", getpid()); fclose(hanging); }
+                sleep(20);
+                return 1;
+            }
+            if (strcmp(argv[a + 1], "/bin/rm") == 0 || strcmp(argv[a + 1], "/bin/rmdir") == 0) {
+                FILE *late = fopen(vm(name, "late-mv"), "r");
+                if (late) {
+                    static char from[4096], to[4096];
+                    if (fgets(from, sizeof from, late) && fgets(to, sizeof to, late)) {
+                        from[strcspn(from, "\n")] = 0;
+                        to[strcspn(to, "\n")] = 0;
+                        rename(from, to);
+                    }
+                    fclose(late);
+                    unlink(vm(name, "late-mv"));
                 }
             }
             if (access(vm(name, "stop-on-mv"), F_OK) == 0 && strcmp(argv[a + 1], "/bin/mv") == 0) {

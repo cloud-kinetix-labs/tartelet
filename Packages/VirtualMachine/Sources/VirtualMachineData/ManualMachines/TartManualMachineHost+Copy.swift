@@ -11,19 +11,28 @@ extension TartManualMachineHost {
             case .fromGuest:
                 return try await copyFromGuest(id, request)
             }
-        } catch let error as GuestCopyError {
-            throw error
-        } catch GuestCopyProcessError.timedOut {
-            throw GuestCopyError(.copyFailed, "The copy with \(id.name) did not finish in time. Look in the VM before trying again.")
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            throw GuestCopyError(.tart, "Tart could not copy a file with \(id.name): \(error.localizedDescription)")
+            throw copyError(error, id)
         }
     }
 }
 
 private extension TartManualMachineHost {
+    func copyError(_ error: Error, _ id: ManualMachineID) -> GuestCopyError {
+        if let error = error as? GuestCopyError {
+            return error
+        }
+        if case GuestCopyProcessError.timedOut? = error as? GuestCopyProcessError {
+            return GuestCopyError(.copyFailed, "The copy with \(id.name) did not finish in time. Look in the VM before trying again.")
+        }
+        if error is CancellationError {
+            return GuestCopyError(.copyFailed, "The copy with \(id.name) was cancelled before it finished.")
+        }
+        return GuestCopyError(.tart, "Tart could not copy a file with \(id.name): \(error.localizedDescription)")
+    }
+
     func copyToGuest(_ id: ManualMachineID, _ request: GuestCopyRequest) async throws -> GuestCopyResult {
         let host = request.hostPath
         let guest = request.guestPath
@@ -43,95 +52,74 @@ private extension TartManualMachineHost {
         defer { try? FileManager.default.removeItem(at: archive.directory) }
         let tar = try await guestTar(id)
         let directory = parent.isEmpty ? "." : parent
-        let scratch = (directory as NSString).appendingPathComponent(".tartelet-copy-\(UUID().uuidString)")
-        // The new item and the old destination each get a folder of their own, so neither can be named like the other.
-        let unpackedFolder = (scratch as NSString).appendingPathComponent("new")
-        let previous = ((scratch as NSString).appendingPathComponent("previous") as NSString).appendingPathComponent(name)
-        var movedAside = false
+        let scratch = Scratch(
+            folder: (directory as NSString).appendingPathComponent(".tartelet-copy-\(UUID().uuidString)"), name: name, guest: guest
+        )
+        var movingAside = false
         do {
-            try await guestRun(id, ["/bin/mkdir", "--", scratch, unpackedFolder, (scratch as NSString).appendingPathComponent("previous")])
-            let extracted = try await guestExec(id, [tar, "-C", unpackedFolder, "-xf", "-"], stdinFile: archive.tar)
+            try await guestRun(id, ["/bin/mkdir", "--", scratch.folder, scratch.new, scratch.previousFolder])
+            let extracted = try await guestExec(id, [tar, "-C", scratch.new, "-xf", "-"], stdinFile: archive.tar)
             try throwIfGuestFailed(extracted, id: id, doing: "write \(guest)")
-            try await placeOnGuest(
-                id, from: (unpackedFolder as NSString).appendingPathComponent(name), to: guest,
-                previous: previous, overwrite: request.overwrite, movedAside: &movedAside
-            )
-            try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch], cancellable: false)
-        } catch let kept as PreviousKept {
-            throw kept.error
+            if request.overwrite, try await guestExists(id, guest) {
+                // Set before the move: Tart can report a cancel or a refusal for a move that ran in the guest anyway.
+                movingAside = true
+                try await guestRun(id, ["/bin/mv", "--", guest, scratch.previous])
+            }
+            try await guestRun(id, ["/bin/mv", "--", (scratch.new as NSString).appendingPathComponent(name), guest])
         } catch {
-            if error is CancellationError || !(error is GuestCopyProcessError) {
-                if movedAside {
-                    do {
-                        try await putBackMovedAside(id, guest: guest, previous: previous)
-                    } catch let kept as PreviousKept {
-                        throw kept.error
-                    }
-                }
-                try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch], cancellable: false)
+            if movingAside {
+                throw await settleMoveAside(id, after: error, scratch: scratch)
+            }
+            if !(error is GuestCopyProcessError) {
+                try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch.folder], cancellable: false)
             }
             throw error
         }
+        try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch.folder], cancellable: false)
         return GuestCopyResult(destination: guest, bytesCopied: bytes)
     }
 
-    /// The old destination is in the scratch folder and could not be put back, so that folder must stay.
-    struct PreviousKept: Error {
-        var error: GuestCopyError
+    /// The copy's folder beside the destination. The new item and the old destination each get a folder of their own,
+    /// so neither can be named like the other.
+    struct Scratch {
+        var folder: String
+        var name: String
+        var guest: String
+
+        var new: String { (folder as NSString).appendingPathComponent("new") }
+        var previousFolder: String { (folder as NSString).appendingPathComponent("previous") }
+        var previous: String { (previousFolder as NSString).appendingPathComponent(name) }
     }
 
-    /// Whatever was there before stays until the new copy has been unpacked, and goes back if the move into place fails
-    /// or the copy is cancelled after the old destination has been moved aside. `movedAside` is set before that move, because
-    /// the move can finish even when Tart then reports that the copy was cancelled. Tart refusing that move with `notRunning`,
-    /// `missing` or `guestAgent` moved nothing, so the flag is cleared and that error is kept. After a restore the flag is
-    /// cleared so the outer cleanup does not ask the guest a second time.
-    func placeOnGuest(
-        _ id: ManualMachineID, from unpacked: String, to guest: String, previous: String, overwrite: Bool,
-        movedAside: inout Bool
-    ) async throws {
-        do {
-            if overwrite, try await guestExists(id, guest) {
-                movedAside = true
-                do {
-                    try await guestRun(id, ["/bin/mv", "--", guest, previous])
-                } catch let error as GuestCopyError
-                    where error.code == .notRunning || error.code == .missing || error.code == .guestAgent {
-                    movedAside = false
-                    throw error
-                }
-            }
-            try await guestRun(id, ["/bin/mv", "--", unpacked, guest])
-        } catch {
-            if movedAside {
-                try await putBackMovedAside(id, guest: guest, previous: previous)
-                movedAside = false
-            }
-            throw error
+    /// Once the move aside has been asked for, what the guest holds decides what happens, never which error Tart reported.
+    /// The old destination goes back once if it is in scratch and nothing took its place. Cleanup can only remove an empty
+    /// `previous` folder, so a move aside the guest finishes late is never deleted. Whenever the old destination may still
+    /// be in scratch, the scratch stays and the error of the step that failed also says where to find it.
+    func settleMoveAside(_ id: ManualMachineID, after failure: Error, scratch: Scratch) async -> Error {
+        let kept = keptError(failure, id, scratch)
+        // A step that timed out may still be running in the guest, and Tart that cannot start cannot ask it either.
+        guard !(failure is GuestCopyProcessError) else {
+            return kept
         }
+        do {
+            if try await guestExists(id, scratch.previous, cancellable: false),
+               try await !guestExists(id, scratch.guest, cancellable: false) {
+                try await guestRun(id, ["/bin/mv", "--", scratch.previous, scratch.guest], cancellable: false)
+            }
+            try await guestRun(id, ["/bin/rm", "-rf", "--", scratch.new], cancellable: false)
+            try await guestRun(id, ["/bin/rmdir", "--", scratch.previousFolder, scratch.folder], cancellable: false)
+        } catch {
+            return kept
+        }
+        return failure
     }
 
-    /// The move aside can finish even when its Tart process then reports that the copy was cancelled.
-    func putBackMovedAside(_ id: ManualMachineID, guest: String, previous: String) async throws {
-        let previousThere: Bool
-        let guestThere: Bool
-        do {
-            previousThere = try await guestExists(id, previous, cancellable: false)
-            guestThere = try await guestExists(id, guest, cancellable: false)
-        } catch {
-            throw PreviousKept(error: GuestCopyError(
-                .copyFailed, "The copy to \(guest) in \(id.name) failed, and whether the previous \(guest) is still at \(previous) could not be checked."
-            ))
-        }
-        guard previousThere, !guestThere else {
-            return
-        }
-        do {
-            try await guestRun(id, ["/bin/mv", "--", previous, guest], cancellable: false)
-        } catch {
-            throw PreviousKept(error: GuestCopyError(
-                .copyFailed, "The copy to \(guest) in \(id.name) failed, and the previous \(guest) could not be put back. It is at \(previous)."
-            ))
-        }
+    func keptError(_ failure: Error, _ id: ManualMachineID, _ scratch: Scratch) -> GuestCopyError {
+        let error = copyError(failure, id)
+        return GuestCopyError(
+            error.code,
+            "\(error.message) If \(scratch.guest) is missing from \(id.name), its previous version is at \(scratch.previous)."
+        )
     }
 
     func copyFromGuest(_ id: ManualMachineID, _ request: GuestCopyRequest) async throws -> GuestCopyResult {
