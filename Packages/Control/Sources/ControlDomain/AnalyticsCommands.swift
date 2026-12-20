@@ -37,8 +37,8 @@ struct AnalyticsCommands<Store: SettingsStore> {
         case ["analytics", "tests"]:
             return tests(invocation)
         case ["analytics", "report"]:
-            ingestInbox()
-            return report(input)
+            await ingestInbox()
+            return await report(input)
         case ["analytics", "cache"]:
             return cache(invocation)
         case ["analytics", "selective"]:
@@ -57,7 +57,7 @@ struct AnalyticsCommands<Store: SettingsStore> {
         await history.load()
         await hooks.load()
         hooks.expire()
-        ingestInbox()
+        await ingestInbox()
     }
 }
 
@@ -112,12 +112,12 @@ private extension AnalyticsCommands {
         return reply(TestAnalyticsProjection(JobHistoryAnalytics.tests(in: history.historyLedger, filter: filter), invocation: invocation))
     }
 
-    func report(_ input: Data) -> Data {
+    func report(_ input: Data) async -> Data {
         switch HookReportParser.parse(input, recordedAt: Date()) {
         case let .failure(.malformed(message)):
             return ControlJSON.failure(.usage, code: "malformedReport", message: message, app: app)
         case let .success(parsed):
-            return accept(parsed)
+            return await accept(parsed)
         }
     }
 
@@ -142,7 +142,7 @@ private extension AnalyticsCommands {
         reply(SelectiveAnalyticsProjection(HookAnalytics.selective(reports: hooks.stored.selective, jobs: history.recordedJobs)))
     }
 
-    func accept(_ parsed: ParsedHookReport) -> Data {
+    func accept(_ parsed: ParsedHookReport) async -> Data {
         let identity = identity(of: parsed)
         let job = storedJob(for: identity)
         guard jobMatches(identity, job: job),
@@ -153,13 +153,15 @@ private extension AnalyticsCommands {
             ))
         }
         hooks.record(parsed)
+        await hooks.flush()
+        let saved = !hooks.lastSaveFailed
         return reply(HookReportProjection(
-            accepted: true, stored: true, reason: nil,
+            accepted: true, stored: saved, reason: saved ? nil : "saveFailed",
             kind: identity.kind, repository: identity.repository, jobID: identity.jobID
         ))
     }
 
-    func ingestInbox() {
+    func ingestInbox() async {
         guard HookOptIn.isEnabled(store: settings) else {
             return
         }
@@ -175,7 +177,9 @@ private extension AnalyticsCommands {
                 accepted.append(parsed)
             }
         }
+        // Inbox files are already deleted, so a failed save keeps the reports in memory for the next persist.
         hooks.record(accepted)
+        await hooks.flush()
     }
 
     func storedJob(for identity: HookIdentity) -> JobRecord? {

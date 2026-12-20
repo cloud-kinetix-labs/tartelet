@@ -69,6 +69,8 @@ public struct HookTelemetryLedger: Codable, Equatable, Sendable {
 @MainActor
 @Observable
 public final class HookTelemetry {
+    private static let saveProblemPrefix = "Hook reports could not be saved"
+
     public private(set) var storageProblem: String?
 
     @ObservationIgnored private var ledger: HookTelemetryLedger
@@ -129,6 +131,11 @@ public final class HookTelemetry {
     public func flush() async {
         await saving?.value
     }
+
+    /// True when the newest finished save failed, so what `record` accepted exists only in memory.
+    public var lastSaveFailed: Bool {
+        storageProblem?.hasPrefix(Self.saveProblemPrefix) == true
+    }
 }
 
 private extension HookTelemetry {
@@ -157,14 +164,14 @@ private extension HookTelemetry {
                 try await store.save(snapshot)
                 await MainActor.run { self.clearSaveProblem() }
             } catch {
-                let message = "Hook reports could not be saved: \(error.localizedDescription)"
+                let message = "\(Self.saveProblemPrefix): \(error.localizedDescription)"
                 await MainActor.run { self.storageProblem = message }
             }
         }
     }
 
     func clearSaveProblem() {
-        if storageProblem?.hasPrefix("Hook reports could not be saved") == true {
+        if lastSaveFailed {
             storageProblem = nil
         }
     }

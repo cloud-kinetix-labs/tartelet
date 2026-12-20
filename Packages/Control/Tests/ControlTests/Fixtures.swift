@@ -522,6 +522,11 @@ final class World {
         UserDefaults().removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(at: slotsFolder)
         try? FileManager.default.removeItem(at: sshFolder)
+        try? FileManager.default.removeItem(at: fleetHostsBox.url)
+        try? FileManager.default.removeItem(
+            at: FileManager.default.homeDirectoryForCurrentUser
+                .appending(path: "Library/Preferences/\(suiteName).plist")
+        )
         if ownsOpsFolder {
             try? FileManager.default.removeItem(at: opsFolder)
         }

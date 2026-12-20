@@ -222,6 +222,7 @@ final class CLIBinaryHarnessHookAnalyticsTests: HookHarnessTestCase {
         let report = try XCTUnwrap(byName["analytics report"])
         XCTAssertEqual(report["writes"] as? Bool, true)
         XCTAssertTrue((report["details"] as? String ?? "").contains("malformedReport"))
+        XCTAssertTrue((report["details"] as? String ?? "").contains("saveFailed"))
         let cache = try XCTUnwrap(byName["analytics cache"])
         XCTAssertEqual(cache["writes"] as? Bool, false)
         let flags = Set((cache["flags"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String })
