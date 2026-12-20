@@ -24,7 +24,12 @@ struct AuditCaller: Codable, Equatable, Sendable {
     }
 }
 
-/// One recorded control-socket write. Optional keys are left out when they do not apply.
+struct AuditEvidence: Codable, Equatable, Sendable {
+    var metric: String
+    var value: Double
+}
+
+/// One recorded control-socket write, or one auto-tuning decision. Optional keys are left out when they do not apply.
 struct AuditEntry: Codable, Equatable, Sendable {
     var timestamp: Date
     var command: String
@@ -34,9 +39,12 @@ struct AuditEntry: Codable, Equatable, Sendable {
     var errorCode: String?
     var generationBefore: Int?
     var generationAfter: Int?
+    var reason: String?
+    var detail: String?
+    var evidence: [AuditEvidence]?
 
     enum CodingKeys: String, CodingKey {
-        case timestamp, command, arguments, caller, outcome, errorCode, generationBefore, generationAfter
+        case timestamp, command, arguments, caller, outcome, errorCode, generationBefore, generationAfter, reason, detail, evidence
     }
 
     func encode(to encoder: Encoder) throws {
@@ -49,6 +57,9 @@ struct AuditEntry: Codable, Equatable, Sendable {
         try container.encodeIfPresent(errorCode, forKey: .errorCode)
         try container.encodeIfPresent(generationBefore, forKey: .generationBefore)
         try container.encodeIfPresent(generationAfter, forKey: .generationAfter)
+        try container.encodeIfPresent(reason, forKey: .reason)
+        try container.encodeIfPresent(detail, forKey: .detail)
+        try container.encodeIfPresent(evidence, forKey: .evidence)
     }
 
     /// Flattened fields for the `audit` event type, whose `data` is a string map.
@@ -69,6 +80,12 @@ struct AuditEntry: Codable, Equatable, Sendable {
         }
         if let generationAfter {
             data["generationAfter"] = String(generationAfter)
+        }
+        if let reason {
+            data["reason"] = reason
+        }
+        if let detail {
+            data["detail"] = detail
         }
         return data
     }

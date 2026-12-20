@@ -409,6 +409,8 @@ final class World {
     var macOSGuests: @MainActor () -> Int? = { 0 }
     var ownPoolSeats = 0
     var clock = Date(timeIntervalSince1970: 1_800_000_000)
+    /// Added to the real time the control service reads, so a test can move past a cooldown or holdout.
+    var serviceClockOffset: TimeInterval = 0
     /// Read once, when `slots` is first used.
     var slotRetryAfter: TimeInterval = 60
     /// Matches the Settings window: GitHub, Tart home and the macOS pool lock while the template editor runs.
@@ -465,7 +467,9 @@ final class World {
         eventLog: eventLog,
         auditLog: auditLog,
         logsDirectory: logsFolder,
-        hooksDirectory: self.opsFolder.appending(path: "Hooks")
+        hooksDirectory: self.opsFolder.appending(path: "Hooks"),
+        autotuneDirectory: self.opsFolder.appending(path: "Autotune"),
+        now: { [unowned self] in Date().addingTimeInterval(self.serviceClockOffset) }
     )
 
     init(

@@ -1,4 +1,4 @@
-# Analytics (`analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`, `analytics selective`, `analytics snapshot`, `analytics fleet`, `analytics diagnose`)
+# Analytics (`analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`, `analytics selective`, `analytics snapshot`, `analytics fleet`, `analytics diagnose`, `analytics autotune`)
 
 Tartelet samples host and runner-VM resources continuously and keeps the samples beside job history. History import also stores each job's name, requested labels, step timings, and a JUnit summary when a job uploaded a test-report artifact. Each Mac can export an analytics snapshot; one local fleet store combines snapshots from every configured host.
 
@@ -132,3 +132,38 @@ Recommendations are ranked by confidence, then by estimated seconds saved, then 
 | `localDataOnly` | `--host` names another Mac; job history and hook reports are kept per Mac. |
 
 Only hosts whose snapshot is fresh are used; `hosts` lists each with its status and whether it was used. `--host` filters by fleet name: `local` for this Mac, or a name `analytics fleet` stored. Two names that reach the same Mac (the same `hostID`) count it once, under `local` when that is one of them and otherwise under the first name; `--host` with either name diagnoses that Mac, and both are listed as used. `storageProblem` is null, or says which of the fleet store, job history and hook reports could not be read. Unlike `vm exec --host`, it is not sent over ssh. Given the same stored data, `--since`, `--host` and moment, the reply is the same, byte for byte; the window and freshness are measured back from the current time, so a host turns stale an hour after its import. A bad `--since` exits `2` with `invalidSince`. An unknown `--host` exits `2` with `unknownHost`. When the app is not running the command exits `69`.
+
+## Auto-tuning
+
+`tartelet analytics autotune status|enable|disable|run [--dry-run]` is an opt-in controller that applies `diagnose`'s `poolRebalance` and `vmRightSize` advice for this Mac. It is off by default; `analytics autotune enable` or `settings set autotune.enabled true` turns it on, and the app then runs one pass every 15 minutes. `run` makes a pass now; `run --dry-run` reports the decisions a pass would make, on or off, and changes, saves and records nothing. A dry run's decisions keep the action a real pass would take (`changed`, `rolledBack`, `cancelled`); their `detail` says what a run would do and ends "Dry run: nothing was changed." Where a run would write a setting, a dry run asks `settings set --dry-run` instead, so a write a real run would have refused, such as a template rollback while that pool runs, is reported as the same `skipped`/`refused`.
+
+Guardrails are settings, and a value without limits is never changed:
+
+| Key | Takes | Default |
+|---|---|---|
+| `autotune.enabled` | true or false | false |
+| `autotune.macOS.count`, `autotune.linux.count` | `MIN-MAX` within the pool's maximum (2 for macOS, the guest limit), or empty | empty |
+| `autotune.vcpus`, `autotune.memoryGiB` | `MIN-MAX`, or empty | empty |
+| `autotune.templates` | comma-separated templates a VM size change may switch to | empty |
+| `autotune.cooldown`, `autotune.holdout` | a duration from `1m` to `90d`, such as `30m`, `6h`, `2d` | `24h` |
+| `autotune.regressionPercent` | 1 to 1000 | 50 |
+| `autotune.minimumConfidence` | 0 to 100, in percent | 50 |
+
+A pass:
+
+1. Off, it only cancels a change in its holdout, which keeps its values and is no longer judged. `disable` does the same at once.
+2. With a change whose holdout has ended, it runs `history import` (a dry run reads the jobs already stored). When the import fails or job history cannot be read, the change stays in its holdout and is judged on a later run (`historyUnavailable`). It then compares this Mac's finished jobs of the changed pool during the holdout with the same length of time before the change, and rolls back through `settings set` when:
+   - queue wait at p75 is worse by more than `autotune.regressionPercent` (waits under 60 s count as 60 s, so a quiet pool never reads as a regression);
+   - or the failure rate, counting `failure`, `timed_out` and `startup_failure`, is worse by more than that (rates under 5% count as 5%) and at least 3 more jobs failed than the earlier rate predicts;
+   - or 20 or more jobs finished before the change, and fewer than 20 and fewer than a quarter as many during the holdout (`throughputDrop`), which is how a pool that stopped taking jobs shows.
+
+   Otherwise fewer than 20 jobs on either side keeps the change as `insufficientEvidence`. A rollback restores the exact value the controller changed from, even when that value was outside the limits. A value someone changed since is left alone (`changedSince`), and so is a previous value the limits allowed when the change was made but forbid now, because someone tightened them during the holdout (`outsideLimits`). On a template change, jobs on the runners named after either template count as this Mac's, so the period before the change is judged too. The rollback saves its block before it writes the setting, so a crash between the two can never re-apply the rejected value; when that save fails nothing changes (`stateUnwritable`). A rolled-back value is not applied again until `analytics autotune enable` runs. A template rollback cannot be written while that pool runs, so it is retried on each pass until the pool stops. While a holdout runs, nothing else changes.
+
+   Why these defaults: below 20 jobs, a high percentile is just the slowest one or two jobs, so a single outlier would decide. The 75th percentile over 20 or more needs a quarter of the jobs to slow down. A 50% margin and a 3-job failure minimum keep one unrelated red build from rolling a change back and blocking it.
+3. Otherwise it reads `diagnose --host local` (with this Mac's own snapshot taken in memory when the stored one is missing or stale) and takes the highest-ranked recommendation that passes every check: its Mac is this one, its confidence reaches `autotune.minimumConfidence`, the target has limits, the value it starts from is the current setting, the clamped value moves the way the advice does (a value below or above the limits moves to the nearest limit, even past the advice, because the limits are the operator's floor and ceiling), the target is out of its cooldown, no rollback rejected that value, and the host capacity check, which includes the macOS guest limit, admits the result. Right before the write it reads the `autotune.*` settings and the target's value again and skips when either changed during the pass (`limitsChanged`, `staleAdvice`). The capacity check is the one a start makes, over the VMs running now plus those the change adds. The controller saves its state, with the new holdout, before it writes the setting; when that save fails nothing changes (`stateUnwritable`). At most one change per pass.
+
+A pool count is written with `settings set <pool>.count`. A same-host pool mix takes both counts from `allocation apply`'s review, each inside its limits as given. VM size comes from the template, so a size change switches `<pool>.template` to a template in `autotune.templates` whose vCPUs and memory equal the clamped advice, and only while that pool is stopped; otherwise it is skipped with `noMatchingTemplate` or `poolRunning`.
+
+Every decision goes into `tartelet audit` as command `analytics autotune`, caller `autotune`, outcome `changed`, `skipped`, `kept`, `rolledBack` or `cancelled`, with its `reason`, `detail` and `evidence`; its arguments are each target's key, old and new value. A skip is recorded again only when its reason changes, so a quiet controller does not crowd out other writes. `status` shows the guardrails, the change in its holdout, the last decision, each target's cooldown, rejected values, and `nextEligibleAt`: the end of the holdout, the earliest cooldown end when every limited target is cooling down, or null when it may act now.
+
+`run` exits `1` with `disabled` while off, `busy` while another writing pass decides, and `stateUnreadable` when the controller's state file cannot be read; in each case nothing changes. A dry run never makes another run busy. `disable` always turns the controller off, even when its state file cannot be read. A timed pass records an unreadable state file in `audit` once. Bad guardrail values exit `2` with `invalidValue` from `settings set`.

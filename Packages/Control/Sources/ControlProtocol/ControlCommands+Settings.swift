@@ -38,7 +38,9 @@ public extension ControlCommands {
                 + "`control.readOnlyUsers` is the comma-separated list of local users granted "
                 + "read-only access to the control socket. `analytics.hooks.repositories` and "
                 + "`analytics.hooks.templates` opt repositories or runner templates in to cache and "
-                + "selective-execution hook reports; both default to empty, which collects nothing.",
+                + "selective-execution hook reports; both default to empty, which collects nothing. "
+                + "`autotune.*` are the auto-tuning controller's switch and guardrails (see `analytics autotune run`); "
+                + "`autotune.enabled` defaults to false and an unset limit is null.",
             result: settingsGetResult, errors: SettingsErrors.reads
         ),
         ControlCommand(
@@ -56,7 +58,14 @@ public extension ControlCommands {
                 + "`control.readOnlyUsers` takes comma-separated local user names; an empty value grants nobody. "
                 + "A granted caller may read and every write is refused with exit 77. "
                 + "`analytics.hooks.repositories` takes comma-separated owner/name values; "
-                + "`analytics.hooks.templates` takes comma-separated template names. Empty values disable collection.",
+                + "`analytics.hooks.templates` takes comma-separated template names. Empty values disable collection. "
+                + "`autotune.enabled` takes true or false. `autotune.macOS.count`, `autotune.linux.count`, `autotune.vcpus` and "
+                + "`autotune.memoryGiB` take MIN-MAX, or an empty value for no limits, which the controller never changes; "
+                + "counts stay within each pool's maximum, vCPUs within 1-\(autotuneMaximumVCPUs), memory within "
+                + "1-\(autotuneMaximumMemoryGiB) GiB. `autotune.templates` takes comma-separated template names a VM size "
+                + "change may switch to. `autotune.cooldown` and `autotune.holdout` take a duration such as 30m, 6h or 2d "
+                + "(default 24h each). `autotune.regressionPercent` takes 1-1000 (default 50); "
+                + "`autotune.minimumConfidence` takes 0-100 (default 50).",
             writes: true, result: settingsSetResult, errors: SettingsErrors.writes
         )
     ]
