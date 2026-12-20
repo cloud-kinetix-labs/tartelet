@@ -398,7 +398,7 @@ A merge gate reads this line, not the prose below it, and any finding blocks the
 | `verdict` | `proven` for PROVEN. `partial` for PARTIALLY PROVEN. `disproven` for DISPROVEN or any failed claim. `untestable` when the run could not happen at all (infrastructure, toolchain, quota). An infrastructure failure is never `disproven`. |
 | `rest` | Only for `partial`: `deferred` when every unproven claim is a named deferral (see the bare-metal deferrals), `open` when one unproven claim could still be false. Otherwise `-`. |
 | `findings` | The number of defects found. Equal to the `Findings:` line in the visible part. A `disproven` verdict has at least one. |
-| `run` | `hosted` for the hosted routine. A local run writes the opaque id its brief gives (hexadecimal, 8 to 40 characters). |
+| `run` | `hosted` for the hosted routine. A local run writes the opaque id its brief gives (lowercase hexadecimal, 8 to 40 characters). |
 | `td` | `0` only when no claim or finding of the run concerns tests or docs. Otherwise `1`. When unsure, `1`: a later push that touches only tests or docs skips a new proof only after a `td=0` run (rule 5 in section 1). |
 
 The rubric's `UNTESTABLE (needs bare metal)` describes one claim. When the baseline checks ran and the only unproven claims are bare-metal deferrals, the overall verdict is `partial` with `rest=deferred`. `untestable` is for a run that could exercise nothing.
