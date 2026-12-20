@@ -121,21 +121,49 @@ final class CLIBinaryHarnessDiagnoseEvidenceTests: DiagnoseHarnessTestCase {
         try Data("not job history".utf8).write(to: folder.appending(path: "job-history.json"))
         try Data("not hook reports".utf8).write(to: folder.appending(path: "hooks.json"))
         let before = try tree(folder)
+        let serve = try await serve(folder)
 
-        let reply = try await diagnose(try await serve(folder))
-        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        let reply = try await diagnose(serve)
         XCTAssertEqual(try tree(folder), before, "nothing is set aside or rewritten")
-        let problem = try XCTUnwrap(reply.result["storageProblem"] as? String, reply.stdoutText)
-        XCTAssertTrue(problem.contains("history could not be read"), problem)
-        XCTAssertTrue(problem.contains("hook reports could not be read"), problem)
-        let reasons = ["redundantCI": "jobHistoryUnreadable", "selectiveTests": "jobHistoryUnreadable",
-                       "cacheKey": "hookStoreUnreadable", "preinstalledTemplate": "hookStoreUnreadable"]
-        for (type, reason) in reasons {
-            XCTAssertEqual(coverage(reply)[type]?["reason"] as? String, reason, type)
-            let detail = coverage(reply)[type]?["detail"] as? String ?? ""
-            XCTAssertTrue(detail.contains("unreadable.json"), detail)
-            XCTAssertFalse(detail.contains("No imported job") || detail.contains("collect nothing until"), detail)
-        }
         XCTAssertEqual(coverage(reply)["vmRightSize"]?["status"] as? String, "recommended", "the readable fleet store still answers")
+
+        // Another analytics command loads both stores, which sets the files aside; diagnose then reads them from memory.
+        let loading = try await serve.harness.run(["analytics", "cache"])
+        XCTAssertEqual(loading.exit, 0, loading.stdoutText)
+        let loaded = try await diagnose(serve)
+        for answer in [reply, loaded] {
+            XCTAssertEqual(answer.exit, 0, answer.stdoutText)
+            let problem = try XCTUnwrap(answer.result["storageProblem"] as? String, answer.stdoutText)
+            XCTAssertTrue(problem.contains("history could not be read"), problem)
+            XCTAssertTrue(problem.contains("hook reports could not be read"), problem)
+            let reasons = ["redundantCI": "jobHistoryUnreadable", "selectiveTests": "jobHistoryUnreadable",
+                           "cacheKey": "hookStoreUnreadable", "preinstalledTemplate": "hookStoreUnreadable"]
+            for (type, reason) in reasons {
+                XCTAssertEqual(coverage(answer)[type]?["reason"] as? String, reason, type)
+                let detail = coverage(answer)[type]?["detail"] as? String ?? ""
+                XCTAssertTrue(detail.contains("unreadable.json"), detail)
+                XCTAssertFalse(detail.contains("No imported job") || detail.contains("collect nothing until"), detail)
+            }
+        }
+    }
+
+    func testOneUnreadableStoreWithholdsOnlyTheAdviceThatNeedsIt() async throws {
+        let history = folder()
+        try await DiagnoseEvidenceScenarios.localOnly(history, history: false)
+        try Data("not job history".utf8).write(to: history.appending(path: "job-history.json"))
+        let noHistory = try await diagnose(try await serve(history))
+        XCTAssertEqual(noHistory.exit, 0, noHistory.stdoutText)
+        XCTAssertEqual(coverage(noHistory)["preinstalledTemplate"]?["reason"] as? String, "jobHistoryUnreadable", noHistory.stdoutText)
+        XCTAssertEqual(coverage(noHistory)["redundantCI"]?["reason"] as? String, "jobHistoryUnreadable")
+        XCTAssertNotEqual(coverage(noHistory)["cacheKey"]?["status"] as? String, "withheld", "hook reports still answer")
+
+        let hooks = folder()
+        try await DiagnoseSeed.write(hooks, fleet: nil, jobs: DiagnoseScenarios.localHistory(), cache: [])
+        try Data("not hook reports".utf8).write(to: hooks.appending(path: "hooks.json"))
+        let noHooks = try await diagnose(try await serve(hooks))
+        XCTAssertEqual(noHooks.exit, 0, noHooks.stdoutText)
+        XCTAssertEqual(coverage(noHooks)["selectiveTests"]?["reason"] as? String, "hookStoreUnreadable", noHooks.stdoutText)
+        XCTAssertEqual(coverage(noHooks)["cacheKey"]?["reason"] as? String, "hookStoreUnreadable")
+        XCTAssertEqual(coverage(noHooks)["redundantCI"]?["status"] as? String, "recommended", "job history still answers")
     }
 }
