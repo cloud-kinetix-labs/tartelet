@@ -33,7 +33,10 @@ public extension ControlCommands {
             summary: "Stream lifecycle and state changes as NDJSON, one JSON object per line.",
             details: "Each event line carries a monotonically increasing `seq` that is never reused across app restarts, a `type`, "
                 + "a `timestamp`, and `data`. Types include poolStarted, poolStopped, poolDraining, runnerStarting, runnerStopping, "
-                + "vmStarting, vmStopping, slotsGenerationSaved, slotsGenerationSettled and settingsChanged. "
+                + "vmStarting, vmStopping, slotsGenerationSaved, slotsGenerationSettled, slotsGenerationBlocked, "
+                + "slotsRoleRestart, runnerFinished, hookRan, settingsChanged and audit. "
+                + "An `audit` event is one control-socket write: `data` carries command, arguments, caller, outcome, "
+                + "errorCode when refused, and plan generation before and after a slots write. "
                 + "`--since SEQ` first replays retained events with seq greater than SEQ, then streams new events without gaps or duplicates. "
                 + "When SEQ is older than the retained history, the stream begins with an `eventsTruncated` line naming the oldest retained seq. "
                 + "`--last N` replays the most recent N retained events, then streams; a negative or non-numeric N exits 2. "
@@ -67,15 +70,29 @@ public extension ControlCommands {
     internal static let historyImport: [ControlCommand] = [
         ControlCommand(
             ["history", "import"],
+            flags: [
+                ControlFlag(
+                    "--wait", value: "S",
+                    summary: "Stay until the import finishes, for up to S seconds. Ends 3 with the operation id when it is still running."
+                )
+            ],
             summary: "Import job history from GitHub.",
             details: "Reads eligible jobs from GitHub and stores them in the local 28-day history, including each job's name and "
                 + "step timings. When a job uploaded a JUnit XML artifact, import also stores test counts, failing names and the "
                 + "slowest tests. Jobs without one are marked as having no test data. Running it again updates the same attempts "
                 + "in place and does not duplicate jobs or steps. Import stays read-only on GitHub and never stores secrets or raw "
-                + "log bodies. `tartelet history` still reads only what is already stored.",
+                + "log bodies. `tartelet history` still reads only what is already stored. "
+                + "Without `--wait`, the command stays until the import finishes. `--wait S` ends 3 with the operation id when S seconds "
+                + "pass first; the app goes on with the import.",
             writes: true,
-            result: "{added, updated, jobs, state}",
-            errors: [OpsErrors.unauthorized, OpsErrors.unreachable]
+            result: "{added, updated, jobs, state, id?}",
+            errors: [
+                OpsErrors.unauthorized, OpsErrors.unreachable,
+                ControlErrorCode(
+                    "stillPending", .pending,
+                    "--wait ended while the history import was still running. The error carries the operation id."
+                )
+            ]
         )
     ]
 

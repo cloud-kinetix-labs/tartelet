@@ -78,8 +78,21 @@ final class SlotRig {
     }
 
     var hostMacOSGuests: Int {
+        syncLauncherGuest()
         let roles = (qa.status.hasPrefix("running") ? 1 : 0) + (world.host.libraries[world.selectedLibrary]?["ci-mac"] == .running ? 1 : 0)
         return poolRunning + roles + outsideGuests
+    }
+
+    /// A running launcher VM shows up as a guest outside Tart, so its start claim can settle the way it does on a Mac.
+    func syncLauncherGuest() {
+        world.host.otherGuests.removeAll { $0.vmDirectory == "qa-1" }
+        guard qa.status.hasPrefix("running") else {
+            return
+        }
+        world.host.otherGuests.append(RunningGuest(
+            vmDirectory: "qa-1", spec: GuestSpec(os: .macOS, cpuCount: 2, memoryBytes: 8 << 30),
+            displayName: "qa-1", processLineage: [1]
+        ))
     }
 
     /// Captures control-server log lines so a test can assert a secret never reached them.

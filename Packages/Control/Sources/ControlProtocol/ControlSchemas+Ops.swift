@@ -30,7 +30,8 @@ extension ControlSchemas {
             "added": .integer(minimum: 0),
             "updated": .integer(minimum: 0),
             "jobs": .integer(minimum: 0),
-            "state": .string()
+            "state": .string(),
+            "id": .string(description: "The operation that imported, or is still importing, job history.")
         ],
         required: ["added", "updated", "jobs", "state"]
     )

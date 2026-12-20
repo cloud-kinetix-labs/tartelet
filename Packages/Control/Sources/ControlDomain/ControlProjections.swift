@@ -287,6 +287,19 @@ struct GuestCommandProjection: Encodable {
     }
 }
 
+/// A file or folder copied into or out of a guest.
+struct GuestCopyProjection: Encodable {
+    var vm: String
+    var destination: String
+    var bytesCopied: Int64
+
+    init(vm: String, _ result: GuestCopyResult) {
+        self.vm = vm
+        destination = result.destination
+        bytesCopied = result.bytesCopied
+    }
+}
+
 struct ImagesProjection: Encodable {
     struct Machine: Encodable {
         var name: String
