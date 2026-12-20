@@ -372,8 +372,8 @@ extension ControlSchemas {
     )
 
     static let snapshotPool = ControlJSONSchema.object(
-        ["pool": .string(), "count": .integer(minimum: 0), "template": nullableString],
-        required: ["pool", "count", "template"]
+        ["pool": .string(), "count": .integer(minimum: 0), "maximum": nullableInteger, "template": nullableString],
+        required: ["pool", "count", "maximum", "template"]
     )
 
     static let snapshotHour = ControlJSONSchema.object(

@@ -89,6 +89,41 @@ enum DiagnoseScenarios {
         return volatile + slow
     }
 
+    /// Ample, fresh data in which nothing crosses a threshold: CPU peaks at 65% and memory at 70%, queues stay at 5 s,
+    /// hosts sit at 50% every hour, a quarter of test runs fail, and the one cache key hits 75% with fast restores.
+    static func healthy(_ folder: URL) async throws {
+        let seed = DiagnoseSeed.self
+        let now = Date()
+        let macOS = (0 ..< 12).map { index in
+            Job(
+                id: 10_000 + index, workflow: "CI", name: "build", pool: .macOS, created: seed.at(day: 1 + index % 5, hour: 10, minute: index),
+                queue: 5, cpu: [200, 240, 260, 250], vcpus: 4, memory: 8 * seed.gib, peakMemory: 5_600 << 20
+            )
+        }
+        let linux = (0 ..< 20).map { index in
+            Job(id: 11_000 + index, workflow: "CI", name: "lint", pool: .linux, created: seed.at(day: 1 + index % 5, hour: 12, minute: index * 2), queue: 5)
+        }
+        let busy = Dictionary(uniqueKeysWithValues: (9 ... 17).map { ($0, 50.0) })
+        let studio = seed.stored(
+            "fleet-studio", host: "Studio Mac", jobs: macOS.map { seed.snapshotJob($0, host: "Studio Mac") },
+            hours: seed.hours(host: "Studio Mac", busy: busy), pools: seed.pools(macOS: 2, linux: 1), importedAt: now
+        )
+        let local = seed.stored(
+            FleetLedger.thisMac, host: "Example Mac", jobs: linux.map { seed.snapshotJob($0, host: "Example Mac") },
+            hours: seed.hours(host: "Example Mac", busy: busy), pools: seed.pools(macOS: 1, linux: 2), importedAt: now
+        )
+        let history = (0 ..< 12).map { index in
+            seed.record(Job(
+                id: 12_000 + index, workflow: "CI", name: "unit", pool: .macOS, created: seed.at(day: 1 + index % 5, hour: 9, minute: index * 5),
+                queue: 20, tests: JobTestRecord(
+                    total: 400, passed: index % 4 == 0 ? 399 : 400, failed: index % 4 == 0 ? 1 : 0, skipped: 0, failing: [], slowest: []
+                )
+            ))
+        }
+        let cache = (0 ..< 12).map { index in seed.cache(12_000 + index, key: "deps", result: index % 4 == 0 ? .miss : .hit, restore: 10, day: 1 + index % 5) }
+        try await seed.write(folder, fleet: FleetLedger(hosts: ["fleet-studio": studio, FleetLedger.thisMac: local]), jobs: history, cache: cache)
+    }
+
     /// Data that exists but is too old, too thin or from an older version for every kind.
     static func thin(_ folder: URL) async throws {
         let seed = DiagnoseSeed.self

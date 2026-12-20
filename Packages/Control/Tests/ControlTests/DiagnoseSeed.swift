@@ -83,8 +83,8 @@ enum DiagnoseSeed {
 
     static func pools(macOS: Int, linux: Int) -> [SnapshotPool] {
         [
-            SnapshotPool(pool: "macOS", count: macOS, template: macOS > 0 ? "macos-runner" : nil),
-            SnapshotPool(pool: "linux", count: linux, template: "ubuntu-runner")
+            SnapshotPool(pool: "macOS", count: macOS, maximum: 2, template: macOS > 0 ? "macos-runner" : nil),
+            SnapshotPool(pool: "linux", count: linux, maximum: 4, template: "ubuntu-runner")
         ]
     }
 

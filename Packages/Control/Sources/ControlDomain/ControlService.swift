@@ -520,7 +520,8 @@ private extension ControlService {
     func analyticsCommands() -> AnalyticsCommands<Store> {
         AnalyticsCommands(
             app: app, history: jobHistory, telemetry: telemetry, hooks: hookTelemetry, settings: settingsStore,
-            inbox: hookInbox, fleet: fleet, fleetSource: fleetSource, hostID: hostID
+            inbox: hookInbox, fleet: fleet, fleetSource: fleetSource, hostID: hostID,
+            poolMaxima: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, pools.fleet($0).maximumNumberOfMachines) })
         )
     }
 

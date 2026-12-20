@@ -171,10 +171,11 @@ extension FleetEvidence {
             confidences.append(rules.confidence(
                 samples: rows.count, minimum: rules.minimumGroupJobs, strength: strength, cap: rules.memoryPressureCap
             ))
-            reasons.append(
-                "the VM process reaches \(Int(((memoryPeak ?? 0) * 100).rounded()))% of \(rules.gib(key.memoryBytes)) "
-                    + "and the host was under memory pressure during \(pressureJobs) of \(rows.count) jobs"
-            )
+            var memoryText = "the host was under memory pressure during \(pressureJobs) of \(rows.count) jobs"
+            if let memoryPeak {
+                memoryText = "the VM process reaches \(Int((memoryPeak * 100).rounded()))% of \(rules.gib(key.memoryBytes)), and " + memoryText
+            }
+            reasons.append(memoryText)
         } else if let memoryPeak, memoryPeak <= rules.memoryIdle, key.memoryBytes >= rules.shrinkMemoryFrom,
                   let largest = rows.compactMap(\.peakMemoryBytes).max() {
             let proposed = max(rules.minimumMemory, rules.roundUpGiB(Double(largest) * rules.memoryHeadroom))
@@ -206,17 +207,16 @@ extension FleetEvidence {
         if let memoryPeak {
             evidence.append(DiagnosisEvidence(metric: "memoryPeakPercentP90", value: rules.round(memoryPeak * 100, places: 1)))
         }
-        let utilization: DiagnosisEstimate
+        var utilization: DiagnosisEstimate?
         if vcpus != key.vcpus {
             utilization = DiagnosisEstimate(
                 metric: "vmCPUPeakPercent", current: rules.round(cpuPeak * 100, places: 1),
                 estimated: rules.round(cpuPeak * Double(key.vcpus) / Double(vcpus) * 100, places: 1)
             )
-        } else {
-            let share = memoryPeak ?? 0
+        } else if let memoryPeak {
             utilization = DiagnosisEstimate(
-                metric: "vmMemoryPeakPercent", current: rules.round(share * 100, places: 1),
-                estimated: rules.round(share * Double(key.memoryBytes) / Double(memory) * 100, places: 1)
+                metric: "vmMemoryPeakPercent", current: rules.round(memoryPeak * 100, places: 1),
+                estimated: rules.round(memoryPeak * Double(key.memoryBytes) / Double(memory) * 100, places: 1)
             )
         }
         let settingsKey = "\(key.pool).template"
@@ -267,7 +267,7 @@ extension FleetEvidence {
                     found.append(recommendation)
                 }
             } else {
-                notes.append("\(pool) queues, but no fresh host with its template has spare room")
+                notes.append("\(pool) queues, but no fresh host with its template is below its VM limit and quiet enough to take one more")
             }
         }
         if !found.isEmpty {
@@ -281,13 +281,9 @@ extension FleetEvidence {
 
     private func rebalance(_ pool: String, rows: [FleetJob], fleetP90: Double) -> DiagnosisRecommendation? {
         let rules = DiagnosisRules.self
-        let candidates = pools.keys.sorted().filter { host in
-            guard let entry = count(of: pool, on: host) else {
-                return false
-            }
-            return !(entry.template ?? "").isEmpty
-        }
-        let total = max(1, candidates.compactMap { count(of: pool, on: $0)?.count }.reduce(0, +))
+        let running = pools.keys.sorted().filter { !(count(of: pool, on: $0)?.template ?? "").isEmpty }
+        let candidates = running.filter { count(of: pool, on: $0)?.canGrow == true }
+        let total = max(1, running.compactMap { count(of: pool, on: $0)?.count }.reduce(0, +))
         let created = rows.map(\.job.createdAt)
         let ended = rows.compactMap(\.job.completedAt)
         let span = max(3_600, (ended.max() ?? .distantPast).timeIntervalSince(created.min() ?? .distantPast))
@@ -353,8 +349,7 @@ extension FleetEvidence {
                 guard let spare = count(of: other, on: host), spare.count >= 1, let current = count(of: pool, on: host)?.count else {
                     continue
                 }
-                let otherP90 = rules.p90(jobs(on: host, pool: other)) ?? 0
-                guard otherP90 <= rules.queueQuietSeconds else {
+                guard let otherP90 = rules.p90(jobs(on: host, pool: other)), otherP90 <= rules.queueQuietSeconds else {
                     continue
                 }
                 var next = base
@@ -362,11 +357,9 @@ extension FleetEvidence {
                 next.evidence.append(DiagnosisEvidence(metric: "hostQueueWaitP90Seconds", value: rules.round(hostP90, places: 1)))
                 next.evidence.append(DiagnosisEvidence(metric: "otherPoolQueueWaitP90Seconds", value: rules.round(otherP90, places: 1)))
                 next.summary = "\(pool) jobs on \(host) wait \(Int(hostP90.rounded())) s at p90 while its \(other) pool waits "
-                    + "\(Int(otherP90.rounded())) s. Let the allocation review there move a VM from \(other) to \(pool); preview it with --dry-run."
-                next.changes = [
-                    DiagnosisChange(name: "\(pool).count", from: .number(Double(current)), to: .number(Double(current + 1))),
-                    DiagnosisChange(name: "\(other).count", from: .number(Double(spare.count)), to: .number(Double(spare.count - 1)))
-                ]
+                    + "\(Int(otherP90.rounded())) s with \(spare.count) VM\(spare.count == 1 ? "" : "s") and \(pool) at \(current). "
+                    + "Let the allocation review there rebalance the two pools; it picks the counts, so preview it with --dry-run."
+                next.changes = []
                 next.apply = DiagnosisApply(
                     route: .allocationApply, host: host, keys: ["\(pool).count", "\(other).count"], command: "tartelet allocation apply"
                 )

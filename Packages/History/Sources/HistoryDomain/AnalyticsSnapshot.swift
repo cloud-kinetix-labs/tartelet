@@ -74,16 +74,26 @@ public struct AnalyticsSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// One runner pool's configured size and template.
+/// One runner pool's configured size, the most VMs it may run on that Mac, and its template.
 public struct SnapshotPool: Codable, Equatable, Sendable {
     public var pool: String
     public var count: Int
+    public var maximum: Int?
     public var template: String?
 
-    public init(pool: String, count: Int, template: String?) {
+    public init(pool: String, count: Int, maximum: Int?, template: String?) {
         self.pool = pool
         self.count = count
+        self.maximum = maximum
         self.template = template
+    }
+
+    /// True when the pool has a template and room for one more VM. An unknown maximum is not room.
+    var canGrow: Bool {
+        guard let maximum, !(template ?? "").isEmpty else {
+            return false
+        }
+        return count < maximum
     }
 }
 

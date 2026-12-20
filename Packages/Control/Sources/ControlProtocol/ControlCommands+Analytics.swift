@@ -168,7 +168,7 @@ public extension ControlCommands {
                 + "jobs:[{host, repository, jobID, workflow?, jobName?, runnerLabels, runnerName?, pool?, ranHere, "
                 + "createdAt, startedAt?, completedAt?, queueWaitSeconds?, durationSeconds?, cpu, cpuPercents, peakMemoryBytes?, "
                 + "diskReadBytes?, diskWriteBytes?, networkRxBytes?, networkTxBytes?, vcpus?, memoryBytes?, memoryPressureSamples?}], "
-                + "hostHours:[{host, hourStart, hour, utilization?, idleSeconds?, sampleCount}], pools:[{pool, count, template?}]}",
+                + "hostHours:[{host, hourStart, hour, utilization?, idleSeconds?, sampleCount}], pools:[{pool, count, maximum?, template?}]}",
             errors: []
         ),
         ControlCommand(

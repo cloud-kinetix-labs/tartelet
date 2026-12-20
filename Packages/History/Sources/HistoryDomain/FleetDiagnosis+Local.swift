@@ -93,14 +93,16 @@ extension LocalEvidence {
                     repository: key.repository, workflow: key.workflow.isEmpty ? nil : key.workflow, jobName: key.name.isEmpty ? nil : key.name
                 ),
                 summary: "\(name) in \(workflow) of \(key.repository) started again from a different workflow run within "
-                    + "\(Int(rules.duplicateGapSeconds)) s, \(pairs) times. A concurrency group or narrower triggers would drop the copy.",
+                    + "\(Int(rules.duplicateGapSeconds)) s, \(pairs) times. If both runs test the same commit (history keeps no commit, "
+                    + "so two quick pushes look the same), a concurrency group or narrower triggers would drop the copy.",
                 evidence: [
                     DiagnosisEvidence(metric: "jobs", value: Double(runs.count)),
                     DiagnosisEvidence(metric: "duplicatePairs", value: Double(pairs)),
                     DiagnosisEvidence(metric: "duplicateRunnerSeconds", value: rules.round(seconds, places: 1))
                 ],
                 confidence: rules.confidence(
-                    samples: pairs, minimum: rules.minimumDuplicatePairs, strength: 2 * Double(pairs) / Double(runs.count)
+                    samples: pairs, minimum: rules.minimumDuplicatePairs, strength: 2 * Double(pairs) / Double(runs.count),
+                    cap: rules.redundantCap
                 ),
                 queueWait: nil,
                 utilization: nil,

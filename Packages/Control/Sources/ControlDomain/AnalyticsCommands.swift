@@ -19,6 +19,8 @@ struct AnalyticsCommands<Store: SettingsStore> {
     let fleet: FleetRepository
     let fleetSource: FleetSnapshotSource
     let hostID: String
+    /// The most VMs each pool may run on this Mac, as `settings set <pool>.count` allows.
+    let poolMaxima: [RunnerPool: Int]
 
     func handle(_ invocation: ControlInvocation, input: Data = Data()) async -> Data {
         await history.load()
@@ -237,6 +239,7 @@ private extension AnalyticsCommands {
                 SnapshotPool(
                     pool: pool.rawValue,
                     count: settings[pool: pool, \.numberOfVirtualMachines],
+                    maximum: poolMaxima[pool],
                     template: settings[pool: pool, \.virtualMachine].templateName
                 )
             }
@@ -750,6 +753,7 @@ struct SnapshotProjection: Encodable {
     struct Pool: Encodable {
         var pool: String
         var count: Int
+        var maximum: JSONMetric<Int>
         var template: JSONMetric<String>
     }
 
@@ -836,7 +840,7 @@ struct SnapshotProjection: Encodable {
             )
         }
         pools = (snapshot.pools ?? []).map { pool in
-            Pool(pool: pool.pool, count: pool.count, template: JSONMetric(value: pool.template))
+            Pool(pool: pool.pool, count: pool.count, maximum: JSONMetric(value: pool.maximum), template: JSONMetric(value: pool.template))
         }
         hostHours = snapshot.hostHours.map { hour in
             Hour(

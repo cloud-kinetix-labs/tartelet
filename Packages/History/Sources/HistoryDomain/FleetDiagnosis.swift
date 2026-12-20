@@ -280,6 +280,7 @@ enum DiagnosisRules {
     static let memoryPressureCap = 0.5
     static let timeOfDayCap = 0.6
     static let selectiveCap = 0.7
+    static let redundantCap = 0.6
 
     /// 0.25 to 1: half from how far the sample exceeds its minimum, half from how far the signal passes its threshold.
     static func confidence(samples: Int, minimum: Int, strength: Double, cap: Double = 1) -> Double {

@@ -208,6 +208,28 @@ final class CLIBinaryHarnessDiagnoseTests: XCTestCase {
         let staleOnly = try await diagnose(try await serve(thinFolder), ["--host", "fleet-attic"])
         XCTAssertEqual(coverage(staleOnly)["vmRightSize"]?["reason"] as? String, "staleFleetData")
         XCTAssertEqual(coverage(staleOnly)["redundantCI"]?["reason"] as? String, "localDataOnly")
+
+        let corruptFolder = folder()
+        try FileManager.default.createDirectory(at: corruptFolder, withIntermediateDirectories: true)
+        try Data("not a fleet store".utf8).write(to: corruptFolder.appending(path: "fleet.json"))
+        let corrupt = try await diagnose(try await serve(corruptFolder))
+        XCTAssertEqual(corrupt.exit, 0, corrupt.stdoutText)
+        XCTAssertNotNil(corrupt.result["storageProblem"] as? String)
+        for type in ["vmRightSize", "poolRebalance", "timeOfDayShift"] {
+            XCTAssertEqual(coverage(corrupt)[type]?["reason"] as? String, "fleetStoreUnreadable", type)
+        }
+    }
+
+    func testAmpleHealthyDataGivesNoFindingForEveryKind() async throws {
+        let folder = folder()
+        try await DiagnoseScenarios.healthy(folder)
+        let reply = try await diagnose(try await serve(folder))
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        XCTAssertTrue(recommendations(reply).isEmpty, reply.stdoutText)
+        for type in Self.types {
+            XCTAssertEqual(coverage(reply)[type]?["status"] as? String, "noFinding", "\(type): \(reply.stdoutText)")
+            XCTAssertTrue(coverage(reply)[type]?["reason"] is NSNull, type)
+        }
     }
 
     func testSameStoresGiveByteIdenticalRepliesAcrossRunsAndServers() async throws {
