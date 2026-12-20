@@ -58,6 +58,9 @@ int main(int argc, char **argv) {
         // `tar-hangs` makes that same `tar` wait and writes its pid to `tar-hanging`.
         // `stop-on-tar` stops the VM when that `tar` is asked, as a VM that dies just before unpack.
         // `stop-on-mv` stops the VM when `/bin/mv` is asked, before that move runs.
+        // `missing-on-mv` reports the VM gone when that `mv` is asked, before it runs.
+        // `agent-away-on-mv` and `agent-silent-on-mv` make the agent refuse that `mv` and stay away.
+        // `fail-place-stop-after-restore` lets the first `mv` run, fails the second, then stops the VM after the restore `mv`.
         // `mv-hangs` lets the first guest `mv` finish, then waits and writes its pid to `mv-hanging`.
         // `agent-silent` and `agent-away` are an agent that cannot start the command and one that does not answer.
         static char guest[4096];
@@ -93,6 +96,38 @@ int main(int argc, char **argv) {
                 write_state(name, "stopped");
                 fprintf(stderr, "VM \"%s\" is not running\n", name);
                 return 2;
+            }
+            if (access(vm(name, "missing-on-mv"), F_OK) == 0 && strcmp(argv[a + 1], "/bin/mv") == 0) {
+                unlink(vm(name, "config.json"));
+                unlink(vm(name, "state"));
+                fprintf(stderr, "the specified VM \"%s\" does not exist\n", name);
+                return 2;
+            }
+            if (access(vm(name, "agent-away-on-mv"), F_OK) == 0 && strcmp(argv[a + 1], "/bin/mv") == 0) {
+                FILE *away = fopen(vm(name, "agent-away"), "w");
+                if (away) fclose(away);
+                fputs("Failed to connect to the VM using its control socket: code = -1, is the Tart Guest Agent running?\n", stderr);
+                return 1;
+            }
+            if (access(vm(name, "agent-silent-on-mv"), F_OK) == 0 && strcmp(argv[a + 1], "/bin/mv") == 0) {
+                FILE *silent = fopen(vm(name, "agent-silent"), "w");
+                if (silent) fclose(silent);
+                return 125;
+            }
+            if (access(vm(name, "fail-place-stop-after-restore"), F_OK) == 0 && strcmp(argv[a + 1], "/bin/mv") == 0) {
+                int n = 0;
+                FILE *count = fopen(vm(name, "mv-count"), "r");
+                if (count) { if (fscanf(count, "%d", &n) != 1) n = 0; fclose(count); }
+                n++;
+                count = fopen(vm(name, "mv-count"), "w");
+                if (count) { fprintf(count, "%d\n", n); fclose(count); }
+                if (n == 2) { fputs("mv: simulated place failure\n", stderr); return 1; }
+                pid_t child = fork();
+                if (child == 0) { execvp(argv[a + 1], argv + a + 1); _exit(125); }
+                int status = 0;
+                if (child > 0) waitpid(child, &status, 0);
+                if (n >= 3) write_state(name, "stopped");
+                return child > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : 1;
             }
             if (access(vm(name, "tar-hangs"), F_OK) == 0) {
                 for (int i = a + 1; i < argc; i++) {

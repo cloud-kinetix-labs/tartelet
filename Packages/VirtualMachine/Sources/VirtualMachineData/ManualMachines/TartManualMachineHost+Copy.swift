@@ -82,8 +82,9 @@ private extension TartManualMachineHost {
 
     /// Whatever was there before stays until the new copy has been unpacked, and goes back if the move into place fails
     /// or the copy is cancelled after the old destination has been moved aside. `movedAside` is set before that move, because
-    /// the move can finish even when Tart then reports that the copy was cancelled. Tart refusing that move with `notRunning`
-    /// or `missing` moved nothing, so the flag is cleared and that error is kept.
+    /// the move can finish even when Tart then reports that the copy was cancelled. Tart refusing that move with `notRunning`,
+    /// `missing` or `guestAgent` moved nothing, so the flag is cleared and that error is kept. After a restore the flag is
+    /// cleared so the outer cleanup does not ask the guest a second time.
     func placeOnGuest(
         _ id: ManualMachineID, from unpacked: String, to guest: String, previous: String, overwrite: Bool,
         movedAside: inout Bool
@@ -93,7 +94,8 @@ private extension TartManualMachineHost {
                 movedAside = true
                 do {
                     try await guestRun(id, ["/bin/mv", "--", guest, previous])
-                } catch let error as GuestCopyError where error.code == .notRunning || error.code == .missing {
+                } catch let error as GuestCopyError
+                    where error.code == .notRunning || error.code == .missing || error.code == .guestAgent {
                     movedAside = false
                     throw error
                 }
@@ -102,6 +104,7 @@ private extension TartManualMachineHost {
         } catch {
             if movedAside {
                 try await putBackMovedAside(id, guest: guest, previous: previous)
+                movedAside = false
             }
             throw error
         }

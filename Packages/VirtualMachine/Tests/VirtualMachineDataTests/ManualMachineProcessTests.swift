@@ -607,6 +607,96 @@ extension ManualMachineProcessTests {
         XCTAssertEqual(try String(contentsOf: aside, encoding: .utf8), "old guest content")
     }
 
+    /// Tart refusing the move-aside `mv` without running it must keep that refusal, including `missing` and `guestAgent`.
+    func testATartRefusalAtTheMoveAsideKeepsItsOwnError() async throws {
+        let home = directory.appending(path: "home").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
+        let machines = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
+            selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
+        )
+        try await machines.createCopy(of: "base", named: "desk")
+        let desk = ManualMachineID(library: home, name: "desk")
+        let guest = directory.appending(path: "home/vms/desk")
+        try installGuestCommands(in: guest)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let guestDisk = directory.appending(path: "guest-disk")
+        let hostFolder = directory.appending(path: "host-files")
+        for folder in [guestDisk, hostFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try await machines.start(desk)
+
+        let cases: [(String, GuestCopyError.Code)] = [
+            ("agent-away-on-mv", .guestAgent), ("agent-silent-on-mv", .guestAgent), ("missing-on-mv", .missing)
+        ]
+        for (flag, code) in cases {
+            for leftover in ["agent-away", "agent-silent", "agent-away-on-mv", "agent-silent-on-mv", "missing-on-mv"] {
+                try? FileManager.default.removeItem(at: guest.appending(path: leftover))
+            }
+            try Data("{}".utf8).write(to: guest.appending(path: "config.json"))
+            try Data("running".utf8).write(to: guest.appending(path: "state"))
+            try Data().write(to: guest.appending(path: flag))
+            let name = "\(flag).txt"
+            let guestFile = guestDisk.appending(path: name)
+            let hostFile = hostFolder.appending(path: name)
+            try Data("old guest content".utf8).write(to: guestFile)
+            try Data("new host content".utf8).write(to: hostFile)
+            do {
+                _ = try await host.copy(desk, GuestCopyRequest(
+                    direction: .toGuest, hostPath: hostFile.path(percentEncoded: false),
+                    guestPath: guestFile.path(percentEncoded: false), overwrite: true
+                ))
+                XCTFail("a copy whose move aside was refused does not finish")
+            } catch let error as GuestCopyError {
+                XCTAssertEqual(error.code, code, "\(flag): \(error)")
+                XCTAssertFalse(error.message.contains("could not be checked"), "kept its own error: \(error)")
+            } catch {
+                XCTFail("\(flag) reports \(code), not \(error)")
+            }
+            XCTAssertEqual(try String(contentsOf: guestFile, encoding: .utf8), "old guest content")
+        }
+    }
+
+    /// A failed move into place restores once. If the VM stops after that restore, the copy keeps the move error.
+    func testAFailedMoveIntoPlaceKeepsItsErrorWhenTheVMStopsAfterRestore() async throws {
+        let home = directory.appending(path: "home").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
+        let machines = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
+            selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
+        )
+        try await machines.createCopy(of: "base", named: "desk")
+        let desk = ManualMachineID(library: home, name: "desk")
+        let guest = directory.appending(path: "home/vms/desk")
+        try installGuestCommands(in: guest)
+        try Data().write(to: guest.appending(path: "fail-place-stop-after-restore"))
+        try await machines.start(desk)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let guestDisk = directory.appending(path: "guest-disk")
+        let hostFolder = directory.appending(path: "host-files")
+        for folder in [guestDisk, hostFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let guestFile = guestDisk.appending(path: "report.txt")
+        let hostFile = hostFolder.appending(path: "report.txt")
+        try Data("old guest content".utf8).write(to: guestFile)
+        try Data("new host content".utf8).write(to: hostFile)
+        do {
+            _ = try await host.copy(desk, GuestCopyRequest(
+                direction: .toGuest, hostPath: hostFile.path(percentEncoded: false),
+                guestPath: guestFile.path(percentEncoded: false), overwrite: true
+            ))
+            XCTFail("a copy whose move into place failed does not finish")
+        } catch let error as GuestCopyError {
+            XCTAssertTrue(error.message.contains("simulated place failure"), "kept the move error: \(error)")
+            XCTAssertFalse(error.message.contains("could not be checked"), "did not replace it with a restore check: \(error)")
+        } catch {
+            XCTFail("a failed move into place reports that move, not \(error)")
+        }
+        XCTAssertEqual(try String(contentsOf: guestFile, encoding: .utf8), "old guest content")
+    }
+
     /// `vm copy-file --overwrite` at the process boundary. The stand-in's guest runs the guest's real `tar`, `mv` and `rm`
     /// on a temporary folder that plays the guest's disk. A guest `tar` that fails, as when the VM stops or the disk fills,
     /// must leave a destination that already exists exactly as it was, in both directions.
