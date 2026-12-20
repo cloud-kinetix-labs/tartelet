@@ -64,7 +64,7 @@ public extension ControlCommands {
                 + "counts stay within each pool's maximum, vCPUs within 1-\(autotuneMaximumVCPUs), memory within "
                 + "1-\(autotuneMaximumMemoryGiB) GiB. `autotune.templates` takes comma-separated template names a VM size "
                 + "change may switch to. `autotune.cooldown` and `autotune.holdout` take a duration such as 30m, 6h or 2d "
-                + "(default 24h each). `autotune.regressionPercent` takes 1-1000 (default 20); "
+                + "(default 24h each). `autotune.regressionPercent` takes 1-1000 (default 50); "
                 + "`autotune.minimumConfidence` takes 0-100 (default 50).",
             writes: true, result: settingsSetResult, errors: SettingsErrors.writes
         )

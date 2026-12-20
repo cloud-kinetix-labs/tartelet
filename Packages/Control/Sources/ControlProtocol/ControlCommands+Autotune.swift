@@ -27,7 +27,8 @@ public extension ControlCommands {
     static let autotuneFailureFloor = 0.05
     /// Failed jobs beyond what the earlier rate predicts that a failure regression also needs, so one unlucky job is noise.
     static let autotuneMinimumExtraFailures = 3
-    /// With enough jobs before the change, fewer than this share of them finishing during the holdout rolls back.
+    /// With enough jobs before the change, fewer than this share of them, and fewer than the minimum, finishing during the
+    /// holdout rolls back.
     static let autotuneThroughputDropShare = 0.25
     /// Shortest and longest `autotune.cooldown` and `autotune.holdout`, in seconds: one minute to 90 days.
     static let autotuneDurationBounds = 60 ... 7_776_000
@@ -87,7 +88,8 @@ public extension ControlCommands {
                 + "as \(autotuneQueueFloorSeconds) s), or the failure rate (failure, timed_out and startup_failure) is worse by "
                 + "more than that (rates under \(Int(autotuneFailureFloor * 100))% count as \(Int(autotuneFailureFloor * 100))%) "
                 + "with at least \(autotuneMinimumExtraFailures) more failed jobs than the earlier rate predicts, or, with "
-                + "\(autotuneMinimumJobs) or more jobs before, fewer than a quarter as many finish during the holdout "
+                + "\(autotuneMinimumJobs) or more jobs before, fewer than \(autotuneMinimumJobs) and fewer than a quarter as many "
+                + "finish during the holdout "
                 + "(throughputDrop). Fewer than \(autotuneMinimumJobs) on either side otherwise keeps the change, as "
                 + "insufficientEvidence. A rollback restores the exact value the controller changed from, even one outside the "
                 + "limits; it is skipped when someone changed the value since (changedSince) or tightened the limits so they "
