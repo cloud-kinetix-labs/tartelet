@@ -2,6 +2,7 @@ import ControlData
 import ControlProtocol
 import Darwin
 import Foundation
+import GitHubDomain
 import HistoryDomain
 import VirtualMachineDomain
 import XCTest
@@ -134,14 +135,23 @@ class AutotuneHarnessTestCase: DiagnoseHarnessTestCase {
         try await seed.write(folder, fleet: FleetLedger(hosts: [local.name: local]), jobs: history, cache: [])
     }
 
-    /// Finished Linux jobs this Mac ran, one a minute from `start`, each queued `queue` seconds.
-    func linuxJobs(from start: Date, count: Int, queue: Double, failures: Int = 0, firstID: Int) -> [JobRecord] {
+    /// Finished Linux jobs a runner of this Mac ran, one a minute from `start`, each queued `queue` seconds, as GitHub
+    /// returns them to `history import`.
+    func linuxJobs(from start: Date, count: Int, queue: Double, failures: Int = 0, firstID: Int) -> [GitHubWorkflowJob] {
         (0 ..< count).map { index in
-            DiagnoseSeed.record(Job(
-                id: firstID + index, workflow: "CI", name: "unit", pool: .linux, created: start.addingTimeInterval(Double(index) * 60),
-                queue: queue, duration: 30, conclusion: index < failures ? "failure" : "success"
-            ))
+            let created = start.addingTimeInterval(Double(index) * 60)
+            return GitHubWorkflowJob(
+                id: firstID + index, runID: firstID + index, runAttempt: 1, workflowName: "CI", status: "completed",
+                conclusion: index < failures ? "failure" : "success", createdAt: created, startedAt: created.addingTimeInterval(queue),
+                completedAt: created.addingTimeInterval(queue + 30), labels: ["self-hosted", "Linux"], runnerName: "linux-template-1"
+            )
         }
+    }
+
+    /// What GitHub answers to the `history import` a holdout judgement makes.
+    func gitHubHas(_ serve: HookServe, _ jobs: [GitHubWorkflowJob]) {
+        serve.world.historyClient.tokenError = nil
+        serve.world.historyClient.jobs = jobs
     }
 }
 

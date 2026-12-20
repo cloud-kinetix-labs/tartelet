@@ -16,6 +16,8 @@ struct AutotuneCommands<Store: SettingsStore> {
     let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
     let diagnose: (Date) async -> Diagnosis
     let savedJobs: () async -> (jobs: [JobRecord], problem: String?)
+    /// `history import`, so a holdout is judged on jobs that ran during it. Nil when it finished, else why not.
+    let importHistory: () async -> String?
     /// `allocation apply --dry-run`'s reply.
     let reviewAllocation: () async -> Data
     /// `settings set` with these KEY VALUE pairs; its reply.
@@ -87,7 +89,7 @@ struct AutotuneCommands<Store: SettingsStore> {
             decisions += await advise(guardrails: guardrails, state: &state, dryRun: dryRun)
         }
         if !dryRun {
-            // `disable` may land while this pass waited on diagnose or capacity; it wins.
+            // `disable` may land while this pass waited on diagnose, capacity or an import; it wins.
             if switchedOff, let pending = state.pending {
                 decisions.append(cancellation(pending))
                 state.pending = nil

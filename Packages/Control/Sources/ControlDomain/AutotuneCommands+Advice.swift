@@ -44,24 +44,36 @@ extension AutotuneCommands {
             case let .skip(reason, detail, targets):
                 decisions.append(decision(.skipped, reason, detail, targets))
             case let .apply(plan):
+                let holdout = TelemetryDuration.parse(guardrails.holdout) ?? 86_400
+                var applied = state
+                applied.pending = AutotunePending(
+                    targets: plan.targets, pools: plan.pools, appliedAt: now, holdoutEndsAt: now.addingTimeInterval(holdout)
+                )
+                for target in plan.targets {
+                    applied.lastChanged[target.key] = now
+                }
                 if !dryRun {
                     guard !switchedOff else {
                         decisions.append(offDuringPass(plan.targets, type: recommendation.kind.rawValue))
                         return decisions
                     }
+                    // The holdout is saved before the write, so a change is never made without one.
+                    do {
+                        try store.save(applied)
+                    } catch {
+                        decisions.append(decision(
+                            .skipped, "stateUnwritable", "The controller's state could not be saved, so nothing was changed.", plan.targets
+                        ))
+                        return decisions
+                    }
                     let written = settingsSet(plan.targets.flatMap { [$0.key, $0.to] })
                     guard ControlJSON.isOK(written) else {
+                        try? store.save(state)
                         decisions.append(decision(.skipped, "refused", ControlJSON.errorMessage(written), plan.targets))
                         continue
                     }
                 }
-                let holdout = TelemetryDuration.parse(guardrails.holdout) ?? 86_400
-                state.pending = AutotunePending(
-                    targets: plan.targets, pools: plan.pools, appliedAt: now, holdoutEndsAt: now.addingTimeInterval(holdout)
-                )
-                for target in plan.targets {
-                    state.lastChanged[target.key] = now
-                }
+                state = applied
                 decisions.append(decision(
                     .changed, "recommended",
                     recommendation.summary + " Applied; judged after the holdout ends at \(Self.iso(now.addingTimeInterval(holdout))).",

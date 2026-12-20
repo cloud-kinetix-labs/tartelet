@@ -70,7 +70,7 @@ public extension ControlCommands {
             ],
             summary: "One controller pass now: judge a finished holdout, or apply one recommendation inside the guardrails.",
             details: "The app also runs this every \(autotuneTickSeconds) seconds while auto-tuning is on. A run first judges a "
-                + "change whose holdout ended: it compares this Mac's queue wait (p90) and failure rate for the changed pool over "
+                + "change whose holdout ended: it runs `history import`, then compares this Mac's queue wait (p90) and failure rate for the changed pool over "
                 + "the holdout against the same length of time before the change, and rolls back to the previous values when either "
                 + "is worse by more than `autotune.regressionPercent` (queue waits under \(autotuneQueueFloorSeconds) s and "
                 + "failure rates under \(Int(autotuneFailureFloor * 100))% count as those floors). Fewer than "
@@ -83,7 +83,8 @@ public extension ControlCommands {
                 + "rejected that value. Pool counts are written with `settings set`; a pool mix uses `allocation apply`'s review "
                 + "to pick both counts. A VM size is changed only by switching the pool to a template named in "
                 + "`autotune.templates` whose vCPUs and memory equal the clamped advice, and only while the pool is stopped. "
-                + "At most one change per run. Every change, skip, keep and rollback is recorded in `audit` with its reason "
+                + "The controller's state, with the holdout, is saved before the write; if it cannot be saved nothing changes "
+                + "(stateUnwritable). At most one change per run. Every change, skip, keep and rollback is recorded in `audit` with its reason "
                 + "and evidence; a skip is recorded again only when its reason changes. Off, `run` exits 1 with disabled; "
                 + "`--dry-run` reports what it would do whether on or off, and records and changes nothing.",
             writes: true,

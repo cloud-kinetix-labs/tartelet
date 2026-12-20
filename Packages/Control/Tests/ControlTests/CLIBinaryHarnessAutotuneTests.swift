@@ -189,6 +189,22 @@ final class CLIBinaryHarnessAutotuneTests: AutotuneHarnessTestCase {
         XCTAssertEqual(reasons, ["recommended", "holdoutRunning", "insufficientEvidence", "cooldown", "recommended"])
     }
 
+    func testAStateFileThatCannotBeSavedBlocksTheChange() async throws {
+        let folder = folder()
+        let serve = try await serve(folder)
+        try await seedLinuxQueue(serve, folder: folder)
+        try await set(serve, "autotune.linux.count", "1-3")
+        try await tune(serve, ["enable"])
+        let directory = serve.world.opsFolder.appending(path: "Autotune")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+
+        let run = try await tune(serve, ["run"])
+        XCTAssertEqual(decisions(run).last?["reason"] as? String, "stateUnwritable", run.stdoutText)
+        try await expect(serve, "linux.count", 1, "no change without a saved holdout")
+    }
+
     func testWithheldAdviceIsSkippedOnceWithItsReason() async throws {
         let serve = try await serve(folder())
         try await set(serve, "autotune.linux.count", "1-3")

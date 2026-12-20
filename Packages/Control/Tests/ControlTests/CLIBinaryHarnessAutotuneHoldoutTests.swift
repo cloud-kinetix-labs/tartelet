@@ -1,6 +1,7 @@
 import ControlData
 import ControlProtocol
 import Foundation
+import GitHubDomain
 import HistoryDomain
 import XCTest
 
@@ -21,7 +22,8 @@ final class CLIBinaryHarnessAutotuneHoldoutTests: AutotuneHarnessTestCase {
         let history = linuxJobs(from: appliedAt.addingTimeInterval(-3_000), count: 8, queue: 20, firstID: 100)
             + linuxJobs(from: appliedAt.addingTimeInterval(300), count: 8, queue: 600, firstID: 200)
         advance(serve, by: 3_660)
-        try await seedLinuxQueue(serve, linuxCount: 2, history: history, folder: folder)
+        gitHubHas(serve, history)
+        try await seedLinuxQueue(serve, linuxCount: 2, folder: folder)
         let judged = try await tune(serve, ["run"])
         let rollback = try XCTUnwrap(decisions(judged).first)
         XCTAssertEqual(rollback["action"] as? String, "rolledBack", judged.stdoutText)
@@ -35,7 +37,8 @@ final class CLIBinaryHarnessAutotuneHoldoutTests: AutotuneHarnessTestCase {
         let status = try await tune(serve, ["status"])
         XCTAssertEqual((status.result["blocked"] as? [[String: Any]])?.first?["value"] as? String, "2")
         advance(serve, by: 1_860)
-        try await seedLinuxQueue(serve, history: history, folder: folder)
+        gitHubHas(serve, history)
+        try await seedLinuxQueue(serve, folder: folder)
         let again = try await tune(serve, ["run"])
         XCTAssertEqual(decisions(again).first?["reason"] as? String, "rolledBackBefore", again.stdoutText)
         try await expect(serve, "linux.count", 1)
@@ -69,7 +72,8 @@ final class CLIBinaryHarnessAutotuneHoldoutTests: AutotuneHarnessTestCase {
         let history = linuxJobs(from: appliedAt.addingTimeInterval(-3_000), count: 8, queue: 40, failures: 1, firstID: 100)
             + linuxJobs(from: appliedAt.addingTimeInterval(300), count: 8, queue: 45, failures: 1, firstID: 200)
         advance(serve, by: 3_660)
-        try await seedLinuxQueue(serve, linuxCount: 2, history: history, folder: folder)
+        gitHubHas(serve, history)
+        try await seedLinuxQueue(serve, linuxCount: 2, folder: folder)
         let judged = try await tune(serve, ["run"])
         let kept = try XCTUnwrap(decisions(judged).first)
         XCTAssertEqual(kept["action"] as? String, "kept", judged.stdoutText)
@@ -88,7 +92,8 @@ final class CLIBinaryHarnessAutotuneHoldoutTests: AutotuneHarnessTestCase {
         let second = try await tune(serve, ["run"])
         XCTAssertEqual(targets(decisions(second).last), [["linux.count", "2", "3"]], second.stdoutText)
         advance(serve, by: 3_660)
-        try await seedLinuxQueue(serve, linuxCount: 3, history: failing, folder: folder)
+        gitHubHas(serve, failing)
+        try await seedLinuxQueue(serve, linuxCount: 3, folder: folder)
         let rolled = try await tune(serve, ["run"])
         XCTAssertEqual(decisions(rolled).first?["reason"] as? String, "failureRateRegression", rolled.stdoutText)
         try await expect(serve, "linux.count", 2)
@@ -114,7 +119,8 @@ final class CLIBinaryHarnessAutotuneHoldoutTests: AutotuneHarnessTestCase {
         let history = linuxJobs(from: appliedAt.addingTimeInterval(-3_000), count: 8, queue: 20, firstID: 100)
             + linuxJobs(from: appliedAt.addingTimeInterval(300), count: 8, queue: 900, firstID: 200)
         advance(serve, by: 3_660)
-        try await seedLinuxQueue(serve, linuxCount: 2, history: history, folder: folder)
+        gitHubHas(serve, history)
+        try await seedLinuxQueue(serve, linuxCount: 2, folder: folder)
         let refused = try await tune(serve, ["run"])
         XCTAssertEqual(refused.code, "disabled")
         await serve.world.service.autotuneTick()

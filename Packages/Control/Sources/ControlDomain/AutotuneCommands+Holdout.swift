@@ -16,6 +16,9 @@ extension AutotuneCommands {
                 targets: pending.targets
             )]
         }
+        // Jobs reach the ledger only through an import, so read GitHub first. A dry run reads what is stored.
+        let importProblem = dryRun ? nil : await importHistory()
+        let imported = importProblem.map { " Job history could not be imported (\($0)), so this used the jobs already stored." } ?? ""
         let comparison = await compare(pending)
         var evidence = comparison.evidence
         evidence.append(AuditEvidence(metric: "regressionPercent", value: Double(guardrails.regressionPercent)))
@@ -23,7 +26,7 @@ extension AutotuneCommands {
             state.pending = nil
             return [AutotuneDecision(
                 at: now, action: .kept, reason: comparison.isThin ? "insufficientEvidence" : "noRegression",
-                detail: comparison.keptDetail(percent: guardrails.regressionPercent), targets: pending.targets, evidence: evidence
+                detail: comparison.keptDetail(percent: guardrails.regressionPercent) + imported, targets: pending.targets, evidence: evidence
             )]
         }
         if let moved = pending.targets.first(where: { currentValue($0.key) != $0.to }) {
@@ -55,7 +58,7 @@ extension AutotuneCommands {
         }
         return [AutotuneDecision(
             at: now, action: .rolledBack, reason: regression.reason,
-            detail: regression.detail + " Rolled back to the previous values.",
+            detail: regression.detail + " Rolled back to the previous values." + imported,
             targets: pending.targets.map { AutotuneTarget(key: $0.key, from: $0.to, to: $0.from) }, evidence: evidence
         )]
     }

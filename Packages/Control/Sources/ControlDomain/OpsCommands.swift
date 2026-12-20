@@ -45,6 +45,11 @@ struct OpsCommands<Store: SettingsStore> {
         }
     }
 
+    /// `history import`, waiting for it to finish.
+    func importHistoryNow() async -> Data {
+        await importHistory(wait: nil)
+    }
+
     /// `allocation apply --dry-run`: the counts the review would save, saving nothing.
     func allocationReview() async -> Data {
         await allocationApply(dryRun: true)

@@ -561,6 +561,10 @@ private extension ControlService {
             readCapacity: readCapacity,
             diagnose: { await analytics.diagnosisForThisMac(now: $0) },
             savedJobs: { [jobHistory] in await jobHistory.savedJobs() },
+            importHistory: {
+                let reply = await self.ops().importHistoryNow()
+                return ControlJSON.isOK(reply) ? nil : ControlJSON.errorMessage(reply)
+            },
             reviewAllocation: { await self.ops().allocationReview() },
             settingsSet: { pairs in
                 guard let invocation = try? ControlCommands.parse(["settings", "set"] + pairs) else {
