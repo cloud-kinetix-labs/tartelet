@@ -151,9 +151,7 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
     func testAnalyticsHooksStayOffUnlessTheTemplateIsOptedIn() async throws {
         let fixture = try GuestFixture(system: .macOS)
         try fixture.installRunner(.preinstalled)
-        try FileManager.default.createDirectory(
-            at: fixture.homeURL.appending(path: "cache"), withIntermediateDirectories: true
-        )
+        try makeCacheShare(in: fixture)
         _ = try await connect(fixture)
         XCTAssertFalse(fixture.record("run-env")?.trimmed.contains("TARTELET_ANALYTICS_HOOKS") ?? false)
 
@@ -162,7 +160,7 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
         for system in [GuestFixture.System.macOS, .linux] {
             let enabled = try GuestFixture(system: system)
             try enabled.installRunner(.preinstalled)
-            try enabled.mountSharedFolders(at: enabled.homeURL.appending(path: "cache"))
+            try makeCacheShare(in: enabled)
             _ = try await connect(enabled, configuration: configuration)
             let env = try XCTUnwrap(enabled.record("run-env")?.lines, "\(system)")
             XCTAssertTrue(env.contains("TARTELET_ANALYTICS_HOOKS=1"), "\(system)")
@@ -297,11 +295,25 @@ private extension GitHubActionsRunnerStartScriptTests {
         case readOnlyShare
     }
 
+    @discardableResult
+    func makeCacheShare(in fixture: GuestFixture) throws -> URL {
+        let mount = switch fixture.system {
+        case .macOS:
+            "Volumes/My Shared Files"
+        case .linux:
+            "mnt/shared"
+        }
+        try fixture.mountSharedFolders(at: fixture.rootURL.appending(path: mount))
+        let share = fixture.rootURL.appending(path: mount).appending(path: "cache")
+        try FileManager.default.createDirectory(at: share, withIntermediateDirectories: true)
+        fixture.environment["TARTELET_GUEST_ROOT"] = fixture.rootURL.path(percentEncoded: false)
+        return share
+    }
+
     func assertRunnerStarts(system: GuestFixture.System, blockingInboxWith blocked: BlockedInbox) async throws {
         let fixture = try GuestFixture(system: system)
         try fixture.installRunner(.preinstalled)
-        let cache = fixture.homeURL.appending(path: "cache")
-        try fixture.mountSharedFolders(at: cache)
+        let cache = try makeCacheShare(in: fixture)
         let inbox = cache.appending(path: "tartelet-hooks")
         switch blocked {
         case .file:
