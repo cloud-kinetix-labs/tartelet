@@ -47,20 +47,21 @@ private extension TartManualMachineHost {
         // The new item and the old destination each get a folder of their own, so neither can be named like the other.
         let unpackedFolder = (scratch as NSString).appendingPathComponent("new")
         let previous = ((scratch as NSString).appendingPathComponent("previous") as NSString).appendingPathComponent(name)
+        var movedAside = false
         do {
             try await guestRun(id, ["/bin/mkdir", "--", scratch, unpackedFolder, (scratch as NSString).appendingPathComponent("previous")])
             let extracted = try await guestExec(id, [tar, "-C", unpackedFolder, "-xf", "-"], stdinFile: archive.tar)
             try throwIfGuestFailed(extracted, id: id, doing: "write \(guest)")
             try await placeOnGuest(
                 id, from: (unpackedFolder as NSString).appendingPathComponent(name), to: guest,
-                previous: previous, overwrite: request.overwrite
+                previous: previous, overwrite: request.overwrite, movedAside: &movedAside
             )
             try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch], cancellable: false)
         } catch let kept as PreviousKept {
             throw kept.error
         } catch {
             if error is CancellationError || !(error is GuestCopyProcessError) {
-                if request.overwrite {
+                if movedAside {
                     do {
                         try await putBackMovedAside(id, guest: guest, previous: previous)
                     } catch let kept as PreviousKept {
@@ -80,17 +81,20 @@ private extension TartManualMachineHost {
     }
 
     /// Whatever was there before stays until the new copy has been unpacked, and goes back if the move into place fails
-    /// or the copy is cancelled after the old destination has been moved aside.
+    /// or the copy is cancelled after the old destination has been moved aside. `movedAside` is set before that move, because
+    /// the move can finish even when Tart then reports that the copy was cancelled.
     func placeOnGuest(
-        _ id: ManualMachineID, from unpacked: String, to guest: String, previous: String, overwrite: Bool
+        _ id: ManualMachineID, from unpacked: String, to guest: String, previous: String, overwrite: Bool,
+        movedAside: inout Bool
     ) async throws {
         do {
             if overwrite, try await guestExists(id, guest) {
+                movedAside = true
                 try await guestRun(id, ["/bin/mv", "--", guest, previous])
             }
             try await guestRun(id, ["/bin/mv", "--", unpacked, guest])
         } catch {
-            if overwrite {
+            if movedAside {
                 try await putBackMovedAside(id, guest: guest, previous: previous)
             }
             throw error

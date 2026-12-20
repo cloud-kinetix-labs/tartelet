@@ -560,39 +560,67 @@ extension ManualMachineProcessTests {
         let guestFile = guestDisk.appending(path: "fresh.txt")
         let hostFile = hostFolder.appending(path: "fresh.txt")
         try Data("new host content".utf8).write(to: hostFile)
-        try Data().write(to: guest.appending(path: "tar-hangs"))
-        let hanging = guest.appending(path: "tar-hanging")
-        defer {
-            if let text = try? String(contentsOf: hanging, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                kill(pid, SIGKILL)
-            }
-        }
+        try Data().write(to: guest.appending(path: "stop-on-tar"))
 
-        let copying = Task {
-            try await host.copy(desk, GuestCopyRequest(
+        do {
+            _ = try await host.copy(desk, GuestCopyRequest(
                 direction: .toGuest, hostPath: hostFile.path(percentEncoded: false),
                 guestPath: guestFile.path(percentEncoded: false), overwrite: false
             ))
-        }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while !FileManager.default.fileExists(atPath: hanging.path(percentEncoded: false)), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: hanging.path(percentEncoded: false)), "the guest tar started")
-        try Data("stopped".utf8).write(to: guest.appending(path: "state"))
-        copying.cancel()
-        do {
-            _ = try await copying.value
             XCTFail("a copy whose VM stopped does not finish")
         } catch let error as GuestCopyError {
             XCTAssertEqual(error.code, .notRunning, "\(error)")
-            XCTAssertFalse(error.message.contains("could not be checked"), "a copy that never moved a destination aside keeps its own error: \(error)")
-        } catch is CancellationError {
-            // Cancelling can win the race with the stopped VM. Either way the restore check must not replace the error.
+            XCTAssertFalse(
+                error.message.contains("could not be checked"),
+                "a copy that never moved a destination aside keeps its own error: \(error)"
+            )
         } catch {
             XCTFail("a stopped VM reports that it stopped, not \(error)")
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: guestFile.path(percentEncoded: false)), "nothing was written to the new destination")
+    }
+
+    /// An overwrite that stops before the old destination is moved aside must keep `notRunning`.
+    func testAStoppedVMDuringAnOverwriteBeforeTheMoveKeepsTheNotRunningError() async throws {
+        let home = directory.appending(path: "home").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
+        let machines = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
+            selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
+        )
+        try await machines.createCopy(of: "base", named: "desk")
+        let desk = ManualMachineID(library: home, name: "desk")
+        let guest = directory.appending(path: "home/vms/desk")
+        try installGuestCommands(in: guest)
+        try await machines.start(desk)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let guestDisk = directory.appending(path: "guest-disk")
+        let hostFolder = directory.appending(path: "host-files")
+        for folder in [guestDisk, hostFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let guestFile = guestDisk.appending(path: "report.txt")
+        let hostFile = hostFolder.appending(path: "report.txt")
+        try Data("old guest content".utf8).write(to: guestFile)
+        try Data("new host content".utf8).write(to: hostFile)
+        try Data().write(to: guest.appending(path: "stop-on-tar"))
+
+        do {
+            _ = try await host.copy(desk, GuestCopyRequest(
+                direction: .toGuest, hostPath: hostFile.path(percentEncoded: false),
+                guestPath: guestFile.path(percentEncoded: false), overwrite: true
+            ))
+            XCTFail("a copy whose VM stopped does not finish")
+        } catch let error as GuestCopyError {
+            XCTAssertEqual(error.code, .notRunning, "\(error)")
+            XCTAssertFalse(
+                error.message.contains("could not be checked"),
+                "an overwrite that never moved the destination aside keeps its own error: \(error)"
+            )
+        } catch {
+            XCTFail("a stopped VM reports that it stopped, not \(error)")
+        }
+        XCTAssertEqual(try String(contentsOf: guestFile, encoding: .utf8), "old guest content", "the destination stays as it was")
     }
 
     /// `vm copy-file --overwrite` at the process boundary. The stand-in's guest runs the guest's real `tar`, `mv` and `rm`
@@ -836,6 +864,7 @@ int main(int argc, char **argv) {
         // guest agent does: no shell, the guest's `guest-bin` stubs as its PATH, and standard input only for `-i`.
         // `tar-fails` makes a guest `tar -xf` or `-cf` exit 1, as a stopped VM or a full disk would.
         // `tar-hangs` makes that same `tar` wait and writes its pid to `tar-hanging`.
+        // `stop-on-tar` stops the VM when that `tar` is asked, as a VM that dies just before unpack.
         // `mv-hangs` lets the first guest `mv` finish, then waits and writes its pid to `mv-hanging`.
         // `agent-silent` and `agent-away` are an agent that cannot start the command and one that does not answer.
         static char guest[4096];
@@ -856,6 +885,15 @@ int main(int argc, char **argv) {
             if (access(vm(name, "tar-fails"), F_OK) == 0) {
                 for (int i = a + 1; i < argc; i++) {
                     if (strcmp(argv[i], "-xf") == 0 || strcmp(argv[i], "-cf") == 0) { fputs("tar: simulated failure\n", stderr); return 1; }
+                }
+            }
+            if (access(vm(name, "stop-on-tar"), F_OK) == 0) {
+                for (int i = a + 1; i < argc; i++) {
+                    if (strcmp(argv[i], "-xf") == 0 || strcmp(argv[i], "-cf") == 0) {
+                        write_state(name, "stopped");
+                        fprintf(stderr, "VM \"%s\" is not running\n", name);
+                        return 2;
+                    }
                 }
             }
             if (access(vm(name, "tar-hangs"), F_OK) == 0) {
