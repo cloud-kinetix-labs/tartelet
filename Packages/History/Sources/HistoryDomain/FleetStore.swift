@@ -228,7 +228,7 @@ public enum FleetAnalytics {
         )
     }
 
-    fileprivate static func status(of stored: StoredHostSnapshot, now: Date, staleAfter: TimeInterval) -> String {
+    static func status(of stored: StoredHostSnapshot, now: Date, staleAfter: TimeInterval) -> String {
         if stored.nonLocal {
             return "nonLocal"
         }

@@ -98,6 +98,7 @@ enum ControlSchemas {
         "analytics selective": analyticsSelective,
         "analytics snapshot": analyticsSnapshot,
         "analytics fleet": analyticsFleet,
+        "analytics diagnose": analyticsDiagnose,
         "audit": audit,
         "hooks list": hooksList,
         "hooks set": hooksSet,

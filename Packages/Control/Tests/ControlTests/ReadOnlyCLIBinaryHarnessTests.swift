@@ -366,6 +366,7 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["analytics", "cache"],
         ["analytics", "selective"],
         ["analytics", "snapshot"],
+        ["analytics", "diagnose"],
         ["tasks"],
         ["tasks", "--all"],
         ["audit"],

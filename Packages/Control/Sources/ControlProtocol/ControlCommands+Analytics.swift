@@ -24,6 +24,9 @@ public extension ControlCommands {
         public static let hostsFile = ControlErrorCode(
             "hostsFile", .usage, "The hosts file that names fleet Macs could not be read."
         )
+        public static let unknownHost = ControlErrorCode(
+            "unknownHost", .usage, "`--host` names no Mac in the fleet store: give `local` or a name `analytics fleet` stored."
+        )
     }
 
     static let analyticsFilters: [ControlFlag] = [
@@ -156,15 +159,16 @@ public extension ControlCommands {
             ["analytics", "snapshot"],
             summary: "This host's analytics snapshot for the local fleet store.",
             details: "Exports jobs that ran on this host, their queue wait and duration, resource summaries, and hourly host "
-                + "utilization and idle time. The snapshot schema is 1. Each job keeps this host, repository and job ID. "
+                + "utilization and idle time, each job's VM vCPU count and RAM, and each pool's size and template. "
+                + "The snapshot schema is 1. Each job keeps this host, repository and job ID. "
                 + "hostID identifies this Mac across renames. The snapshot stays on the local network, "
                 + "uses no external hosted service, and includes no secrets, job output or credentials. "
                 + "Samples are kept for \(telemetryRetentionDays) days. Changes nothing.",
             result: "{schema, host, hostID, exportedAt, coverage:{from?,to?,jobCount,hostSampleCount}, "
                 + "jobs:[{host, repository, jobID, workflow?, jobName?, runnerLabels, runnerName?, pool?, ranHere, "
                 + "createdAt, startedAt?, completedAt?, queueWaitSeconds?, durationSeconds?, cpu, cpuPercents, peakMemoryBytes?, "
-                + "diskReadBytes?, diskWriteBytes?, networkRxBytes?, networkTxBytes?}], "
-                + "hostHours:[{host, hourStart, hour, utilization?, idleSeconds?, sampleCount}]}",
+                + "diskReadBytes?, diskWriteBytes?, networkRxBytes?, networkTxBytes?, vcpus?, memoryBytes?, memoryPressureSamples?}], "
+                + "hostHours:[{host, hourStart, hour, utilization?, idleSeconds?, sampleCount}], pools:[{pool, count, template?}]}",
             errors: []
         ),
         ControlCommand(
@@ -195,6 +199,42 @@ public extension ControlCommands {
                 + "groups:[{repo?, workflow?, jobName?, runnerLabel?, host?, hour?, jobCount, demand, queueWait, duration, "
                 + "utilization, idleSeconds?}], storageProblem?}",
             errors: [AnalyticsErrors.invalidGroupBy, AnalyticsErrors.hostsFile]
-        )
+        ),
+        diagnose
     ]
+
+    /// The window `analytics diagnose` reads when `--since` is not given: everything history keeps.
+    static let diagnoseDefaultSince = "\(telemetryRetentionDays)d"
+
+    static let diagnose = ControlCommand(
+        ["analytics", "diagnose"],
+        flags: [
+            ControlFlag(
+                "--since", value: "DURATION",
+                summary: "Only data from this window, as 30s, 5m, 1h or 7d. Defaults to \(diagnoseDefaultSince).",
+                kind: .string
+            ),
+            ControlFlag(
+                "--host", value: "NAME",
+                summary: "Only advice for this Mac: `local`, or a name `analytics fleet` stored. Filters the fleet store; asks no other Mac.",
+                kind: .string
+            )
+        ],
+        summary: "Ranked, advisory recommendations for VM size, pool mix, test selection, caching and time of day.",
+        details: "Reads the stored fleet store, this Mac's job history (steps and JUnit summaries) and its cache and "
+            + "selective-execution hook reports. It contacts no Mac, imports nothing and changes no setting, pool, VM, "
+            + "workflow or repository. Each recommendation has a type, target, evidence, confidence, estimated queue-wait "
+            + "and utilization change (null when there is no defensible estimate), and an apply route: `settings set`, "
+            + "`allocation apply`, or a workflow pull request. Types: vmRightSize, poolRebalance, timeOfDayShift (fleet store), "
+            + "redundantCI, selectiveTests, cacheKey, preinstalledTemplate (this Mac). `coverage` lists every type once as "
+            + "recommended, noFinding, or withheld with a reason when its data is missing, stale or too thin. Only hosts whose "
+            + "snapshot is fresh are used. Ranked by confidence, then estimated seconds saved. The same stored data gives the "
+            + "same reply. `--host` filters by fleet name and is not sent over ssh; this Mac's own types are withheld for "
+            + "another host. A bad `--since` exits 2 with invalidSince; an unknown `--host` exits 2 with unknownHost.",
+        result: "{since, host?, window:{from?, to?}, hosts:[{name, status, used}], recommendations:[{rank, type, target, summary, "
+            + "evidence:[{metric, value}], confidence, estimatedQueueWaitChange?, estimatedUtilizationChange?, "
+            + "estimatedSavedSeconds?, changes:[{name, from?, to}], apply:{route, host?, keys, command?}}], "
+            + "coverage:[{type, status, reason?, detail}], storageProblem?}",
+        errors: [AnalyticsErrors.invalidSince, AnalyticsErrors.unknownHost]
+    )
 }

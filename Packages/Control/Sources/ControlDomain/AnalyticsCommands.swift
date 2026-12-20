@@ -2,6 +2,7 @@ import ControlProtocol
 import Foundation
 import HistoryDomain
 import SettingsDomain
+import VirtualMachineDomain
 
 /// `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`,
 /// `analytics selective` and `analytics snapshot` read stored data. `analytics report` stores one hook report.
@@ -231,7 +232,14 @@ private extension AnalyticsCommands {
             hostID: hostID,
             jobs: history.recordedJobs,
             telemetry: telemetry.snapshot(),
-            exportedAt: Date()
+            exportedAt: Date(),
+            pools: RunnerPool.allCases.map { pool in
+                SnapshotPool(
+                    pool: pool.rawValue,
+                    count: settings[pool: pool, \.numberOfVirtualMachines],
+                    template: settings[pool: pool, \.virtualMachine].templateName
+                )
+            }
         )
     }
 
@@ -737,6 +745,13 @@ struct SnapshotProjection: Encodable {
     var coverage: Coverage
     var jobs: [Job]
     var hostHours: [Hour]
+    var pools: [Pool]
+
+    struct Pool: Encodable {
+        var pool: String
+        var count: Int
+        var template: JSONMetric<String>
+    }
 
     struct Coverage: Encodable {
         var from: JSONMetric<Date>
@@ -767,6 +782,9 @@ struct SnapshotProjection: Encodable {
         var diskWriteBytes: JSONMetric<UInt64>
         var networkRxBytes: JSONMetric<UInt64>
         var networkTxBytes: JSONMetric<UInt64>
+        var vcpus: JSONMetric<Int>
+        var memoryBytes: JSONMetric<UInt64>
+        var memoryPressureSamples: JSONMetric<Int>
     }
 
     struct Hour: Encodable {
@@ -811,8 +829,14 @@ struct SnapshotProjection: Encodable {
                 diskReadBytes: JSONMetric(value: job.diskReadBytes),
                 diskWriteBytes: JSONMetric(value: job.diskWriteBytes),
                 networkRxBytes: JSONMetric(value: job.networkRxBytes),
-                networkTxBytes: JSONMetric(value: job.networkTxBytes)
+                networkTxBytes: JSONMetric(value: job.networkTxBytes),
+                vcpus: JSONMetric(value: job.vcpus),
+                memoryBytes: JSONMetric(value: job.memoryBytes),
+                memoryPressureSamples: JSONMetric(value: job.memoryPressureSamples)
             )
+        }
+        pools = (snapshot.pools ?? []).map { pool in
+            Pool(pool: pool.pool, count: pool.count, template: JSONMetric(value: pool.template))
         }
         hostHours = snapshot.hostHours.map { hour in
             Hour(

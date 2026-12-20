@@ -17,6 +17,8 @@ public struct AnalyticsSnapshot: Codable, Equatable, Sendable {
     public var coverage: SnapshotCoverage
     public var jobs: [SnapshotJob]
     public var hostHours: [SnapshotHostHour]
+    /// Runner pool sizes when the snapshot was taken. Nil in snapshots from a version that did not export them.
+    public var pools: [SnapshotPool]?
 
     public init(
         schema: Int = FleetRetention.snapshotSchema,
@@ -25,7 +27,8 @@ public struct AnalyticsSnapshot: Codable, Equatable, Sendable {
         exportedAt: Date,
         coverage: SnapshotCoverage,
         jobs: [SnapshotJob],
-        hostHours: [SnapshotHostHour]
+        hostHours: [SnapshotHostHour],
+        pools: [SnapshotPool]? = nil
     ) {
         self.schema = schema
         self.host = host
@@ -34,6 +37,7 @@ public struct AnalyticsSnapshot: Codable, Equatable, Sendable {
         self.coverage = coverage
         self.jobs = jobs
         self.hostHours = hostHours
+        self.pools = pools
     }
 
     /// Builds a snapshot from this host's job history and telemetry. Jobs that ran elsewhere are left out.
@@ -42,7 +46,8 @@ public struct AnalyticsSnapshot: Codable, Equatable, Sendable {
         hostID: String,
         jobs: [JobRecord],
         telemetry: TelemetryLedger,
-        exportedAt: Date
+        exportedAt: Date,
+        pools: [SnapshotPool] = []
     ) -> Self {
         let ranHere = jobs.filter(\.ranHere).sorted { left, right in
             (left.createdAt, left.repository, left.jobID) < (right.createdAt, right.repository, right.jobID)
@@ -63,8 +68,22 @@ public struct AnalyticsSnapshot: Codable, Equatable, Sendable {
                 hostSampleCount: telemetry.hostSamples.count
             ),
             jobs: snapshotJobs,
-            hostHours: hours
+            hostHours: hours,
+            pools: pools
         )
+    }
+}
+
+/// One runner pool's configured size and template.
+public struct SnapshotPool: Codable, Equatable, Sendable {
+    public var pool: String
+    public var count: Int
+    public var template: String?
+
+    public init(pool: String, count: Int, template: String?) {
+        self.pool = pool
+        self.count = count
+        self.template = template
     }
 }
 
@@ -105,6 +124,7 @@ public struct SnapshotJob: Codable, Equatable, Sendable {
         case host, repository, jobID, workflow, jobName, runnerLabels, runnerName, pool, ranHere
         case createdAt, startedAt, completedAt, queueWaitSeconds, durationSeconds
         case cpu, cpuPercents, peakMemoryBytes, diskReadBytes, diskWriteBytes, networkRxBytes, networkTxBytes
+        case vcpus, memoryBytes, memoryPressureSamples
     }
 
     public init(from decoder: Decoder) throws {
@@ -130,12 +150,20 @@ public struct SnapshotJob: Codable, Equatable, Sendable {
         diskWriteBytes = try container.decodeIfPresent(UInt64.self, forKey: .diskWriteBytes)
         networkRxBytes = try container.decodeIfPresent(UInt64.self, forKey: .networkRxBytes)
         networkTxBytes = try container.decodeIfPresent(UInt64.self, forKey: .networkTxBytes)
+        vcpus = try container.decodeIfPresent(Int.self, forKey: .vcpus)
+        memoryBytes = try container.decodeIfPresent(UInt64.self, forKey: .memoryBytes)
+        memoryPressureSamples = try container.decodeIfPresent(Int.self, forKey: .memoryPressureSamples)
     }
     public var peakMemoryBytes: UInt64?
     public var diskReadBytes: UInt64?
     public var diskWriteBytes: UInt64?
     public var networkRxBytes: UInt64?
     public var networkTxBytes: UInt64?
+    /// The runner VM's vCPU count and RAM while the job ran. Nil when no sample read them, or in an older snapshot.
+    public var vcpus: Int?
+    public var memoryBytes: UInt64?
+    /// Samples taken while the job ran in which the host reported critical memory pressure. Nil without samples.
+    public var memoryPressureSamples: Int?
 
     public init(_ job: JobRecord, samples: [JobTelemetrySample], host: String) {
         self.host = host
@@ -159,6 +187,9 @@ public struct SnapshotJob: Codable, Equatable, Sendable {
         diskWriteBytes = TelemetryAnalytics.total(samples.map(\.diskWriteBytes))
         networkRxBytes = TelemetryAnalytics.total(samples.map(\.networkRxBytes))
         networkTxBytes = TelemetryAnalytics.total(samples.map(\.networkTxBytes))
+        vcpus = samples.compactMap(\.vcpus).last
+        memoryBytes = samples.compactMap(\.memoryBytes).last
+        memoryPressureSamples = samples.isEmpty ? nil : samples.filter(\.outOfMemory).count
     }
 
     public var identity: JobMatch {

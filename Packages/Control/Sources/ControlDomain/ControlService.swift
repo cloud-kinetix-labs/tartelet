@@ -244,6 +244,8 @@ public final class ControlService<Store: SettingsStore> {
              ["analytics", "cache"], ["analytics", "selective"],
              ["analytics", "snapshot"], ["analytics", "fleet"]:
             return await analyticsCommands().handle(invocation)
+        case ["analytics", "diagnose"]:
+            return await analyticsCommands().diagnose(invocation)
         case ["analytics", "report"]:
             return await analyticsCommands().handle(invocation, input: request.standardInput)
         case ["settings", "get"], ["settings", "set"]:
