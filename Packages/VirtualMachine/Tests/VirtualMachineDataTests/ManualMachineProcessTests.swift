@@ -470,6 +470,131 @@ extension ManualMachineProcessTests {
         )
     }
 
+    /// Tart exits 1 when its guest agent cannot be reached, the same status `test -e` uses for a missing file.
+    /// A restore that cannot ask the guest must keep the scratch folder that still holds the old destination.
+    func testACancelledOverwriteKeepsScratchWhenTheGuestAgentCannotAnswerTheRestore() async throws {
+        let home = directory.appending(path: "home").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
+        let machines = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
+            selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
+        )
+        try await machines.createCopy(of: "base", named: "desk")
+        let desk = ManualMachineID(library: home, name: "desk")
+        let guest = directory.appending(path: "home/vms/desk")
+        try installGuestCommands(in: guest)
+        try await machines.start(desk)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let guestDisk = directory.appending(path: "guest-disk")
+        let hostFolder = directory.appending(path: "host-files")
+        for folder in [guestDisk, hostFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let guestFile = guestDisk.appending(path: "report.txt")
+        let hostFile = hostFolder.appending(path: "report.txt")
+        try Data("old guest content".utf8).write(to: guestFile)
+        try Data("new host content".utf8).write(to: hostFile)
+        try Data().write(to: guest.appending(path: "mv-hangs"))
+        let hanging = guest.appending(path: "mv-hanging")
+        defer {
+            if let text = try? String(contentsOf: hanging, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                kill(pid, SIGKILL)
+            }
+        }
+
+        let copying = Task {
+            try await host.copy(desk, GuestCopyRequest(
+                direction: .toGuest, hostPath: hostFile.path(percentEncoded: false),
+                guestPath: guestFile.path(percentEncoded: false), overwrite: true
+            ))
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !FileManager.default.fileExists(atPath: hanging.path(percentEncoded: false)), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: hanging.path(percentEncoded: false)), "the guest mv finished and is waiting")
+        try Data().write(to: guest.appending(path: "agent-away"))
+        copying.cancel()
+        do {
+            _ = try await copying.value
+            XCTFail("a copy whose restore cannot ask the guest is not a finished copy")
+        } catch let error as GuestCopyError {
+            XCTAssertTrue(
+                error.message.contains("could not be checked") || error.code == .guestAgent,
+                "an unreachable agent is reported, not treated as a missing file: \(error)"
+            )
+        } catch is CancellationError {
+            XCTFail("an unreachable agent must not look like a plain cancel that deleted the destination")
+        } catch {
+            XCTFail("an unreachable agent reports that the previous destination could not be checked, not \(error)")
+        }
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: guestDisk.path(percentEncoded: false))
+        let scratch = leftovers.first { $0.hasPrefix(".tartelet-copy-") }
+        XCTAssertNotNil(scratch, "the scratch folder stays when the restore cannot ask the guest")
+        if let scratch {
+            let previous = guestDisk.appending(path: scratch).appending(path: "previous/report.txt")
+            XCTAssertEqual(try String(contentsOf: previous, encoding: .utf8), "old guest content", "the old destination stays in scratch")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: guestFile.path(percentEncoded: false)), "the destination was already moved aside")
+    }
+
+    /// A copy that never moved a destination aside must keep the error from the step that failed.
+    func testAStoppedVMDuringACopyWithoutOverwriteKeepsTheNotRunningError() async throws {
+        let home = directory.appending(path: "home").path(percentEncoded: false)
+        let host = TartManualMachineHost(shell: ProcessShell(), tartPath: directory.appending(path: "bin/tart").path(percentEncoded: false))
+        let machines = ManualMachines(
+            host: host, store: FileManualMachineStore(fileURL: directory.appending(path: "machines.json")), admission: CountingAdmission(),
+            selectedLibrary: { home }, reservedNames: { [] }, startTimeout: .seconds(10), pollInterval: .milliseconds(50)
+        )
+        try await machines.createCopy(of: "base", named: "desk")
+        let desk = ManualMachineID(library: home, name: "desk")
+        let guest = directory.appending(path: "home/vms/desk")
+        try installGuestCommands(in: guest)
+        try await machines.start(desk)
+        defer { try? Data("stopped".utf8).write(to: guest.appending(path: "state")) }
+        let guestDisk = directory.appending(path: "guest-disk")
+        let hostFolder = directory.appending(path: "host-files")
+        for folder in [guestDisk, hostFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let guestFile = guestDisk.appending(path: "fresh.txt")
+        let hostFile = hostFolder.appending(path: "fresh.txt")
+        try Data("new host content".utf8).write(to: hostFile)
+        try Data().write(to: guest.appending(path: "tar-hangs"))
+        let hanging = guest.appending(path: "tar-hanging")
+        defer {
+            if let text = try? String(contentsOf: hanging, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                kill(pid, SIGKILL)
+            }
+        }
+
+        let copying = Task {
+            try await host.copy(desk, GuestCopyRequest(
+                direction: .toGuest, hostPath: hostFile.path(percentEncoded: false),
+                guestPath: guestFile.path(percentEncoded: false), overwrite: false
+            ))
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !FileManager.default.fileExists(atPath: hanging.path(percentEncoded: false)), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: hanging.path(percentEncoded: false)), "the guest tar started")
+        try Data("stopped".utf8).write(to: guest.appending(path: "state"))
+        copying.cancel()
+        do {
+            _ = try await copying.value
+            XCTFail("a copy whose VM stopped does not finish")
+        } catch let error as GuestCopyError {
+            XCTAssertEqual(error.code, .notRunning, "\(error)")
+            XCTAssertFalse(error.message.contains("could not be checked"), "a copy that never moved a destination aside keeps its own error: \(error)")
+        } catch is CancellationError {
+            // Cancelling can win the race with the stopped VM. Either way the restore check must not replace the error.
+        } catch {
+            XCTFail("a stopped VM reports that it stopped, not \(error)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: guestFile.path(percentEncoded: false)), "nothing was written to the new destination")
+    }
+
     /// `vm copy-file --overwrite` at the process boundary. The stand-in's guest runs the guest's real `tar`, `mv` and `rm`
     /// on a temporary folder that plays the guest's disk. A guest `tar` that fails, as when the VM stops or the disk fills,
     /// must leave a destination that already exists exactly as it was, in both directions.

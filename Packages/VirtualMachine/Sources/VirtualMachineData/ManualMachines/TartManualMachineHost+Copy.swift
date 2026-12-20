@@ -60,10 +60,12 @@ private extension TartManualMachineHost {
             throw kept.error
         } catch {
             if error is CancellationError || !(error is GuestCopyProcessError) {
-                do {
-                    try await putBackMovedAside(id, guest: guest, previous: previous)
-                } catch let kept as PreviousKept {
-                    throw kept.error
+                if request.overwrite {
+                    do {
+                        try await putBackMovedAside(id, guest: guest, previous: previous)
+                    } catch let kept as PreviousKept {
+                        throw kept.error
+                    }
                 }
                 try? await guestRun(id, ["/bin/rm", "-rf", "--", scratch], cancellable: false)
             }
@@ -88,7 +90,9 @@ private extension TartManualMachineHost {
             }
             try await guestRun(id, ["/bin/mv", "--", unpacked, guest])
         } catch {
-            try await putBackMovedAside(id, guest: guest, previous: previous)
+            if overwrite {
+                try await putBackMovedAside(id, guest: guest, previous: previous)
+            }
             throw error
         }
     }
@@ -191,7 +195,9 @@ private extension TartManualMachineHost {
         if result.exitCode == 0 {
             return true
         }
-        if result.exitCode == 1 {
+        // `test -e` exits 1 with no message when the path is absent. Tart uses that same status when its guest agent
+        // cannot be reached, and that failure carries Tart's message.
+        if result.exitCode == 1, result.stderr.trimmingCharacters(in: .newlines).isEmpty {
             return false
         }
         try throwIfGuestFailed(result, id: id, doing: "look for \(path)")
