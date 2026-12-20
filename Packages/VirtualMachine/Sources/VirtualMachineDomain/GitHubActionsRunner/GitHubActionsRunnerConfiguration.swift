@@ -9,4 +9,10 @@ public protocol GitHubActionsRunnerConfiguration {
     var runnerLabels: String { get }
     var runnerGroup: String { get }
     var runnerName: String { get }
+    /// When true, the guest is told where to drop cache and selective-execution hook reports.
+    var analyticsHooksEnabled: Bool { get }
+}
+
+public extension GitHubActionsRunnerConfiguration {
+    var analyticsHooksEnabled: Bool { false }
 }

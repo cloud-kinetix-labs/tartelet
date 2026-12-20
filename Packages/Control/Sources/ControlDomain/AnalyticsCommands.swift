@@ -1,20 +1,32 @@
 import ControlProtocol
 import Foundation
 import HistoryDomain
+import SettingsDomain
+import VirtualMachineDomain
 
-/// `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics snapshot` and `analytics fleet`.
+/// `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`,
+/// `analytics selective` and `analytics snapshot` read stored data. `analytics report` stores one hook report.
+/// `analytics fleet` imports local-network snapshots into the fleet store.
 @MainActor
-struct AnalyticsCommands {
+struct AnalyticsCommands<Store: SettingsStore> {
     let app: ControlAppInfo
     let history: JobHistory
     let telemetry: ResourceTelemetry
+    let hooks: HookTelemetry
+    let settings: Store
+    /// Read on every use: Tart home can change while the app runs, and guests write where the current one points.
+    let inbox: () -> URL
     let fleet: FleetRepository
     let fleetSource: FleetSnapshotSource
     let hostID: String
+    /// The most VMs each pool may run on this Mac, as `settings set <pool>.count` allows.
+    let poolMaxima: [RunnerPool: Int]
 
-    func handle(_ invocation: ControlInvocation) async -> Data {
+    func handle(_ invocation: ControlInvocation, input: Data = Data()) async -> Data {
         await history.load()
         await telemetry.load()
+        await hooks.load()
+        hooks.expire()
         switch invocation.command.words {
         case ["analytics", "job"]:
             return job(invocation)
@@ -24,6 +36,13 @@ struct AnalyticsCommands {
             return steps(invocation)
         case ["analytics", "tests"]:
             return tests(invocation)
+        case ["analytics", "report"]:
+            await ingestInbox()
+            return await report(input)
+        case ["analytics", "cache"]:
+            return cache(invocation)
+        case ["analytics", "selective"]:
+            return selective()
         case ["analytics", "snapshot"]:
             return snapshot()
         case ["analytics", "fleet"]:
@@ -31,6 +50,14 @@ struct AnalyticsCommands {
         default:
             return ControlJSON.failure(.usage, code: "usage", message: "\(invocation.command.name) is not answered by this app", app: app)
         }
+    }
+
+    /// Collects JSON reports dropped on the cache share. Never runs a file and never writes outside the analytics store.
+    func ingestPending() async {
+        await history.load()
+        await hooks.load()
+        hooks.expire()
+        await ingestInbox()
     }
 }
 
@@ -85,6 +112,98 @@ private extension AnalyticsCommands {
         return reply(TestAnalyticsProjection(JobHistoryAnalytics.tests(in: history.historyLedger, filter: filter), invocation: invocation))
     }
 
+    func report(_ input: Data) async -> Data {
+        switch HookReportParser.parse(input, recordedAt: Date()) {
+        case let .failure(.malformed(message)):
+            return ControlJSON.failure(.usage, code: "malformedReport", message: message, app: app)
+        case let .success(parsed):
+            return await accept(parsed)
+        }
+    }
+
+    func cache(_ invocation: ControlInvocation) -> Data {
+        var since: Date?
+        if let raw = invocation.strings["--since"]?.first {
+            guard let duration = TelemetryDuration.parse(raw) else {
+                return invalidSince()
+            }
+            since = Date().addingTimeInterval(-duration)
+        }
+        let summary = HookAnalytics.cache(
+            reports: hooks.stored.cache,
+            jobs: history.recordedJobs,
+            repository: invocation.strings["--repo"]?.first,
+            since: since
+        )
+        return reply(CacheAnalyticsProjection(summary, invocation: invocation))
+    }
+
+    func selective() -> Data {
+        reply(SelectiveAnalyticsProjection(HookAnalytics.selective(reports: hooks.stored.selective, jobs: history.recordedJobs)))
+    }
+
+    func accept(_ parsed: ParsedHookReport) async -> Data {
+        let identity = identity(of: parsed)
+        let job = storedJob(for: identity)
+        guard jobMatches(identity, job: job),
+              HookOptIn.accepts(repository: identity.repository, template: identity.template, job: job, store: settings) else {
+            return reply(HookReportProjection(
+                accepted: false, stored: false, reason: "hooksDisabled",
+                kind: identity.kind, repository: identity.repository, jobID: identity.jobID
+            ))
+        }
+        hooks.record(parsed)
+        await hooks.flush()
+        let saved = !hooks.lastSaveFailed
+        return reply(HookReportProjection(
+            accepted: true, stored: saved, reason: saved ? nil : "saveFailed",
+            kind: identity.kind, repository: identity.repository, jobID: identity.jobID
+        ))
+    }
+
+    func ingestInbox() async {
+        guard HookOptIn.isEnabled(store: settings) else {
+            return
+        }
+        var accepted: [ParsedHookReport] = []
+        HookInbox.drain(inbox()) { data in
+            guard case let .success(parsed) = HookReportParser.parse(data, recordedAt: Date()) else {
+                return
+            }
+            let identity = identity(of: parsed)
+            let job = storedJob(for: identity)
+            if jobMatches(identity, job: job),
+               HookOptIn.accepts(repository: identity.repository, template: identity.template, job: job, store: settings) {
+                accepted.append(parsed)
+            }
+        }
+        // Inbox files are already deleted, so a failed save keeps the reports in memory for the next persist.
+        hooks.record(accepted)
+        await hooks.flush()
+    }
+
+    func storedJob(for identity: HookIdentity) -> JobRecord? {
+        let sameID = history.recordedJobs.filter { $0.jobID == identity.jobID }
+        return sameID.first { $0.repository == identity.repository } ?? sameID.first
+    }
+
+    /// A stored job keeps a report from counting toward a different repository than the one that ran it.
+    func jobMatches(_ identity: HookIdentity, job: JobRecord?) -> Bool {
+        guard let job else {
+            return true
+        }
+        return job.repository == identity.repository
+    }
+
+    func identity(of parsed: ParsedHookReport) -> HookIdentity {
+        switch parsed {
+        case let .cache(record):
+            HookIdentity(kind: "cache", repository: record.repository, jobID: record.jobID, template: record.template)
+        case let .selective(record):
+            HookIdentity(kind: "selective", repository: record.repository, jobID: record.jobID, template: record.template)
+        }
+    }
+
     func filter(_ invocation: ControlInvocation) -> AnalyticsFilter? {
         var since: Date?
         if let raw = invocation.strings["--since"]?.first {
@@ -119,7 +238,15 @@ private extension AnalyticsCommands {
             hostID: hostID,
             jobs: history.recordedJobs,
             telemetry: telemetry.snapshot(),
-            exportedAt: Date()
+            exportedAt: Date(),
+            pools: RunnerPool.allCases.map { pool in
+                SnapshotPool(
+                    pool: pool.rawValue,
+                    count: settings[pool: pool, \.numberOfVirtualMachines],
+                    maximum: poolMaxima[pool],
+                    template: settings[pool: pool, \.virtualMachine].templateName
+                )
+            }
         )
     }
 
@@ -478,6 +605,145 @@ struct TestAnalyticsProjection: Encodable {
     }
 }
 
+struct HookIdentity {
+    var kind: String
+    var repository: String
+    var jobID: Int
+    var template: String?
+}
+
+struct HookReportProjection: Encodable {
+    var accepted: Bool
+    var stored: Bool
+    var reason: JSONMetric<String>
+    var kind: JSONMetric<String>
+    var repository: JSONMetric<String>
+    var jobID: JSONMetric<Int>
+
+    init(accepted: Bool, stored: Bool, reason: String?, kind: String?, repository: String?, jobID: Int?) {
+        self.accepted = accepted
+        self.stored = stored
+        self.reason = JSONMetric(value: reason)
+        self.kind = JSONMetric(value: kind)
+        self.repository = JSONMetric(value: repository)
+        self.jobID = JSONMetric(value: jobID)
+    }
+}
+
+struct CacheFilterProjection: Encodable {
+    var repo: JSONMetric<String>
+    var since: JSONMetric<String>
+
+    init(_ invocation: ControlInvocation) {
+        repo = JSONMetric(value: invocation.strings["--repo"]?.first)
+        since = JSONMetric(value: invocation.strings["--since"]?.first)
+    }
+}
+
+struct CacheAnalyticsProjection: Encodable {
+    struct Slow: Encodable {
+        var repository: String
+        var jobID: Int
+        var setupSeconds: Double
+        var hitRate: Double
+
+        init(_ row: SlowSetupJob) {
+            repository = row.repository
+            jobID = row.jobID
+            setupSeconds = row.setupSeconds
+            hitRate = row.hitRate
+        }
+    }
+
+    var reports: Int
+    var hits: Int
+    var partials: Int
+    var misses: Int
+    var hitRate: JSONMetric<Double>
+    var restoreSeconds: DurationPairProjection
+    var restoreTotalSeconds: Double
+    var saveSeconds: DurationPairProjection
+    var saveTotalSeconds: Double
+    var sizeBytes: DurationPairProjection
+    var sizeTotalBytes: Int
+    var persistentReports: Int
+    var persistentHitRate: JSONMetric<Double>
+    var slowSetup: [Slow]
+    var filters: CacheFilterProjection
+
+    init(_ summary: CacheAnalyticsSummary, invocation: ControlInvocation) {
+        reports = summary.reports
+        hits = summary.hits
+        partials = summary.partials
+        misses = summary.misses
+        hitRate = JSONMetric(value: summary.hitRate)
+        restoreSeconds = DurationPairProjection(summary.restoreSeconds)
+        restoreTotalSeconds = summary.restoreTotalSeconds
+        saveSeconds = DurationPairProjection(summary.saveSeconds)
+        saveTotalSeconds = summary.saveTotalSeconds
+        sizeBytes = DurationPairProjection(summary.sizeBytes)
+        sizeTotalBytes = summary.sizeTotalBytes
+        persistentReports = summary.persistentReports
+        persistentHitRate = JSONMetric(value: summary.persistentHitRate)
+        slowSetup = summary.slowSetup.map(Slow.init)
+        filters = CacheFilterProjection(invocation)
+    }
+}
+
+struct SelectiveAnalyticsProjection: Encodable {
+    struct Skipped: Encodable {
+        var repository: String
+        var jobID: Int
+        var step: JSONMetric<Int>
+        var stepName: JSONMetric<String>
+        var estimatedSavedSeconds: JSONMetric<Double>
+
+        init(_ row: SelectiveSkippedRow) {
+            repository = row.repository
+            jobID = row.jobID
+            step = JSONMetric(value: row.step)
+            stepName = JSONMetric(value: row.stepName)
+            estimatedSavedSeconds = JSONMetric(value: row.estimatedSavedSeconds)
+        }
+    }
+
+    struct Reduced: Encodable {
+        var repository: String
+        var jobID: Int
+        var step: JSONMetric<Int>
+        var stepName: JSONMetric<String>
+        var testsRun: Int
+        var testsSkipped: Int
+        var estimatedSavedSeconds: JSONMetric<Double>
+
+        init(_ row: SelectiveReducedRow) {
+            repository = row.repository
+            jobID = row.jobID
+            step = JSONMetric(value: row.step)
+            stepName = JSONMetric(value: row.stepName)
+            testsRun = row.testsRun
+            testsSkipped = row.testsSkipped
+            estimatedSavedSeconds = JSONMetric(value: row.estimatedSavedSeconds)
+        }
+    }
+
+    var skippedJobs: [Skipped]
+    var reducedRuns: [Reduced]
+    var testsRun: Int
+    var testsSkipped: Int
+    var estimatedSavedSeconds: JSONMetric<Double>
+    var unknownRepositories: [String]
+
+    init(_ summary: SelectiveAnalyticsSummary) {
+        skippedJobs = summary.skippedJobs.map(Skipped.init)
+        reducedRuns = summary.reducedRuns.map(Reduced.init)
+        testsRun = summary.testsRun
+        testsSkipped = summary.testsSkipped
+        estimatedSavedSeconds = JSONMetric(value: summary.estimatedSavedSeconds)
+        unknownRepositories = summary.unknownRepositories
+    }
+}
+
 struct SnapshotProjection: Encodable {
     var schema: Int
     var host: String
@@ -486,6 +752,14 @@ struct SnapshotProjection: Encodable {
     var coverage: Coverage
     var jobs: [Job]
     var hostHours: [Hour]
+    var pools: [Pool]
+
+    struct Pool: Encodable {
+        var pool: String
+        var count: Int
+        var maximum: JSONMetric<Int>
+        var template: JSONMetric<String>
+    }
 
     struct Coverage: Encodable {
         var from: JSONMetric<Date>
@@ -516,6 +790,9 @@ struct SnapshotProjection: Encodable {
         var diskWriteBytes: JSONMetric<UInt64>
         var networkRxBytes: JSONMetric<UInt64>
         var networkTxBytes: JSONMetric<UInt64>
+        var vcpus: JSONMetric<Int>
+        var memoryBytes: JSONMetric<UInt64>
+        var memoryPressureSamples: JSONMetric<Int>
     }
 
     struct Hour: Encodable {
@@ -560,8 +837,14 @@ struct SnapshotProjection: Encodable {
                 diskReadBytes: JSONMetric(value: job.diskReadBytes),
                 diskWriteBytes: JSONMetric(value: job.diskWriteBytes),
                 networkRxBytes: JSONMetric(value: job.networkRxBytes),
-                networkTxBytes: JSONMetric(value: job.networkTxBytes)
+                networkTxBytes: JSONMetric(value: job.networkTxBytes),
+                vcpus: JSONMetric(value: job.vcpus),
+                memoryBytes: JSONMetric(value: job.memoryBytes),
+                memoryPressureSamples: JSONMetric(value: job.memoryPressureSamples)
             )
+        }
+        pools = (snapshot.pools ?? []).map { pool in
+            Pool(pool: pool.pool, count: pool.count, maximum: JSONMetric(value: pool.maximum), template: JSONMetric(value: pool.template))
         }
         hostHours = snapshot.hostHours.map { hour in
             Hour(

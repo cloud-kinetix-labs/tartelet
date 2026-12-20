@@ -93,8 +93,12 @@ enum ControlSchemas {
         "analytics host": analyticsHost,
         "analytics steps": analyticsSteps,
         "analytics tests": analyticsTests,
+        "analytics report": analyticsReport,
+        "analytics cache": analyticsCache,
+        "analytics selective": analyticsSelective,
         "analytics snapshot": analyticsSnapshot,
         "analytics fleet": analyticsFleet,
+        "analytics diagnose": analyticsDiagnose,
         "audit": audit,
         "hooks list": hooksList,
         "hooks set": hooksSet,
@@ -162,8 +166,9 @@ enum ControlSchemas {
             "transportErrors": .array(.object(
                 ["code": .string(), "exit": .integer(), "when": .string()],
                 required: ["code", "exit", "when"]
-            ))
+            )),
+            "hookReport": .object([:], required: [], additional: .allowed(true), description: "JSON Schema of a cache or selective-execution hook report.")
         ],
-        required: ["protocol", "envelope", "commands", "exits", "transportErrors"]
+        required: ["protocol", "envelope", "commands", "exits", "transportErrors", "hookReport"]
     )
 }

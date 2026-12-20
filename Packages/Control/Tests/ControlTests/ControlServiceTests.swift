@@ -153,6 +153,7 @@ final class ControlServiceTests: XCTestCase {
             ["status"], ["capacity"], ["capacity", "--macos", "1"], ["history"], ["version"], ["settings", "get"],
             ["events"], ["logs", "export"], ["allocation", "check"], ["analytics", "host"], ["analytics", "job", "1"],
             ["analytics", "steps"], ["analytics", "tests"],
+            ["analytics", "cache"], ["analytics", "selective"], ["analytics", "snapshot"],
             ["tasks"], ["tasks", "--all"], ["audit"], ["hooks", "list"]
         ] {
             let data = await world.service.handle(ControlRequest(argv: argv))
@@ -209,7 +210,7 @@ final class ControlServiceTests: XCTestCase {
             "slots role add", "slots role remove", "slots role restart", "slots set", "slots switch", "slots drain", "slots use",
             "slots cancel", "slots preset save", "slots preset remove", "settings set",
             "auth set", "auth clear", "daemon start", "daemon stop",
-            "history import", "allocation apply", "analytics fleet",
+            "history import", "allocation apply", "analytics report", "analytics fleet",
             "hooks set", "hooks remove", "hooks test"
         ])
     }

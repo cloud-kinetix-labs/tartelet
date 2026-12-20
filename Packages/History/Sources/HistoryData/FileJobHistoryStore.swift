@@ -10,14 +10,18 @@ public actor FileJobHistoryStore: JobHistoryStore {
         self.fileURL = fileURL
     }
 
-    public func load() throws -> JobHistoryLedger? {
+    public func read() throws -> JobHistoryLedger? {
         guard FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)) else {
             return nil
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(JobHistoryLedger.self, from: Data(contentsOf: fileURL))
+    }
+
+    public func load() throws -> JobHistoryLedger? {
         do {
-            return try decoder.decode(JobHistoryLedger.self, from: Data(contentsOf: fileURL))
+            return try read()
         } catch {
             // History carries on with an empty ledger and saves over this file, so keep what could not be read.
             let unreadableURL = fileURL.deletingPathExtension().appendingPathExtension("unreadable").appendingPathExtension(fileURL.pathExtension)

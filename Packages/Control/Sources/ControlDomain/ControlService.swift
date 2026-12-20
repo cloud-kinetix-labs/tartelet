@@ -21,8 +21,9 @@ import VirtualMachineDomain
 /// commands rewrite that file from the listed machines without discovering guests. A read-only caller never rewrites it.
 /// `vm list`, `vm exec`, `vm copy-file`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export`, `hooks list` and
-/// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`,
-/// `analytics snapshot`, `audit` and `tasks` read and save nothing.
+/// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`,
+/// `analytics selective`, `analytics snapshot`, `audit` and `tasks` read and save nothing.
+/// `analytics report` stores one hook report in the analytics store.
 /// Every write, including a refused one, is recorded in the audit log.
 @MainActor
 public final class ControlService<Store: SettingsStore> {
@@ -32,6 +33,8 @@ public final class ControlService<Store: SettingsStore> {
     private let manualMachines: ManualMachines
     private let jobHistory: JobHistory
     private let telemetry: ResourceTelemetry
+    private let hookTelemetry: HookTelemetry
+    private let hookInbox: () -> URL
     private let fleet: FleetRepository
     private let fleetSource: FleetSnapshotSource
     private let hostID: String
@@ -64,6 +67,8 @@ public final class ControlService<Store: SettingsStore> {
         manualMachines: ManualMachines,
         jobHistory: JobHistory,
         telemetry: ResourceTelemetry,
+        hookTelemetry: HookTelemetry,
+        hookInbox: @escaping () -> URL,
         fleet: FleetRepository? = nil,
         fleetSource: FleetSnapshotSource = LocalOnlyFleetSource(),
         hostID: String = UUID().uuidString,
@@ -92,6 +97,8 @@ public final class ControlService<Store: SettingsStore> {
         self.manualMachines = manualMachines
         self.jobHistory = jobHistory
         self.telemetry = telemetry
+        self.hookTelemetry = hookTelemetry
+        self.hookInbox = hookInbox
         self.fleet = fleet ?? FleetRepository(store: MemoryFleetStore())
         self.fleetSource = fleetSource
         self.hostID = hostID
@@ -234,10 +241,13 @@ public final class ControlService<Store: SettingsStore> {
         case ["hooks", "list"], ["hooks", "set"], ["hooks", "remove"], ["hooks", "test"]:
             return await hooks.handle(invocation, readOnly: request.readOnly)
         case ["analytics", "job"], ["analytics", "host"], ["analytics", "steps"], ["analytics", "tests"],
+             ["analytics", "cache"], ["analytics", "selective"],
              ["analytics", "snapshot"], ["analytics", "fleet"]:
-            return await AnalyticsCommands(
-                app: app, history: jobHistory, telemetry: telemetry, fleet: fleet, fleetSource: fleetSource, hostID: hostID
-            ).handle(invocation)
+            return await analyticsCommands().handle(invocation)
+        case ["analytics", "diagnose"]:
+            return await analyticsCommands().diagnose(invocation)
+        case ["analytics", "report"]:
+            return await analyticsCommands().handle(invocation, input: request.standardInput)
         case ["settings", "get"], ["settings", "set"]:
             return settingsReply(invocation)
         case ["auth", "status"], ["auth", "set"], ["auth", "clear"]:
@@ -329,6 +339,10 @@ public final class ControlService<Store: SettingsStore> {
             return await handle(request)
         }
         return await ops().streamEvents(invocation, write: write)
+    }
+
+    public func ingestHookInbox() async {
+        await analyticsCommands().ingestPending()
     }
 
     public func recordLifecycle(_ event: VirtualMachineLifecycleEvent, pool: RunnerPool) {
@@ -501,6 +515,14 @@ private extension ControlService {
             return reply
         }
         return data + Data("\n".utf8)
+    }
+
+    func analyticsCommands() -> AnalyticsCommands<Store> {
+        AnalyticsCommands(
+            app: app, history: jobHistory, telemetry: telemetry, hooks: hookTelemetry, settings: settingsStore,
+            inbox: hookInbox, fleet: fleet, fleetSource: fleetSource, hostID: hostID,
+            poolMaxima: Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, pools.fleet($0).maximumNumberOfMachines) })
+        )
     }
 
     func ops() -> OpsCommands<Store> {

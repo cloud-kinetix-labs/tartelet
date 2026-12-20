@@ -79,5 +79,5 @@ Labels, group, runner name and update policy are set per pool in the Runner sett
 
 ## Notes
 
-- Tartelet passes its cache folder to every virtual machine. A Linux guest only sees it if it mounts the share (`sudo mount -t virtiofs com.apple.virtio-fs.automount /mnt/shared`). The cache is shared between jobs, so leave it unmounted unless your jobs need it.
+- Tartelet passes its cache folder to every virtual machine. A Linux guest only sees it if it mounts the share (`sudo mount -t virtiofs com.apple.virtio-fs.automount /mnt/shared`), which puts the cache folder at `/mnt/shared/cache`; the analytics hook inbox uses that path. Without the mount, a plain `cache` folder in the guest is ignored and no hook variables are set. The cache is shared between jobs, so leave it unmounted unless your jobs need it.
 - If the guest is unsupported, the runner cannot be found or the launch is not confirmed, Tartelet deletes the clone and waits before trying again. The wait doubles after each consecutive failure, up to five minutes.
