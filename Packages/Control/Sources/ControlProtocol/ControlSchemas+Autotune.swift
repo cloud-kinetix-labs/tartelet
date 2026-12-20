@@ -6,8 +6,9 @@ extension ControlSchemas {
         "recommended",
         "holdoutRunning", "noRecommendation", "withheld", "otherHost", "unsupportedRoute", "belowConfidence", "noLimits",
         "atLimit", "cooldown", "rolledBackBefore", "staleAdvice", "noMatchingTemplate", "poolRunning", "capacity", "refused", "stateUnwritable",
+        "limitsChanged", "historyUnavailable", "outsideLimits", "stateUnreadable",
         "noRegression", "insufficientEvidence", "changedSince",
-        "queueWaitRegression", "failureRateRegression",
+        "queueWaitRegression", "failureRateRegression", "throughputDrop",
         "disabled"
     ]
 

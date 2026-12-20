@@ -4,7 +4,7 @@ import Foundation
 public struct AutotuneSettings: Codable, Equatable, Sendable {
     public static let defaultCooldown = "24h"
     public static let defaultHoldout = "24h"
-    public static let defaultRegressionPercent = 20
+    public static let defaultRegressionPercent = 50
     public static let defaultMinimumConfidence = 50
 
     public var enabled = false

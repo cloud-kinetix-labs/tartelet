@@ -70,8 +70,9 @@ extension SettingsSnapshot {
     }
 
     private static func duration(_ raw: String, key: String) throws -> String {
-        guard TelemetryDuration.parse(raw) != nil else {
-            throw SettingsCommandError.invalidValue(key, "\(key) needs a duration such as 30m, 6h or 2d")
+        let bounds = ControlCommands.autotuneDurationBounds
+        guard let seconds = TelemetryDuration.parse(raw), seconds >= Double(bounds.lowerBound), seconds <= Double(bounds.upperBound) else {
+            throw SettingsCommandError.invalidValue(key, "\(key) needs a duration from 1m to 90d, such as 30m, 6h or 2d")
         }
         return raw.trimmingCharacters(in: .whitespaces)
     }

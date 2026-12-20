@@ -1,5 +1,24 @@
 import ControlProtocol
 import Foundation
+import HistoryDomain
+import SettingsDomain
+
+/// `autotune.cooldown` and `autotune.holdout` in seconds, inside their bounds whatever the stored text says.
+enum AutotuneDuration {
+    static func seconds(_ raw: String, fallback: String) -> Int {
+        let bounds = ControlCommands.autotuneDurationBounds
+        let parsed = TelemetryDuration.parse(raw) ?? TelemetryDuration.parse(fallback) ?? Double(bounds.upperBound)
+        return Int(min(max(parsed, Double(bounds.lowerBound)), Double(bounds.upperBound)))
+    }
+
+    static func cooldown(_ guardrails: AutotuneSettings) -> TimeInterval {
+        TimeInterval(seconds(guardrails.cooldown, fallback: AutotuneSettings.defaultCooldown))
+    }
+
+    static func holdout(_ guardrails: AutotuneSettings) -> TimeInterval {
+        TimeInterval(seconds(guardrails.holdout, fallback: AutotuneSettings.defaultHoldout))
+    }
+}
 
 struct AutotuneTarget: Codable, Equatable, Sendable {
     var key: String
@@ -23,7 +42,7 @@ struct AutotuneDecision: Codable, Equatable, Sendable {
 
     /// What a skip is remembered under, so the same skip is audited once.
     var subject: String {
-        targets.first?.key ?? reason
+        targets.first?.key ?? type ?? "pass"
     }
 
     enum CodingKeys: String, CodingKey {
@@ -71,8 +90,10 @@ final class AutotuneStore {
 
     private let fileURL: URL?
     private var memory = AutotuneState()
-    /// Set while a run decides, so two runs never act on the same state.
+    /// Set while a run that may write decides, so two such runs never act on the same state. A dry run never sets it.
     var isRunning = false
+    /// The last unreadable-state problem a timed pass audited, so a stuck file is recorded once.
+    var auditedProblem: String?
 
     init(directory: URL?) {
         fileURL = directory?.appending(path: Self.fileName)
@@ -102,8 +123,11 @@ final class AutotuneStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
         try encoder.encode(state).write(to: fileURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path(percentEncoded: false))
     }
 }
 

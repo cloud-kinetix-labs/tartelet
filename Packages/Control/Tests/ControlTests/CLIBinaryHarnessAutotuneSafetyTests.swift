@@ -171,6 +171,19 @@ final class CLIBinaryHarnessAutotuneSafetyTests: AutotuneHarnessTestCase {
         XCTAssertEqual(refused.code, "stateUnreadable", "turning it on still needs a readable state")
     }
 
+    func testATimedPassRecordsAnUnreadableStateFileOnce() async throws {
+        let serve = try await serve(folder())
+        try await tune(serve, ["enable"])
+        let directory = serve.world.opsFolder.appending(path: "Autotune")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: directory.appending(path: "autotune.json"))
+
+        await serve.world.service.autotuneTick()
+        await serve.world.service.autotuneTick()
+        let audit = try await audited(serve)
+        XCTAssertEqual(audit.map { $0["reason"] as? String }, ["stateUnreadable"], "\(audit)")
+    }
+
     func testDurationsOutsideTheirBoundsAreRefused() async throws {
         let serve = try await serve(folder())
         for value in ["1e20d", "1e308d", "30s", "91d"] {

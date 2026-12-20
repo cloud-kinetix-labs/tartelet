@@ -17,12 +17,20 @@ public extension ControlCommands {
 
     /// How often the app runs the controller while it is enabled.
     static let autotuneTickSeconds = 900
-    /// Fewest finished jobs of the changed pool, before and during the holdout, that judge a change.
-    static let autotuneMinimumJobs = 5
-    /// Queue waits below this many seconds at p90 count as this many when comparing, so a quiet queue never reads as a regression.
-    static let autotuneQueueFloorSeconds = 30
+    /// Fewest finished jobs of the changed pool, on each side of the change, that judge it. Below 20 a high quantile is one job.
+    static let autotuneMinimumJobs = 20
+    /// The queue-wait quantile compared. The 75th needs five slow jobs in twenty to move, where the 90th needs two.
+    static let autotuneQueueQuantile = 0.75
+    /// Queue waits below this many seconds count as this many when comparing, so a quiet queue never reads as a regression.
+    static let autotuneQueueFloorSeconds = 60
     /// Failure rates below this count as this when comparing.
     static let autotuneFailureFloor = 0.05
+    /// Failed jobs beyond what the earlier rate predicts that a failure regression also needs, so one unlucky job is noise.
+    static let autotuneMinimumExtraFailures = 3
+    /// With enough jobs before the change, fewer than this share of them finishing during the holdout rolls back.
+    static let autotuneThroughputDropShare = 0.25
+    /// Shortest and longest `autotune.cooldown` and `autotune.holdout`, in seconds: one minute to 90 days.
+    static let autotuneDurationBounds = 60 ... 7_776_000
     static let autotuneMaximumVCPUs = 128
     static let autotuneMaximumMemoryGiB = 1_024
 
@@ -58,10 +66,12 @@ public extension ControlCommands {
             summary: "Turn auto-tuning off. Current values stay as they are and a pending holdout is cancelled.",
             details: "Sets `autotune.enabled` false through `settings set`. No further change or rollback is made; a change in "
                 + "its holdout keeps its new values and is no longer judged. Turning it off with `settings set` has the same "
-                + "effect at the next run.",
+                + "effect at the next run. It always works, even when the controller's state file cannot be read; then "
+                + "cancelledHoldout is false and the next run, which only cancels while off, clears the holdout once the file "
+                + "is readable.",
             writes: true,
             result: "{enabled, changed, cancelledHoldout}",
-            errors: [AutotuneErrors.stateUnreadable]
+            errors: []
         ),
         ControlCommand(
             ["analytics", "autotune", "run"],
@@ -70,12 +80,19 @@ public extension ControlCommands {
             ],
             summary: "One controller pass now: judge a finished holdout, or apply one recommendation inside the guardrails.",
             details: "The app also runs this every \(autotuneTickSeconds) seconds while auto-tuning is on. A run first judges a "
-                + "change whose holdout ended: it runs `history import`, then compares this Mac's queue wait (p90) and failure rate for the changed pool over "
-                + "the holdout against the same length of time before the change, and rolls back to the previous values when either "
-                + "is worse by more than `autotune.regressionPercent` (queue waits under \(autotuneQueueFloorSeconds) s and "
-                + "failure rates under \(Int(autotuneFailureFloor * 100))% count as those floors). Fewer than "
-                + "\(autotuneMinimumJobs) finished jobs on either side keeps the change, as insufficientEvidence. A value someone "
-                + "changed since is never rolled back. While a holdout runs nothing else changes. Otherwise it reads "
+                + "change whose holdout ended. It runs `history import`; when that fails or job history cannot be read, the "
+                + "holdout is kept and judged on a later run (historyUnavailable). It then compares this Mac's finished jobs of "
+                + "the changed pool during the holdout with the same length of time before the change, and rolls back when queue "
+                + "wait at p75 is worse by more than `autotune.regressionPercent` (waits under \(autotuneQueueFloorSeconds) s count "
+                + "as \(autotuneQueueFloorSeconds) s), or the failure rate (failure, timed_out and startup_failure) is worse by "
+                + "more than that (rates under \(Int(autotuneFailureFloor * 100))% count as \(Int(autotuneFailureFloor * 100))%) "
+                + "with at least \(autotuneMinimumExtraFailures) more failed jobs than the earlier rate predicts, or, with "
+                + "\(autotuneMinimumJobs) or more jobs before, fewer than a quarter as many finish during the holdout "
+                + "(throughputDrop). Fewer than \(autotuneMinimumJobs) on either side otherwise keeps the change, as "
+                + "insufficientEvidence. A value someone changed since is never rolled back, and neither is one the current "
+                + "`autotune.*` limits no longer allow (outsideLimits). A rollback saves its block before it writes; if that save "
+                + "fails nothing changes (stateUnwritable). A template rollback waits while the pool runs, because the template "
+                + "cannot change then; it is retried each run. While a holdout runs nothing else changes. Otherwise it reads "
                 + "`analytics diagnose` for this Mac and takes the highest-ranked vmRightSize or poolRebalance recommendation that "
                 + "passes every guardrail: confidence at least `autotune.minimumConfidence`, the target's `autotune.*` limits "
                 + "(values are clamped to them and never moved against the advice), the target's cooldown, the value the advice "
@@ -83,10 +100,13 @@ public extension ControlCommands {
                 + "rejected that value. Pool counts are written with `settings set`; a pool mix uses `allocation apply`'s review "
                 + "to pick both counts. A VM size is changed only by switching the pool to a template named in "
                 + "`autotune.templates` whose vCPUs and memory equal the clamped advice, and only while the pool is stopped. "
-                + "The controller's state, with the holdout, is saved before the write; if it cannot be saved nothing changes "
-                + "(stateUnwritable). At most one change per run. Every change, skip, keep and rollback is recorded in `audit` with its reason "
+                + "Right before the write it reads the limits and the setting again, and skips when either changed during the "
+                + "run (limitsChanged, staleAdvice). The controller's state, with the holdout, is saved before the write; if it "
+                + "cannot be saved nothing changes (stateUnwritable). At most one change per run. "
+                + "Every change, skip, keep and rollback is recorded in `audit` with its reason "
                 + "and evidence; a skip is recorded again only when its reason changes. Off, `run` exits 1 with disabled; "
-                + "`--dry-run` reports what it would do whether on or off, and records and changes nothing.",
+                + "`--dry-run` reports what it would do whether on or off, records and changes nothing, and never makes another "
+                + "run busy.",
             writes: true,
             result: autotuneResult,
             errors: [AutotuneErrors.disabled, AutotuneErrors.busy, AutotuneErrors.stateUnreadable]

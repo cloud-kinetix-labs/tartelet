@@ -59,16 +59,27 @@ struct AutotuneCommands<Store: SettingsStore> {
 
     /// One controller pass. Off, it only cancels a pending holdout. `dryRun` decides the same way and writes nothing.
     func pass(dryRun: Bool) async -> Outcome {
-        guard !store.isRunning else {
-            return .busy
+        if !dryRun {
+            guard !store.isRunning else {
+                return .busy
+            }
+            store.isRunning = true
         }
-        store.isRunning = true
-        defer { store.isRunning = false }
+        defer {
+            if !dryRun {
+                store.isRunning = false
+            }
+        }
         var state: AutotuneState
         switch store.load() {
         case let .success(loaded):
             state = loaded
+            store.auditedProblem = nil
         case let .failure(problem):
+            if !dryRun, store.auditedProblem != problem.message {
+                store.auditedProblem = problem.message
+                record(AutotuneDecision(at: now, action: .skipped, reason: "stateUnreadable", detail: problem.message + " Nothing was changed."))
+            }
             return .unreadable(problem.message)
         }
         let guardrails = settings.autotune
@@ -111,7 +122,8 @@ struct AutotuneCommands<Store: SettingsStore> {
         )
     }
 
-    /// Audits each decision, a repeated skip once, and saves the state.
+    /// Audits each decision, a repeated skip once, and saves the state. Whatever a write depends on was saved before the
+    /// write, so a save that fails here loses only the last decision and the skip memory.
     private func commit(_ decisions: [AutotuneDecision], to state: inout AutotuneState) {
         guard !decisions.isEmpty else {
             return
@@ -132,25 +144,34 @@ struct AutotuneCommands<Store: SettingsStore> {
     }
 
     private func setEnabled(_ enabled: Bool) async -> Data {
-        if enabled, store.isRunning {
+        let before = settings.autotune.enabled
+        guard enabled else {
+            return disable(wasEnabled: before)
+        }
+        if store.isRunning {
             return failure(.refused, "busy", "An auto-tuning pass is still deciding. Nothing was changed; try again.")
         }
         guard case var .success(state) = store.load() else {
             return failure(.refused, "stateUnreadable", "The auto-tuning state could not be read. Nothing was changed.")
         }
-        let before = settings.autotune.enabled
-        let written = settingsSet(["autotune.enabled", enabled ? "true" : "false"])
+        let written = settingsSet(["autotune.enabled", "true"])
         guard ControlJSON.isOK(written) else {
             return written
         }
-        if enabled {
-            if !state.blocked.isEmpty {
-                state.blocked = [:]
-                try? store.save(state)
-            }
-            return reply(EnableProjection(enabled: true, changed: !before))
+        if !state.blocked.isEmpty {
+            state.blocked = [:]
+            try? store.save(state)
         }
-        guard let pending = state.pending else {
+        return reply(EnableProjection(enabled: true, changed: !before))
+    }
+
+    /// The off-switch: it turns the controller off first, whatever state the controller's file is in.
+    private func disable(wasEnabled before: Bool) -> Data {
+        let written = settingsSet(["autotune.enabled", "false"])
+        guard ControlJSON.isOK(written) else {
+            return written
+        }
+        guard case var .success(state) = store.load(), let pending = state.pending else {
             return reply(DisableProjection(enabled: false, changed: before, cancelledHoldout: false))
         }
         if store.isRunning {

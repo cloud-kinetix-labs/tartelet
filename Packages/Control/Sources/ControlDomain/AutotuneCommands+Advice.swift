@@ -44,45 +44,66 @@ extension AutotuneCommands {
             case let .skip(reason, detail, targets):
                 decisions.append(decision(.skipped, reason, detail, targets))
             case let .apply(plan):
-                let holdout = TelemetryDuration.parse(guardrails.holdout) ?? 86_400
-                var applied = state
-                applied.pending = AutotunePending(
-                    targets: plan.targets, pools: plan.pools, appliedAt: now, holdoutEndsAt: now.addingTimeInterval(holdout)
-                )
-                for target in plan.targets {
-                    applied.lastChanged[target.key] = now
+                let outcome = applying(plan, recommendation: recommendation, guardrails: guardrails, state: state, dryRun: dryRun)
+                decisions.append(outcome.decision)
+                if let applied = outcome.state {
+                    state = applied
+                    return decisions
                 }
-                if !dryRun {
-                    guard !switchedOff else {
-                        decisions.append(offDuringPass(plan.targets, type: recommendation.kind.rawValue))
-                        return decisions
-                    }
-                    // The holdout is saved before the write, so a change is never made without one.
-                    do {
-                        try store.save(applied)
-                    } catch {
-                        decisions.append(decision(
-                            .skipped, "stateUnwritable", "The controller's state could not be saved, so nothing was changed.", plan.targets
-                        ))
-                        return decisions
-                    }
-                    let written = settingsSet(plan.targets.flatMap { [$0.key, $0.to] })
-                    guard ControlJSON.isOK(written) else {
-                        try? store.save(state)
-                        decisions.append(decision(.skipped, "refused", ControlJSON.errorMessage(written), plan.targets))
-                        continue
-                    }
+                if outcome.decision.reason != "refused" {
+                    return decisions
                 }
-                state = applied
-                decisions.append(decision(
-                    .changed, "recommended",
-                    recommendation.summary + " Applied; judged after the holdout ends at \(Self.iso(now.addingTimeInterval(holdout))).",
-                    plan.targets
-                ))
-                return decisions
             }
         }
         return decisions
+    }
+
+    /// Saves the holdout, re-reads what the write depends on, then writes. The new state is nil when nothing changed.
+    private func applying(
+        _ plan: Plan, recommendation: DiagnosisRecommendation, guardrails: AutotuneSettings, state: AutotuneState, dryRun: Bool
+    ) -> (decision: AutotuneDecision, state: AutotuneState?) {
+        func decision(_ action: AutotuneDecision.Action, _ reason: String, _ detail: String, _ targets: [AutotuneTarget]) -> AutotuneDecision {
+            AutotuneDecision(
+                at: now, action: action, reason: reason, detail: detail, type: recommendation.kind.rawValue,
+                confidence: recommendation.confidence, targets: targets,
+                evidence: recommendation.evidence.map { AuditEvidence(metric: $0.metric, value: $0.value) }
+            )
+        }
+        let holdout = AutotuneDuration.holdout(guardrails)
+        var applied = state
+        applied.pending = AutotunePending(
+            targets: plan.targets, pools: plan.pools, appliedAt: now, holdoutEndsAt: now.addingTimeInterval(holdout)
+        )
+        for target in plan.targets {
+            applied.lastChanged[target.key] = now
+        }
+        if !dryRun {
+            guard !switchedOff else {
+                return (offDuringPass(plan.targets, type: recommendation.kind.rawValue), nil)
+            }
+            // Nothing awaits between this check and the write, so what it reads is what the write meets.
+            if let moved = plan.targets.first(where: { currentValue($0.key) != $0.from }) {
+                return (decision(.skipped, "staleAdvice", "\(moved.key) changed to \(currentValue(moved.key) ?? "unset") during this run.", plan.targets), nil)
+            }
+            guard settings.autotune == guardrails else {
+                return (decision(.skipped, "limitsChanged", "The autotune.* settings changed during this run; the next run uses them.", plan.targets), nil)
+            }
+            do {
+                try store.save(applied)
+            } catch {
+                return (decision(.skipped, "stateUnwritable", "The controller's state could not be saved, so nothing was changed.", plan.targets), nil)
+            }
+            let written = settingsSet(plan.targets.flatMap { [$0.key, $0.to] })
+            guard ControlJSON.isOK(written) else {
+                try? store.save(state)
+                return (decision(.skipped, "refused", ControlJSON.errorMessage(written), plan.targets), nil)
+            }
+        }
+        return (decision(
+            .changed, "recommended",
+            recommendation.summary + " Applied; judged after the holdout ends at \(Self.iso(now.addingTimeInterval(holdout))).",
+            plan.targets
+        ), applied)
     }
 
     private func evaluate(_ recommendation: DiagnosisRecommendation, guardrails: AutotuneSettings, state: AutotuneState) async -> Evaluation {
@@ -219,6 +240,9 @@ extension AutotuneCommands {
         guard size != spec else {
             return .skip("atLimit", "autotune.vcpus and autotune.memoryGiB allow no step towards the advised size.", subject)
         }
+        if let outside = Self.sizeOutside(size, guardrails) {
+            return .skip("outsideLimits", "\(sizeText) is outside the limits: \(outside).", subject)
+        }
         guard !pools.fleet(pool).isStarted else {
             return .skip("poolRunning", "\(key) cannot change while the \(pool.rawValue) pool is running; it would switch to \(sizeText).", subject)
         }
@@ -249,7 +273,7 @@ extension AutotuneCommands {
 
     /// Cooldown and rollback blocks, which apply to every target of a change.
     private func gate(_ targets: [AutotuneTarget], guardrails: AutotuneSettings, state: AutotuneState) -> Evaluation? {
-        let cooldown = TelemetryDuration.parse(guardrails.cooldown) ?? 86_400
+        let cooldown = AutotuneDuration.cooldown(guardrails)
         for target in targets {
             if let last = state.lastChanged[target.key], now < last.addingTimeInterval(cooldown) {
                 return .skip(
@@ -270,16 +294,12 @@ extension AutotuneCommands {
         return nil
     }
 
-    /// Nil when the counts fit. A running pool needs room only for the VMs it adds; a stopped one for all of them.
+    /// Nil when the counts fit, by the same check a start makes: CPU, memory, storage, macOS guests and memory pressure.
     private func capacityHold(counts: [RunnerPool: Int], templates: [RunnerPool: String]) async -> String? {
         do {
             let reading = try await readCapacity(templates)
-            var starting: [RunnerPool: Int] = [:]
-            for pool in RunnerPool.allCases {
-                let count = counts[pool] ?? 0
-                starting[pool] = pools.fleet(pool).isStarted ? max(0, count - (currentCounts[pool] ?? 0)) : count
-            }
-            switch CapacityEstimate(reading: reading, counts: starting, maximumCounts: maximumCounts).decision {
+            // The estimate already counts the guests running now; it checks only the VMs `counts` would add to them.
+            switch CapacityEstimate(reading: reading, counts: counts, maximumCounts: maximumCounts).decision {
             case .admit:
                 return nil
             case let .hold(reasons):
@@ -292,16 +312,11 @@ extension AutotuneCommands {
         }
     }
 
-    private func templateSpec(of template: String, for pool: RunnerPool) async -> GuestSpec? {
+    func templateSpec(of template: String, for pool: RunnerPool) async -> GuestSpec? {
         guard !template.isEmpty, let spec = try? await readCapacity([pool: template]).templates[pool] else {
             return nil
         }
         return spec.os == (pool == .macOS ? .macOS : .linux) ? spec : nil
-    }
-
-    private func countLimits(_ pool: RunnerPool, _ guardrails: AutotuneSettings) -> ClosedRange<Int>? {
-        let limits = pool == .macOS ? guardrails.macOSCount : guardrails.linuxCount
-        return limits.map { $0.lowerBound ... min($0.upperBound, maximumCounts[pool] ?? $0.upperBound) }
     }
 
     private func target(_ key: String, _ from: Int, _ to: Int) -> AutotuneTarget {
@@ -328,31 +343,6 @@ extension AutotuneCommands {
             }
         }
         return nil
-    }
-
-    /// The advised value clamped to `limits`, or `current` when there is no advice or the clamp would not move towards it.
-    static func step(_ advised: Int?, from current: Int, within limits: ClosedRange<Int>?) -> Int {
-        guard let advised, let limits else {
-            return current
-        }
-        let next = min(max(advised, limits.lowerBound), limits.upperBound)
-        return towards(advised, from: current, next) ? next : current
-    }
-
-    /// True when `next` differs from `current` and moves the same way as the advice.
-    static func towards(_ advised: Int, from current: Int, _ next: Int) -> Bool {
-        next != current && (next - current).signum() == (advised - current).signum()
-    }
-
-    static func number(_ value: DiagnosisValue?) -> Double? {
-        if case let .number(number)? = value {
-            return number
-        }
-        return nil
-    }
-
-    static func text(_ range: ClosedRange<Int>) -> String {
-        "\(range.lowerBound)-\(range.upperBound)"
     }
 
     static func text(_ status: DiagnosisStatus) -> String {

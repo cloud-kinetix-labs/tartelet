@@ -19,8 +19,8 @@ final class CLIBinaryHarnessAutotuneHoldoutTests: AutotuneHarnessTestCase {
         try await tune(serve, ["run"])
         try await expect(serve, "linux.count", 2)
 
-        let history = linuxJobs(from: appliedAt.addingTimeInterval(-3_000), count: 8, queue: 20, firstID: 100)
-            + linuxJobs(from: appliedAt.addingTimeInterval(300), count: 8, queue: 600, firstID: 200)
+        let history = linuxJobs(from: appliedAt.addingTimeInterval(-3_300), count: 25, queue: 60, firstID: 100)
+            + linuxJobs(from: appliedAt.addingTimeInterval(300), count: 25, queue: 600, firstID: 200)
         advance(serve, by: 3_660)
         gitHubHas(serve, history)
         try await seedLinuxQueue(serve, linuxCount: 2, folder: folder)
@@ -29,9 +29,9 @@ final class CLIBinaryHarnessAutotuneHoldoutTests: AutotuneHarnessTestCase {
         XCTAssertEqual(rollback["action"] as? String, "rolledBack", judged.stdoutText)
         XCTAssertEqual(rollback["reason"] as? String, "queueWaitRegression")
         XCTAssertEqual(targets(rollback), [["linux.count", "2", "1"]])
-        XCTAssertEqual(evidence(rollback)["queueWaitP90SecondsBefore"], 20)
-        XCTAssertEqual(evidence(rollback)["queueWaitP90SecondsDuring"], 600)
-        XCTAssertEqual(evidence(rollback)["jobsDuring"], 8)
+        XCTAssertEqual(evidence(rollback)["queueWaitP75SecondsBefore"], 60)
+        XCTAssertEqual(evidence(rollback)["queueWaitP75SecondsDuring"], 600)
+        XCTAssertEqual(evidence(rollback)["jobsDuring"], 25)
         try await expect(serve, "linux.count", 1)
 
         let status = try await tune(serve, ["status"])
@@ -51,7 +51,7 @@ final class CLIBinaryHarnessAutotuneHoldoutTests: AutotuneHarnessTestCase {
         XCTAssertFalse((change["detail"] as? String ?? "").isEmpty)
         XCTAssertFalse((change["evidence"] as? [Any] ?? []).isEmpty)
         XCTAssertEqual(audit[1]["arguments"] as? [String], ["linux.count", "2", "1"])
-        XCTAssertEqual(evidence(audit[1])["queueWaitP90SecondsDuring"], 600)
+        XCTAssertEqual(evidence(audit[1])["queueWaitP75SecondsDuring"], 600)
         XCTAssertEqual(audit[2]["reason"] as? String, "rolledBackBefore")
 
         try await tune(serve, ["enable"])
@@ -68,9 +68,9 @@ final class CLIBinaryHarnessAutotuneHoldoutTests: AutotuneHarnessTestCase {
         let appliedAt = now(serve)
         try await tune(serve, ["run"])
 
-        // One failure in eight before and during, and queue waits that barely move, stay inside 20%.
-        let history = linuxJobs(from: appliedAt.addingTimeInterval(-3_000), count: 8, queue: 40, failures: 1, firstID: 100)
-            + linuxJobs(from: appliedAt.addingTimeInterval(300), count: 8, queue: 45, failures: 1, firstID: 200)
+        // One failure in 25 before and during, and queue waits that barely move, are no regression.
+        let history = linuxJobs(from: appliedAt.addingTimeInterval(-3_300), count: 25, queue: 40, failures: 1, firstID: 100)
+            + linuxJobs(from: appliedAt.addingTimeInterval(300), count: 25, queue: 45, failures: 1, firstID: 200)
         advance(serve, by: 3_660)
         gitHubHas(serve, history)
         try await seedLinuxQueue(serve, linuxCount: 2, folder: folder)
@@ -78,14 +78,14 @@ final class CLIBinaryHarnessAutotuneHoldoutTests: AutotuneHarnessTestCase {
         let kept = try XCTUnwrap(decisions(judged).first)
         XCTAssertEqual(kept["action"] as? String, "kept", judged.stdoutText)
         XCTAssertEqual(kept["reason"] as? String, "noRegression")
-        XCTAssertEqual(evidence(kept)["failureRateDuring"], 0.125)
+        XCTAssertEqual(evidence(kept)["failureRateDuring"], 0.04)
         try await expect(serve, "linux.count", 2)
         let settled = try await tune(serve, ["status"])
         XCTAssertTrue(settled.result["pending"] is NSNull)
 
-        // Failures doubling during a holdout roll back even when queue waits improve.
-        let failing = linuxJobs(from: appliedAt.addingTimeInterval(3_660 - 3_000), count: 8, queue: 40, failures: 1, firstID: 300)
-            + linuxJobs(from: appliedAt.addingTimeInterval(3_660 + 300), count: 8, queue: 10, failures: 4, firstID: 400)
+        // Many more failures during a holdout roll back even when queue waits improve.
+        let failing = linuxJobs(from: appliedAt.addingTimeInterval(3_660 - 3_000), count: 25, queue: 40, failures: 1, firstID: 300)
+            + linuxJobs(from: appliedAt.addingTimeInterval(3_660 + 300), count: 25, queue: 10, failures: 8, firstID: 400)
         try await set(serve, "autotune.cooldown", "1m")
         advance(serve, by: 120)
         try await seedLinuxQueue(serve, linuxCount: 2, folder: folder)
@@ -116,8 +116,8 @@ final class CLIBinaryHarnessAutotuneHoldoutTests: AutotuneHarnessTestCase {
         try await expect(serve, "linux.count", 2, "disabling leaves the values as they are")
 
         // A regression that would roll back, after the holdout: nothing happens while it is off.
-        let history = linuxJobs(from: appliedAt.addingTimeInterval(-3_000), count: 8, queue: 20, firstID: 100)
-            + linuxJobs(from: appliedAt.addingTimeInterval(300), count: 8, queue: 900, firstID: 200)
+        let history = linuxJobs(from: appliedAt.addingTimeInterval(-3_300), count: 25, queue: 20, firstID: 100)
+            + linuxJobs(from: appliedAt.addingTimeInterval(300), count: 25, queue: 900, firstID: 200)
         advance(serve, by: 3_660)
         gitHubHas(serve, history)
         try await seedLinuxQueue(serve, linuxCount: 2, folder: folder)

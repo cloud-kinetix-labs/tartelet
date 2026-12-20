@@ -18,62 +18,92 @@ extension AutotuneCommands {
         }
         // Jobs reach the ledger only through an import, so read GitHub first. A dry run reads what is stored.
         let importProblem = dryRun ? nil : await importHistory()
-        let imported = importProblem.map { " Job history could not be imported (\($0)), so this used the jobs already stored." } ?? ""
-        let comparison = await compare(pending)
+        let saved = await savedJobs()
+        if let problem = importProblem ?? saved.problem {
+            return [AutotuneDecision(
+                at: now, action: .skipped, reason: "historyUnavailable",
+                detail: "Job history could not be read (\(problem)), so the change stays in its holdout and is judged on a later run.",
+                targets: pending.targets
+            )]
+        }
+        let comparison = HoldoutComparison(pending, jobs: saved.jobs)
         var evidence = comparison.evidence
         evidence.append(AuditEvidence(metric: "regressionPercent", value: Double(guardrails.regressionPercent)))
         guard let regression = comparison.regression(percent: guardrails.regressionPercent) else {
             state.pending = nil
             return [AutotuneDecision(
                 at: now, action: .kept, reason: comparison.isThin ? "insufficientEvidence" : "noRegression",
-                detail: comparison.keptDetail(percent: guardrails.regressionPercent) + imported, targets: pending.targets, evidence: evidence
+                detail: comparison.keptDetail(percent: guardrails.regressionPercent), targets: pending.targets, evidence: evidence
             )]
+        }
+        return await rollBack(pending, regression: regression, evidence: evidence, state: &state, dryRun: dryRun)
+    }
+
+    /// A regression's rollback, unless the value moved since or the current limits no longer allow the old one.
+    private func rollBack(
+        _ pending: AutotunePending, regression: HoldoutComparison.Regression, evidence: [AuditEvidence], state: inout AutotuneState,
+        dryRun: Bool
+    ) async -> [AutotuneDecision] {
+        func decision(_ action: AutotuneDecision.Action, _ reason: String, _ why: String) -> AutotuneDecision {
+            AutotuneDecision(
+                at: now, action: action, reason: reason, detail: "\(regression.detail) \(why)", targets: pending.targets, evidence: evidence
+            )
+        }
+        func kept(_ reason: String, _ why: String) -> [AutotuneDecision] {
+            state.pending = nil
+            return [decision(.kept, reason, why)]
         }
         if let moved = pending.targets.first(where: { currentValue($0.key) != $0.to }) {
-            state.pending = nil
-            return [AutotuneDecision(
-                at: now, action: .kept, reason: "changedSince",
-                detail: "\(regression.detail) But \(moved.key) is now \(currentValue(moved.key) ?? "unset"), not the \(moved.to) applied, "
-                    + "so someone changed it since and it is left alone.",
-                targets: pending.targets, evidence: evidence
-            )]
+            return kept(
+                "changedSince",
+                "But \(moved.key) is now \(currentValue(moved.key) ?? "unset"), not the \(moved.to) applied, so someone changed it since and it is left alone."
+            )
+        }
+        let limits = settings.autotune
+        if let outside = await outsideLimits(pending.targets.map { ($0.key, $0.from) }, limits, listed: false) {
+            return kept("outsideLimits", "But \(outside), so the current value stays.")
+        }
+        var rolledBack = state
+        rolledBack.pending = nil
+        for target in pending.targets {
+            rolledBack.lastChanged[target.key] = now
+            rolledBack.blocked[target.key, default: []].append(target.to)
         }
         if !dryRun {
-            guard !switchedOff else {
-                return [offDuringPass(pending.targets)]
-            }
-            let written = settingsSet(pending.targets.flatMap { [$0.key, $0.from] })
-            guard ControlJSON.isOK(written) else {
-                return [AutotuneDecision(
-                    at: now, action: .skipped, reason: "refused",
-                    detail: "\(regression.detail) The rollback was refused and is tried again next run: \(ControlJSON.errorMessage(written))",
-                    targets: pending.targets, evidence: evidence
-                )]
+            if let refusal = writeRollback(pending, limits: limits, saving: rolledBack, restoring: state, skipped: { decision(.skipped, $0, $1) }) {
+                return [refusal]
             }
         }
-        state.pending = nil
-        for target in pending.targets {
-            state.lastChanged[target.key] = now
-            state.blocked[target.key, default: []].append(target.to)
-        }
+        state = rolledBack
         return [AutotuneDecision(
             at: now, action: .rolledBack, reason: regression.reason,
-            detail: regression.detail + " Rolled back to the previous values." + imported,
+            detail: regression.detail + " Rolled back to the previous values.",
             targets: pending.targets.map { AutotuneTarget(key: $0.key, from: $0.to, to: $0.from) }, evidence: evidence
         )]
     }
 
-    private func compare(_ pending: AutotunePending) async -> HoldoutComparison {
-        let length = pending.holdoutEndsAt.timeIntervalSince(pending.appliedAt)
-        let start = pending.appliedAt.addingTimeInterval(-length)
-        let jobs = await savedJobs().jobs.filter { job in
-            job.ranHere && job.startedAt != nil && job.completedAt != nil
-                && pending.pools.contains(job.pool?.rawValue ?? "")
+    /// Saves the block before the write, so a crash between them can never re-apply the rejected value. Nil when written.
+    private func writeRollback(
+        _ pending: AutotunePending, limits: AutotuneSettings, saving rolledBack: AutotuneState, restoring state: AutotuneState,
+        skipped: (String, String) -> AutotuneDecision
+    ) -> AutotuneDecision? {
+        guard !switchedOff else {
+            return offDuringPass(pending.targets)
         }
-        return HoldoutComparison(
-            before: jobs.filter { $0.createdAt >= start && $0.createdAt < pending.appliedAt },
-            after: jobs.filter { $0.createdAt >= pending.appliedAt && $0.createdAt < pending.holdoutEndsAt }
-        )
+        guard settings.autotune == limits, pending.targets.allSatisfy({ currentValue($0.key) == $0.to }) else {
+            return skipped("limitsChanged", "The limits or the value changed while this run decided; the next run judges it again.")
+        }
+        do {
+            try store.save(rolledBack)
+        } catch {
+            return skipped("stateUnwritable", "The controller's state could not be saved, so nothing was rolled back; it is tried again next run.")
+        }
+        let written = settingsSet(pending.targets.flatMap { [$0.key, $0.from] })
+        guard ControlJSON.isOK(written) else {
+            try? store.save(state)
+            return skipped("refused", "The rollback was refused and is tried again next run: \(ControlJSON.errorMessage(written))")
+        }
+        return nil
     }
 
     static func iso(_ date: Date) -> String {
@@ -86,6 +116,17 @@ struct HoldoutComparison {
     var before: [JobRecord]
     var after: [JobRecord]
 
+    /// Finished jobs a runner of this Mac took for the changed pools, by when they were created.
+    init(_ pending: AutotunePending, jobs: [JobRecord]) {
+        let length = pending.holdoutEndsAt.timeIntervalSince(pending.appliedAt)
+        let start = pending.appliedAt.addingTimeInterval(-length)
+        let finished = jobs.filter { job in
+            job.ranHere && job.status == .completed && pending.pools.contains(job.pool?.rawValue ?? "")
+        }
+        before = finished.filter { $0.createdAt >= start && $0.createdAt < pending.appliedAt }
+        after = finished.filter { $0.createdAt >= pending.appliedAt && $0.createdAt < pending.holdoutEndsAt }
+    }
+
     struct Regression {
         var reason: String
         var detail: String
@@ -96,11 +137,11 @@ struct HoldoutComparison {
             AuditEvidence(metric: "jobsBefore", value: Double(before.count)),
             AuditEvidence(metric: "jobsDuring", value: Double(after.count))
         ]
-        if let wait = Self.queueP90(before) {
-            rows.append(AuditEvidence(metric: "queueWaitP90SecondsBefore", value: wait))
+        if let wait = Self.queueWait(before) {
+            rows.append(AuditEvidence(metric: "queueWaitP75SecondsBefore", value: wait))
         }
-        if let wait = Self.queueP90(after) {
-            rows.append(AuditEvidence(metric: "queueWaitP90SecondsDuring", value: wait))
+        if let wait = Self.queueWait(after) {
+            rows.append(AuditEvidence(metric: "queueWaitP75SecondsDuring", value: wait))
         }
         if let rate = Self.failureRate(before) {
             rows.append(AuditEvidence(metric: "failureRateBefore", value: rate))
@@ -108,11 +149,18 @@ struct HoldoutComparison {
         if let rate = Self.failureRate(after) {
             rows.append(AuditEvidence(metric: "failureRateDuring", value: rate))
         }
+        rows.append(AuditEvidence(metric: "failedJobsDuring", value: Double(Self.failed(after))))
         return rows
     }
 
     var isThin: Bool {
         before.count < ControlCommands.autotuneMinimumJobs || after.count < ControlCommands.autotuneMinimumJobs
+    }
+
+    /// Enough jobs finished before the change, and far fewer during it: the pool may have stopped taking jobs.
+    var throughputDropped: Bool {
+        before.count >= ControlCommands.autotuneMinimumJobs && after.count < ControlCommands.autotuneMinimumJobs
+            && Double(after.count) < Double(before.count) * ControlCommands.autotuneThroughputDropShare
     }
 
     func keptDetail(percent: Int) -> String {
@@ -125,8 +173,14 @@ struct HoldoutComparison {
 
     /// Nil when there is no regression, or too few jobs to call one.
     func regression(percent: Int) -> Regression? {
+        if throughputDropped {
+            return Regression(
+                reason: "throughputDrop",
+                detail: "\(after.count) jobs finished during the holdout against \(before.count) in the same time before it."
+            )
+        }
         guard !isThin,
-              let waitBefore = Self.queueP90(before), let waitAfter = Self.queueP90(after),
+              let waitBefore = Self.queueWait(before), let waitAfter = Self.queueWait(after),
               let failedBefore = Self.failureRate(before), let failedAfter = Self.failureRate(after) else {
             return nil
         }
@@ -134,11 +188,13 @@ struct HoldoutComparison {
         if waitAfter > max(waitBefore, Double(ControlCommands.autotuneQueueFloorSeconds)) * factor {
             return Regression(
                 reason: "queueWaitRegression",
-                detail: "Queue wait at p90 rose from \(Int(waitBefore.rounded())) s to \(Int(waitAfter.rounded())) s during the "
+                detail: "Queue wait at p75 rose from \(Int(waitBefore.rounded())) s to \(Int(waitAfter.rounded())) s during the "
                     + "holdout, more than \(percent)% worse."
             )
         }
-        if failedAfter > max(failedBefore, ControlCommands.autotuneFailureFloor) * factor {
+        let baseline = max(failedBefore, ControlCommands.autotuneFailureFloor)
+        let extra = Double(Self.failed(after)) - baseline * Double(after.count)
+        if failedAfter > baseline * factor, extra >= Double(ControlCommands.autotuneMinimumExtraFailures) {
             return Regression(
                 reason: "failureRateRegression",
                 detail: "The failure rate rose from \(Int((failedBefore * 100).rounded()))% to \(Int((failedAfter * 100).rounded()))% "
@@ -148,16 +204,20 @@ struct HoldoutComparison {
         return nil
     }
 
-    static func queueP90(_ jobs: [JobRecord]) -> Double? {
+    /// Only jobs that started have a queue wait; a job that never started still counts towards the failure rate.
+    static func queueWait(_ jobs: [JobRecord]) -> Double? {
         let waits = jobs.compactMap { job in job.startedAt.map { max(0, $0.timeIntervalSince(job.createdAt)) } }.sorted()
-        return TelemetryAnalytics.nearestRank(0.9, of: waits).map { (($0 * 10).rounded() / 10) + 0 }
+        return TelemetryAnalytics.nearestRank(ControlCommands.autotuneQueueQuantile, of: waits).map { (($0 * 10).rounded() / 10) + 0 }
+    }
+
+    static func failed(_ jobs: [JobRecord]) -> Int {
+        jobs.filter { $0.outcome == .failed }.count
     }
 
     static func failureRate(_ jobs: [JobRecord]) -> Double? {
         guard !jobs.isEmpty else {
             return nil
         }
-        let failed = jobs.filter { $0.conclusion == "failure" }.count
-        return ((Double(failed) / Double(jobs.count)) * 1_000).rounded() / 1_000
+        return ((Double(failed(jobs)) / Double(jobs.count)) * 1_000).rounded() / 1_000
     }
 }

@@ -20,7 +20,7 @@ final class CLIBinaryHarnessAutotuneTests: AutotuneHarnessTestCase {
         let guardrails = try XCTUnwrap(status.result["guardrails"] as? [String: Any])
         XCTAssertTrue(guardrails["linuxCount"] is NSNull, "no limits until someone sets them")
         XCTAssertEqual(guardrails["cooldownSeconds"] as? Int, 86_400)
-        XCTAssertEqual(guardrails["regressionPercent"] as? Int, 20)
+        XCTAssertEqual(guardrails["regressionPercent"] as? Int, 50)
         XCTAssertTrue(status.result["pending"] is NSNull)
         XCTAssertTrue(status.result["lastDecision"] is NSNull)
         try await expect(serve, "autotune.enabled", false)
@@ -162,6 +162,7 @@ final class CLIBinaryHarnessAutotuneTests: AutotuneHarnessTestCase {
         XCTAssertEqual(during.result["nextEligibleAt"] as? String, pending["holdoutEndsAt"] as? String)
 
         advance(serve, by: 3_660)
+        gitHubHas(serve, [])
         try await seedLinuxQueue(serve, linuxCount: 2, folder: folder)
         let judged = try await tune(serve, ["run"])
         XCTAssertEqual(decisions(judged).first?["action"] as? String, "kept")

@@ -9,7 +9,7 @@ extension AutotuneCommands {
         let guardrails = settings.autotune
         let loaded = store.load()
         let state = (try? loaded.get()) ?? AutotuneState()
-        let cooldown = TelemetryDuration.parse(guardrails.cooldown) ?? 0
+        let cooldown = AutotuneDuration.cooldown(guardrails)
         let cooldowns = state.lastChanged
             .map { (key: $0.key, until: $0.value.addingTimeInterval(cooldown)) }
             .filter { $0.until > now }
@@ -27,7 +27,7 @@ extension AutotuneCommands {
                 memoryGiB: JSONMetric(value: guardrails.memoryGiB.map(AutotuneStatusProjection.Range.init)),
                 templates: guardrails.templates,
                 cooldownSeconds: Int(cooldown),
-                holdoutSeconds: Int(TelemetryDuration.parse(guardrails.holdout) ?? 0),
+                holdoutSeconds: Int(AutotuneDuration.holdout(guardrails)),
                 regressionPercent: guardrails.regressionPercent,
                 minimumConfidence: guardrails.minimumConfidence
             ),
