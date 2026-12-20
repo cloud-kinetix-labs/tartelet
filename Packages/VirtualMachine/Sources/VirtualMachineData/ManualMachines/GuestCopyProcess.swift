@@ -22,14 +22,15 @@ enum GuestCopyProcess {
         environment: [String: String] = [:],
         stdinFile: URL? = nil,
         stdoutFile: URL? = nil,
-        cancellable: Bool = true
+        cancellable: Bool = true,
+        timeout: Duration = Self.timeout
     ) async throws -> Outcome {
         let running = try RunningCopy(
             executable: executable, arguments: arguments, environment: environment,
             stdinFile: stdinFile, stdoutFile: stdoutFile
         )
         let watchdog = Task {
-            try await Task.sleep(for: Self.timeout)
+            try await Task.sleep(for: timeout)
             running.endForTimeout()
         }
         defer { watchdog.cancel() }
