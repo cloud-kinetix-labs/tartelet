@@ -257,6 +257,14 @@ _Avoid_: latency budget, queue time (when the three-part split is meant)
 Opt-in reports a workflow or runner image submits to Tartelet on the **Host**: cache hit, partial restore or miss, and jobs skipped or test runs reduced because declared paths were unchanged. Off by default. `tartelet analytics cache` and `tartelet analytics selective` read the stored reports and change nothing. Reports stay beside **Job History** for 28 days and keep no secrets.
 _Avoid_: APM, metrics dump, cache plugin
 
+**Analytics Snapshot**:
+One **Host**'s export of jobs that ran there, their queue wait and duration, resource summaries, and hourly utilization and idle time. `tartelet analytics snapshot` writes no secrets. Schema version 1.
+_Avoid_: dump, backup, Tart snapshot
+
+**Fleet Store**:
+The local store that imports **Analytics Snapshots** from this **Host** and from each Mac named in the hosts file. Jobs are matched across hosts by repository and job ID. `tartelet analytics fleet` reads it. A host that is unreachable, stale or outside the local network is reported, and partial data is labelled partial.
+_Avoid_: cloud metrics, hosted aggregator
+
 ## Control plane
 
 **Control Socket**:

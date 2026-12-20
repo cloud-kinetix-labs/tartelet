@@ -14,6 +14,37 @@ import XCTest
 
 let gib: UInt64 = 1 << 30
 
+/// A fleet store in memory whose loads and saves can be made to fail.
+final class FlakyFleetStore: FleetStore, @unchecked Sendable {
+    var ledger: FleetLedger?
+    var loadFails = false
+    var saveFails = false
+
+    func load() async throws -> FleetLedger? {
+        if loadFails {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        return ledger
+    }
+
+    func save(_ ledger: FleetLedger) async throws {
+        if saveFails {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        self.ledger = ledger
+    }
+}
+
+final class URLBox: @unchecked Sendable {
+    var url: URL
+    init(_ url: URL) { self.url = url }
+}
+
+final class PathBox: @unchecked Sendable {
+    var path: String
+    init(_ path: String) { self.path = path }
+}
+
 struct SilentLogger: Logger {
     func info(_ message: String) {}
     func error(_ message: String) {}
@@ -245,8 +276,23 @@ final class World {
     let telemetry: ResourceTelemetry
     let hooks: HookTelemetry
     let hookInbox: URL
+    let fleetStore = FlakyFleetStore()
+    let fleet: FleetRepository
+    let fleetSource: SSHFleetSnapshotSource
+    var fleetHostsURL: URL {
+        get { fleetHostsBox.url }
+        set { fleetHostsBox.url = newValue }
+    }
+    var fleetSSHExecutable: String {
+        get { fleetSSHBox.path }
+        set { fleetSSHBox.path = newValue }
+    }
+    private let fleetHostsBox: URLBox
+    private let fleetSSHBox: PathBox
     let sampler = FakeResourceSampler()
     let historyDirectory: URL?
+    let hostName: String
+    let hostID: String
     var telemetryInterval: TimeInterval = 0.05
     let opsFolder: URL
     let logsFolder: URL
@@ -315,6 +361,9 @@ final class World {
         telemetry: telemetry,
         hookTelemetry: hooks,
         hookInbox: { [unowned self] in self.hookInbox },
+        fleet: fleet,
+        fleetSource: fleetSource,
+        hostID: hostID,
         readCapacity: { [admission] in try await admission.read(templates: $0) },
         sshCredentialsStores: ssh, gitHubCredentialsStore: gitHub, sshProbe: sshProbe,
         sshConfig: SSHConfigFiles(generated: sshConfigGenerated, userConfig: userSSHConfig, backup: userSSHConfigBackup),
@@ -330,13 +379,21 @@ final class World {
 
     init(
         opsFolder: URL? = nil, eventRetention: Int = ControlCommands.eventRetention,
-        auditRetention: Int = ControlCommands.auditRetention, historyDirectory: URL? = nil
+        auditRetention: Int = ControlCommands.auditRetention, historyDirectory: URL? = nil,
+        hostName: String = "Example Mac",
+        hostID: String = UUID().uuidString
     ) {
         defaults = UserDefaults(suiteName: suiteName)!
         settings = AppStorageSettingsStore(userDefaults: defaults)
         admission = HostCapacityAdmission(snapshotProvider: capacityHost, logger: SilentLogger())
         ownsOpsFolder = opsFolder == nil
         self.historyDirectory = historyDirectory
+        self.hostName = hostName
+        self.hostID = hostID
+        let hostsFile = FileManager.default.temporaryDirectory.appending(path: "ControlTests-hosts-\(UUID().uuidString).json")
+        try? Data(#"{"hosts":{}}"#.utf8).write(to: hostsFile)
+        fleetHostsBox = URLBox(hostsFile)
+        fleetSSHBox = PathBox("/usr/bin/ssh")
         self.opsFolder = opsFolder ?? FileManager.default.temporaryDirectory.appending(path: "ControlTests-ops-\(UUID().uuidString)")
         logsFolder = self.opsFolder.appending(path: "Logs")
         self.eventRetention = eventRetention
@@ -390,7 +447,7 @@ final class World {
         hookInbox = (historyDirectory ?? self.opsFolder).appending(path: "tartelet-hooks")
         try? FileManager.default.createDirectory(at: hookInbox, withIntermediateDirectories: true)
         history = JobHistory(
-            host: "Example Mac", store: historyBacking, client: historyClient,
+            host: hostName, store: historyBacking, client: historyClient,
             runnerScope: { .organization },
             routing: {
                 RunnerPool.allCases.map { pool in
@@ -404,8 +461,16 @@ final class World {
                 }
             }
         )
-        telemetry = ResourceTelemetry(host: "Example Mac", store: telemetryBacking)
+        telemetry = ResourceTelemetry(host: hostName, store: telemetryBacking)
         hooks = HookTelemetry(store: hookBacking)
+        fleet = FleetRepository(store: fleetStore)
+        let hostsBox = fleetHostsBox
+        let sshBox = fleetSSHBox
+        fleetSource = SSHFleetSnapshotSource(
+            hostsFile: { hostsBox.url },
+            sshExecutable: { sshBox.path },
+            tarteletCommand: ProcessInfo.processInfo.environment["TARTELET_CLI"] ?? "tartelet"
+        )
         lifecycleSink.handler = { [weak self] event, pool in
             self?.history.record(event, pool: pool)
             self?.service.recordLifecycle(event, pool: pool)
@@ -432,6 +497,10 @@ final class World {
             }
         }
     )
+
+    func ageFleetSnapshots(by interval: TimeInterval) async {
+        await fleet.ageSnapshots(by: interval)
+    }
 
     func startTelemetry() {
         telemetryRecorder.start()

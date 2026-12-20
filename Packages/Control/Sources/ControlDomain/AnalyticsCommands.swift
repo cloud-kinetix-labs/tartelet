@@ -3,8 +3,9 @@ import Foundation
 import HistoryDomain
 import SettingsDomain
 
-/// `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache` and
-/// `analytics selective` read stored data. `analytics report` stores one hook report.
+/// `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`,
+/// `analytics selective` and `analytics snapshot` read stored data. `analytics report` stores one hook report.
+/// `analytics fleet` imports local-network snapshots into the fleet store.
 @MainActor
 struct AnalyticsCommands<Store: SettingsStore> {
     let app: ControlAppInfo
@@ -14,6 +15,9 @@ struct AnalyticsCommands<Store: SettingsStore> {
     let settings: Store
     /// Read on every use: Tart home can change while the app runs, and guests write where the current one points.
     let inbox: () -> URL
+    let fleet: FleetRepository
+    let fleetSource: FleetSnapshotSource
+    let hostID: String
 
     func handle(_ invocation: ControlInvocation, input: Data = Data()) async -> Data {
         await history.load()
@@ -36,6 +40,10 @@ struct AnalyticsCommands<Store: SettingsStore> {
             return cache(invocation)
         case ["analytics", "selective"]:
             return selective()
+        case ["analytics", "snapshot"]:
+            return snapshot()
+        case ["analytics", "fleet"]:
+            return await fleetReport(invocation)
         default:
             return ControlJSON.failure(.usage, code: "usage", message: "\(invocation.command.name) is not answered by this app", app: app)
         }
@@ -211,6 +219,88 @@ private extension AnalyticsCommands {
             message: "--since needs a duration such as 30s, 5m, 1h or 7d.",
             app: app
         )
+    }
+
+    func snapshot() -> Data {
+        reply(SnapshotProjection(currentSnapshot()))
+    }
+
+    func currentSnapshot() -> AnalyticsSnapshot {
+        AnalyticsSnapshot.make(
+            host: telemetry.host,
+            hostID: hostID,
+            jobs: history.recordedJobs,
+            telemetry: telemetry.snapshot(),
+            exportedAt: Date()
+        )
+    }
+
+    func fleetReport(_ invocation: ControlInvocation) async -> Data {
+        let groupBy: [String]
+        do {
+            groupBy = try FleetAnalytics.parseGroupBy(invocation.strings["--group-by"]?.first)
+        } catch {
+            return ControlJSON.failure(
+                .usage, code: "invalidGroupBy",
+                message: "--group-by takes repo, workflow, job-name, runner-label, host and hour, comma-separated.",
+                app: app
+            )
+        }
+        await fleet.load()
+        defer { fleet.acknowledgeStorageProblem() }
+        switch await fleetSource.configuredHosts() {
+        case let .failure(.hostsFile(message)):
+            return ControlJSON.failure(.usage, code: "hostsFile", message: message, app: app)
+        case let .failure(other):
+            return ControlJSON.failure(.internalError, code: "internal", message: "\(other)", app: app)
+        case let .success(hosts):
+            await importHosts(hosts, local: currentSnapshot())
+        }
+        let report = FleetAnalytics.report(ledger: fleet.snapshot(), groupBy: groupBy, now: Date())
+        return reply(FleetProjection(report, storageProblem: fleet.storageProblem))
+    }
+
+    /// Asks every listed Mac at once, then keeps exactly the listed ones. A listed name that answers as this Mac is dropped.
+    func importHosts(_ hosts: [FleetHost], local: AnalyticsSnapshot) async {
+        let source = fleetSource
+        let answers = await withTaskGroup(of: (Int, FleetFetch).self) { group in
+            for (index, host) in hosts.enumerated() {
+                group.addTask { (index, await source.fetchSnapshot(from: host)) }
+            }
+            var collected: [(Int, FleetFetch)] = []
+            for await answer in group {
+                collected.append(answer)
+            }
+            return collected.sorted { $0.0 < $1.0 }.map { (host: hosts[$0.0], fetch: $0.1) }
+        }
+        let others = answers.filter { answer in
+            if case let .snapshot(snapshot) = answer.fetch {
+                return !Self.isThisMac(snapshot, local: local)
+            }
+            return true
+        }
+        await fleet.apply { ledger, now in
+            ledger.importSnapshot(local, named: FleetLedger.thisMac, reachable: true, now: now)
+            ledger.retainHosts(named: Set(others.map(\.host.name) + [FleetLedger.thisMac]))
+            for (host, fetch) in others {
+                switch fetch {
+                case let .snapshot(snapshot):
+                    ledger.importSnapshot(snapshot, named: host.name, reachable: true, now: now)
+                case .nonLocal:
+                    ledger.markNonLocal(host.name)
+                case .unreachable, .hostsFile:
+                    ledger.markUnreachable(host.name)
+                }
+            }
+        }
+    }
+
+    /// Two Macs can share a localized name. Prefer the stable identifier when both snapshots have one.
+    static func isThisMac(_ snapshot: AnalyticsSnapshot, local: AnalyticsSnapshot) -> Bool {
+        if let remote = snapshot.hostID, let mine = local.hostID {
+            return remote == mine
+        }
+        return snapshot.host == local.host
     }
 
     func reply(_ result: some Encodable) -> Data {
@@ -636,5 +726,194 @@ struct SelectiveAnalyticsProjection: Encodable {
         testsSkipped = summary.testsSkipped
         estimatedSavedSeconds = JSONMetric(value: summary.estimatedSavedSeconds)
         unknownRepositories = summary.unknownRepositories
+    }
+}
+
+struct SnapshotProjection: Encodable {
+    var schema: Int
+    var host: String
+    var hostID: String
+    var exportedAt: Date
+    var coverage: Coverage
+    var jobs: [Job]
+    var hostHours: [Hour]
+
+    struct Coverage: Encodable {
+        var from: JSONMetric<Date>
+        var to: JSONMetric<Date>
+        var jobCount: Int
+        var hostSampleCount: Int
+    }
+
+    struct Job: Encodable {
+        var host: String
+        var repository: String
+        var jobID: Int
+        var workflow: JSONMetric<String>
+        var jobName: JSONMetric<String>
+        var runnerLabels: [String]
+        var runnerName: JSONMetric<String>
+        var pool: JSONMetric<String>
+        var ranHere: Bool
+        var createdAt: Date
+        var startedAt: JSONMetric<Date>
+        var completedAt: JSONMetric<Date>
+        var queueWaitSeconds: JSONMetric<Double>
+        var durationSeconds: JSONMetric<Double>
+        var cpu: PercentileProjection
+        var cpuPercents: [Double]
+        var peakMemoryBytes: JSONMetric<UInt64>
+        var diskReadBytes: JSONMetric<UInt64>
+        var diskWriteBytes: JSONMetric<UInt64>
+        var networkRxBytes: JSONMetric<UInt64>
+        var networkTxBytes: JSONMetric<UInt64>
+    }
+
+    struct Hour: Encodable {
+        var host: String
+        var hourStart: Date
+        var hour: Int
+        var utilization: JSONMetric<Double>
+        var idleSeconds: JSONMetric<Double>
+        var sampleCount: Int
+    }
+
+    init(_ snapshot: AnalyticsSnapshot) {
+        schema = snapshot.schema
+        host = snapshot.host
+        hostID = snapshot.hostID ?? ""
+        exportedAt = snapshot.exportedAt
+        coverage = Coverage(
+            from: JSONMetric(value: snapshot.coverage.from),
+            to: JSONMetric(value: snapshot.coverage.to),
+            jobCount: snapshot.coverage.jobCount,
+            hostSampleCount: snapshot.coverage.hostSampleCount
+        )
+        jobs = snapshot.jobs.map { job in
+            Job(
+                host: job.host,
+                repository: job.repository,
+                jobID: job.jobID,
+                workflow: JSONMetric(value: job.workflow),
+                jobName: JSONMetric(value: job.jobName),
+                runnerLabels: job.runnerLabels,
+                runnerName: JSONMetric(value: job.runnerName),
+                pool: JSONMetric(value: job.pool),
+                ranHere: job.ranHere,
+                createdAt: job.createdAt,
+                startedAt: JSONMetric(value: job.startedAt),
+                completedAt: JSONMetric(value: job.completedAt),
+                queueWaitSeconds: JSONMetric(value: job.queueWaitSeconds),
+                durationSeconds: JSONMetric(value: job.durationSeconds),
+                cpu: PercentileProjection(job.cpu),
+                cpuPercents: job.cpuPercents,
+                peakMemoryBytes: JSONMetric(value: job.peakMemoryBytes),
+                diskReadBytes: JSONMetric(value: job.diskReadBytes),
+                diskWriteBytes: JSONMetric(value: job.diskWriteBytes),
+                networkRxBytes: JSONMetric(value: job.networkRxBytes),
+                networkTxBytes: JSONMetric(value: job.networkTxBytes)
+            )
+        }
+        hostHours = snapshot.hostHours.map { hour in
+            Hour(
+                host: hour.host,
+                hourStart: hour.hourStart,
+                hour: hour.hour,
+                utilization: JSONMetric(value: hour.utilization),
+                idleSeconds: JSONMetric(value: hour.idleSeconds),
+                sampleCount: hour.sampleCount
+            )
+        }
+    }
+}
+
+struct FleetProjection: Encodable {
+    struct Host: Encodable {
+        var name: String
+        var host: JSONMetric<String>
+        var status: String
+        var lastSnapshotAt: JSONMetric<Date>
+        var coverage: SnapshotProjection.Coverage?
+    }
+
+    struct Totals: Encodable {
+        var jobCount: Int
+        var queueWait: PercentileProjection
+        var duration: PercentileProjection
+        var utilization: PercentileProjection
+        var idleSeconds: JSONMetric<Double>
+        var cpu: PercentileProjection
+        var peakMemoryBytes: JSONMetric<UInt64>
+    }
+
+    struct Group: Encodable {
+        var repo: String?
+        var workflow: String?
+        var jobName: String?
+        var runnerLabel: String?
+        var host: String?
+        var hour: Int?
+        var jobCount: Int
+        var demand: Int
+        var queueWait: PercentileProjection
+        var duration: PercentileProjection
+        var utilization: PercentileProjection
+        var idleSeconds: JSONMetric<Double>
+    }
+
+    var partial: Bool
+    var staleAfterSeconds: Double
+    var groupBy: [String]
+    var hosts: [Host]
+    var totals: Totals
+    var groups: [Group]
+    var storageProblem: JSONMetric<String>
+
+    init(_ report: FleetAnalytics.Report, storageProblem: String?) {
+        self.storageProblem = JSONMetric(value: storageProblem)
+        partial = report.partial
+        staleAfterSeconds = report.staleAfterSeconds
+        groupBy = report.groupBy
+        hosts = report.hosts.map { host in
+            Host(
+                name: host.name,
+                host: JSONMetric(value: host.host),
+                status: host.status,
+                lastSnapshotAt: JSONMetric(value: host.lastSnapshotAt),
+                coverage: host.coverage.map { coverage in
+                    SnapshotProjection.Coverage(
+                        from: JSONMetric(value: coverage.from),
+                        to: JSONMetric(value: coverage.to),
+                        jobCount: coverage.jobCount,
+                        hostSampleCount: coverage.hostSampleCount
+                    )
+                }
+            )
+        }
+        totals = Totals(
+            jobCount: report.totals.jobCount,
+            queueWait: PercentileProjection(report.totals.queueWait),
+            duration: PercentileProjection(report.totals.duration),
+            utilization: PercentileProjection(report.totals.utilization),
+            idleSeconds: JSONMetric(value: report.totals.idleSeconds),
+            cpu: PercentileProjection(report.totals.cpu),
+            peakMemoryBytes: JSONMetric(value: report.totals.peakMemoryBytes)
+        )
+        groups = report.groups.map { group in
+            Group(
+                repo: group.repo,
+                workflow: group.workflow,
+                jobName: group.jobName,
+                runnerLabel: group.runnerLabel,
+                host: group.host,
+                hour: group.hour,
+                jobCount: group.jobCount,
+                demand: group.demand,
+                queueWait: PercentileProjection(group.queueWait),
+                duration: PercentileProjection(group.duration),
+                utilization: PercentileProjection(group.utilization),
+                idleSeconds: JSONMetric(value: group.idleSeconds)
+            )
+        }
     }
 }

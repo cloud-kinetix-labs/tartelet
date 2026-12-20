@@ -50,7 +50,7 @@ final class FileJobHistoryStoreTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any])
         let job = try XCTUnwrap((json["jobs"] as? [[String: Any]])?.first)
         XCTAssertEqual(Set(job.keys), [
-            "repository", "jobID", "runID", "runAttempt", "workflow", "name", "pool", "ranHere",
+            "repository", "jobID", "runID", "runAttempt", "workflow", "name", "labels", "pool", "ranHere",
             "status", "conclusion", "createdAt", "startedAt", "completedAt", "runnerName", "steps"
         ])
         XCTAssertNil(job["tests"], "jobs without a JUnit artifact omit test data rather than storing a report")

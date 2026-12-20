@@ -365,6 +365,7 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["analytics", "tests"],
         ["analytics", "cache"],
         ["analytics", "selective"],
+        ["analytics", "snapshot"],
         ["tasks"],
         ["tasks", "--all"],
         ["audit"],
@@ -412,6 +413,7 @@ private extension ReadOnlyCLIBinaryHarnessTests {
         ["ssh-config", "--install"],
         ["ssh-config", "--uninstall"],
         ["daemon", "stop"],
+        ["analytics", "fleet"],
         ["hooks", "set", "poolStarted", "true"],
         ["hooks", "remove", "poolStarted"],
         ["hooks", "test", "poolStarted"]
@@ -432,6 +434,7 @@ private extension ReadOnlyCLIBinaryHarnessTests {
 
     /// History durations are measured to the moment of the read, so two reads a second apart differ only there.
     /// Log export includes whatever the server has written since the previous read.
+    /// A snapshot is stamped with the moment it was exported.
     func comparable(_ result: [String: Any], command: String) -> [String: Any] {
         if command == "history" {
             return strippingLiveDurations(result) as? [String: Any] ?? result
@@ -440,6 +443,11 @@ private extension ReadOnlyCLIBinaryHarnessTests {
             var stripped = result
             stripped["logs"] = ""
             stripped["bytes"] = 0
+            return stripped
+        }
+        if command == "analytics snapshot" {
+            var stripped = result
+            stripped["exportedAt"] = ""
             return stripped
         }
         return result

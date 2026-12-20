@@ -419,6 +419,10 @@ private enum CLIAnalyticsSchema {
         try await check(["analytics", "cache", "--since", "nope"], "analytics cache", #filePath, #line)
         try await check(["analytics", "selective"], "analytics selective", #filePath, #line)
         try await check(["analytics", "selective", "--nope"], "analytics selective", #filePath, #line)
+        try await check(["analytics", "snapshot"], "analytics snapshot", #filePath, #line)
+        try await check(["analytics", "snapshot", "--nope"], "analytics snapshot", #filePath, #line)
+        try await check(["analytics", "fleet"], "analytics fleet", #filePath, #line)
+        try await check(["analytics", "fleet", "--group-by", "planet"], "analytics fleet", #filePath, #line)
         rig.world.historyClient.tokenError = GitHubJobHistoryError.permissionNotGranted
     }
 
@@ -502,7 +506,8 @@ private enum CLISchemaContracts {
             "logs export", "history import", "allocation check", "allocation apply",
             "tasks", "tasks status",
             "analytics job", "analytics host", "analytics steps", "analytics tests",
-            "analytics report", "analytics cache", "analytics selective", "audit",
+            "analytics report", "analytics cache", "analytics selective",
+            "analytics snapshot", "analytics fleet", "audit",
             "hooks list", "hooks set", "hooks remove", "hooks test", "vm copy-file"
         ].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
@@ -579,6 +584,8 @@ private enum CLIBinaryHarnessCatalog {
         ["analytics", "cache"],
         ["analytics", "selective"],
         ["analytics", "report"],
+        ["analytics", "snapshot"],
+        ["analytics", "fleet"],
         ["audit"],
         ["hooks", "list"],
         ["hooks", "set", "poolStarted", "true"],
@@ -602,6 +609,7 @@ private enum CLIBinaryHarnessCatalog {
         ["analytics", "job", "1"], ["analytics", "host"],
         ["analytics", "steps"], ["analytics", "tests"],
         ["analytics", "cache"], ["analytics", "selective"], ["analytics", "report"],
+        ["analytics", "snapshot"], ["analytics", "fleet"],
         ["events", "--duration", "0"], ["audit"],
         ["hooks", "list"], ["hooks", "set", "poolStarted", "true"], ["hooks", "remove", "poolStarted"],
         ["hooks", "test", "poolStarted"]
@@ -717,6 +725,7 @@ private enum CLIBinaryHarnessCatalog {
         "tasks", "tasks status",
         "analytics job", "analytics host", "analytics steps", "analytics tests",
         "analytics report", "analytics cache", "analytics selective",
+        "analytics snapshot", "analytics fleet",
         "audit",
         "hooks list", "hooks set", "hooks remove", "hooks test"
     ]

@@ -195,7 +195,7 @@ public struct TelemetryLedger: Codable, Equatable, Sendable {
 
 /// Summaries `analytics job` and `analytics host` report. Missing metrics stay nil.
 public enum TelemetryAnalytics {
-    public struct Percentiles: Equatable, Sendable {
+    public struct Percentiles: Codable, Equatable, Sendable {
         public var p50: Double?
         public var p90: Double?
         public var p95: Double?
@@ -300,7 +300,7 @@ public enum TelemetryAnalytics {
         return sorted[min(max(rank, 1), sorted.count) - 1]
     }
 
-    static func percentiles(_ values: [Double]) -> Percentiles {
+    public static func percentiles(_ values: [Double]) -> Percentiles {
         let sorted = values.sorted()
         return Percentiles(
             p50: nearestRank(0.5, of: sorted),
@@ -311,7 +311,7 @@ public enum TelemetryAnalytics {
     }
 
     /// Nil when every sample left the counter unread, so a missing total is not reported as zero.
-    static func total(_ values: [UInt64?]) -> UInt64? {
+    public static func total(_ values: [UInt64?]) -> UInt64? {
         let known = values.compactMap { $0 }
         guard !known.isEmpty else {
             return nil

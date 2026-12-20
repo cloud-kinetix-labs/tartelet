@@ -106,6 +106,27 @@ enum Composers {
         return HookInbox.directory(tartHome: home)
     }
 
+    /// Stable identity of this Mac, kept beside job history so a rename does not look like a new host.
+    static let hostID = FileHostIdentity.loadOrCreate(
+        at: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "History/host-id")
+    )
+
+    /// Snapshots imported from this Mac and the other Macs named in the local hosts file.
+    @MainActor static let fleetRepository = FleetRepository(
+        store: FileFleetStore(
+            fileURL: DiskFileSystem().applicationSupportDirectoryURL.appending(path: "History/fleet.json")
+        )
+    )
+
+    static let fleetSnapshotSource = SSHFleetSnapshotSource(
+        hostsFile: {
+            if let override = ProcessInfo.processInfo.environment["TARTELET_HOSTS_FILE"], !override.isEmpty {
+                return URL(fileURLWithPath: override)
+            }
+            return FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/tartelet/hosts.json")
+        }
+    )
+
     @MainActor static let resourceSampler = HostResourceSampler(snapshots: hostSnapshots)
 
     @MainActor static let telemetryRecorder = TelemetryRecorder(
@@ -239,6 +260,9 @@ enum Composers {
         telemetry: resourceTelemetry,
         hookTelemetry: hookTelemetry,
         hookInbox: { Self.hookInbox },
+        fleet: fleetRepository,
+        fleetSource: fleetSnapshotSource,
+        hostID: hostID,
         readCapacity: { try await admission.read(templates: $0) },
         sshCredentialsStores: virtualMachineSSHCredentialsStores.mapValues { $0 },
         gitHubCredentialsStore: gitHubCredentialsStore,
