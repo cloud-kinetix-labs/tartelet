@@ -73,7 +73,7 @@ public extension VMLayout {
       tartelet layout check            this Mac's VM names against the convention, the roles it lacks, and its macOS seats
       tartelet layout plan --dry-run   the renames and new VMs that would reach the minimal layout; it writes nothing
 
-    vm add, vm copy and slots role add add a hint when a name does not follow the convention. A name is never refused.
+    vm add, vm copy and slots role add give a hint when a name does not follow the convention. A name is never refused.
 
     """
 

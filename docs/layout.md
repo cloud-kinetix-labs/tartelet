@@ -60,7 +60,7 @@ It reads the machines `images list` reads, adds nothing to the manual VM list, a
     {"name": "qa-1", "system": "other", "use": "slotsRole"}
   ],
   "missing": ["dev", "ci"],
-  "macOS": {"seats": 2, "limit": 2, "overLimit": false, "holders": ["ci-mac", "lab-2"]}
+  "macOS": {"seats": 1, "limit": 2, "overLimit": false, "holders": ["ci-mac"]}
 }
 ```
 
@@ -78,8 +78,8 @@ It reads the machines `images list` reads, adds nothing to the manual VM list, a
   "renames": [
     {"from": "ci-mac", "to": "ci-mac-01", "references": "The slots plan and role list name it; tag the renamed VM as a role and update the plan."}
   ],
-  "create": [],
-  "macOS": {"seats": 2, "limit": 2, "overLimit": false, "holders": ["ci-mac-01", "lab-2"]},
+  "create": [{"name": "dev-mac-01", "role": "dev", "system": "mac"}],
+  "macOS": {"seats": 2, "limit": 2, "overLimit": false, "holders": ["ci-mac-01", "dev-mac-01"]},
   "notes": ["No system is known for qa-1, so no name is suggested; rename it by hand if it should follow the convention."]
 }
 ```
