@@ -17,21 +17,23 @@ enum ProjectTraits {
 
     // The needles are split so that this file is not evidence for the traits it looks for.
     private static let signals: [(trait: VMLayout.Trait, needles: [String])] = [
-        (.hypervisor, ["import " + "Virtualization", "import " + "Hypervisor", "VZVirtual" + "Machine", "security.virtualization", "vm.hypervisor", "tart " + "run", "tart " + "clone", "qemu-" + "system"]),
-        (.usb, ["import " + "IOUSBHost", "device.usb", "idevice", "devicectl"]),
-        (.keychain, ["notary" + "tool", "Developer ID " + "Application", "find-identity", "altool"]),
+        (.hypervisor, ["import " + "Virtualization", "import " + "Hypervisor", "VZVirtual" + "Machine", "security." + "virtualization", "vm." + "hypervisor", "tart " + "run", "tart " + "clone", "qemu-" + "system"]),
+        (.usb, ["import " + "IOUSBHost", "device." + "usb", "idevice" + "id", "device" + "ctl"]),
+        (.keychain, ["notary" + "tool", "Developer ID " + "Application", "find-" + "identity", "alt" + "ool"]),
         (.gpu, ["import " + "Metal", "import " + "MLX", "import " + "CoreML"]),
-        (.systemExtension, ["import " + "SystemExtensions", "system-extension.install", "NSSystemExtensionUsage" + "Description"]),
+        (.systemExtension, ["import " + "SystemExtensions", "system-extension." + "install", "NSSystemExtensionUsage" + "Description"]),
         (.privacy, ["NSAccessibilityUsage" + "Description", "AXIsProcess" + "Trusted", "kTCCService" + "SystemPolicyAllFiles", "CGEvent" + "Tap"]),
-        (.bluetooth, ["import " + "CoreBluetooth", "NSBluetoothAlwaysUsage" + "Description", "device.bluetooth"]),
-        (.camera, ["NSCameraUsage" + "Description", "device.camera"]),
-        (.microphone, ["NSMicrophoneUsage" + "Description", "device.audio-input"])
+        (.bluetooth, ["import " + "CoreBluetooth", "NSBluetoothAlwaysUsage" + "Description", "device." + "bluetooth"]),
+        (.camera, ["NSCameraUsage" + "Description", "device." + "camera"]),
+        (.microphone, ["NSMicrophoneUsage" + "Description", "device." + "audio-input"])
     ]
 
     private static let extensions: Set<String> = [
         "swift", "m", "mm", "h", "plist", "entitlements", "xcconfig", "yml", "yaml", "sh", "rb", "pbxproj"
     ]
-    private static let skipped: Set<String> = [".git", ".build", "build", "DerivedData", "node_modules", "Pods", "Carthage", "graft"]
+    private static let skipped: Set<String> = [
+        ".git", ".build", "build", "DerivedData", "node_modules", "Pods", "Carthage", "graft", "Tests", "tests", "Fixtures", "fixtures"
+    ]
     private static let fileLimit = 6_000
     private static let byteLimit = 1 << 20
 
