@@ -241,10 +241,7 @@ public final class ControlService<Store: SettingsStore> {
         case ["ssh-config"]:
             return await sshConfigReply(invocation)
         case ["vm", "add"], ["vm", "copy"], ["vm", "remove"], ["vm", "protect"], ["vm", "launcher"], ["vm", "prune"]:
-            return await VMCommands(
-                manualMachines: manualMachines, settingsStore: settingsStore, pools: pools, slots: slots, app: app,
-                takenNames: { await self.layoutTakenNames() }
-            ).handle(invocation)
+            return await vmCommands().handle(invocation)
         case ["history"]:
             jobHistory.refreshReport()
             return reply(HistoryProjection(jobHistory))
@@ -296,6 +293,12 @@ public final class ControlService<Store: SettingsStore> {
             return trackSlots(invocation, reply: reply)
         default:
             return ControlJSON.failure(.usage, code: "usage", message: "\(command.name) is not answered by this app", app: app)
+        }
+    }
+
+    private func vmCommands() -> VMCommands<Store> {
+        VMCommands(manualMachines: manualMachines, settingsStore: settingsStore, pools: pools, slots: slots, app: app) {
+            await self.layoutTakenNames()
         }
     }
 
@@ -838,7 +841,7 @@ private extension ControlService {
         }
         do {
             let inventory = try await manualMachines.imageInventory(templates: templates, roles: roles)
-            let stale = inventory.staleReferences.map { VMLayout.StaleReference(name: $0.name, library: $0.library) }
+            let stale = vmCommands().staleReferences(inventory.staleReferences)
             return await answer(inventory.images, stale)
         } catch ManualMachineError.tartMissing {
             return ControlJSON.failure(.refused, code: "tartMissing", message: "Tart could not be found", app: app)

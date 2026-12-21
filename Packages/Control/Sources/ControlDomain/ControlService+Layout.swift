@@ -25,8 +25,9 @@ extension ControlService {
         var names = Set(manualMachines.machines.map(\.id.name))
         let templates = Set(RunnerPool.allCases.compactMap { settingsStore[pool: $0, \.virtualMachine].templateName })
         let roles = (try? slots?.taggedRoles()) ?? []
-        if let images = try? await manualMachines.localImages(templates: templates, roles: roles) {
-            names.formUnion(images.map(\.name))
+        if let inventory = try? await manualMachines.imageInventory(templates: templates, roles: roles) {
+            names.formUnion(inventory.images.map(\.name))
+            names.formUnion(inventory.staleReferences.map(\.name))
         }
         return names
     }

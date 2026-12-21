@@ -6,12 +6,16 @@ public extension VMLayout {
         public let library: String
         public let fix: String
 
-        public init(name: String, library: String) {
+        public init(name: String, library: String, removalBlockedBy reason: String? = nil) {
             self.name = name
             self.library = library
-            let plain = name.allSatisfy { $0.isLetter || $0.isNumber || "-_.".contains($0) }
-            let argument = plain ? name : "'" + name.replacingOccurrences(of: "'", with: "'\\''") + "'"
-            fix = "tartelet vm remove \(argument)"
+            if let reason {
+                fix = "Remount the library to see the VM again. \(reason)"
+            } else if name.hasPrefix("--") {
+                fix = "Remount the library to see the VM again. The command line treats this name as an option."
+            } else {
+                fix = "tartelet vm remove \(VMLayout.quoted(name))"
+            }
         }
     }
 

@@ -331,7 +331,7 @@ extension VMLayout {
 
     /// A name as one shell word: as it is when it is plain, else in single quotes, because a QEMU guest's name may hold spaces.
     static func quoted(_ name: String) -> String {
-        let plain = !name.isEmpty && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-/".contains($0)) }
+        let plain = !name.isEmpty && !name.hasPrefix("-") && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-/".contains($0)) }
         return plain ? name : "'" + name.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 

@@ -19,7 +19,10 @@ struct VMCommands<Store: SettingsStore> {
         guard !Task.isCancelled else {
             return cancelled()
         }
-        await manualMachines.refresh()
+        // Discovery can prune the very reference being removed, even on a dry run.
+        if invocation.command.words != ["vm", "remove"] {
+            await manualMachines.refresh()
+        }
         guard !Task.isCancelled else {
             return cancelled()
         }
@@ -34,7 +37,7 @@ struct VMCommands<Store: SettingsStore> {
             case ["vm", "copy"]:
                 return try await copy(invocation, dryRun: dryRun)
             case ["vm", "remove"]:
-                return try await remove(invocation.arguments[0], dryRun: dryRun)
+                return try remove(invocation.arguments[0], dryRun: dryRun)
             case ["vm", "protect"]:
                 return try protect(invocation, dryRun: dryRun)
             case ["vm", "launcher"]:
@@ -44,10 +47,31 @@ struct VMCommands<Store: SettingsStore> {
             default:
                 return ControlJSON.failure(.usage, code: "usage", message: "\(invocation.command.name) is not answered by this app", app: app)
             }
+        } catch let refusal as RemovalRefusal {
+            return failure(refusal.exit, code: refusal.code, message: refusal.reason + refusal.next)
         } catch let error as ManualMachineError {
             return map(error)
         } catch {
             return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
+        }
+    }
+
+    func staleReferences(_ ids: [ManualMachineID]) -> [VMLayout.StaleReference] {
+        guard !ids.isEmpty else {
+            return []
+        }
+        let plan = Result { try slots?.currentPlan() }
+        return ids.map { id in
+            let reason: String?
+            do {
+                let target = try removalTarget(id.name, plan: plan)
+                reason = target.id == id ? nil : "The name now refers to another VM."
+            } catch let refusal as RemovalRefusal {
+                reason = refusal.reason
+            } catch {
+                reason = "The current slots plan could not be checked."
+            }
+            return VMLayout.StaleReference(name: id.name, library: id.library, removalBlockedBy: reason)
         }
     }
 }
@@ -190,26 +214,13 @@ private extension VMCommands {
         return VMLayout.hint(for: name, system: system, taken: await takenNames(), role: role).map { [$0] }
     }
 
-    func remove(_ name: String, dryRun: Bool) async throws -> Data {
-        if let launcher = manualMachines.launcherClaiming(name), launcher.name != name {
-            return failure(
-                .refused, code: "hiddenByLauncher",
-                message: "\(name) is the Tart machine of launcher VM \(launcher.name). Remove \(launcher.name) instead."
-            )
-        }
-        let matches = manualMachines.machines.filter { $0.id.name == name }
-        guard let machine = matches.first, matches.count == 1 else {
-            let message = matches.isEmpty
-                ? "No manual VM is named \(name). `tartelet vm list` shows them."
-                : "More than one manual VM is named \(name), so none was changed."
-            return failure(.usage, code: matches.isEmpty ? "notFound" : "ambiguous", message: message)
-        }
-        if let refusal = try removeRefusal(machine) {
-            return refusal
-        }
+    func remove(_ name: String, dryRun: Bool) throws -> Data {
+        let machine = try removalTarget(name, plan: Result { try slots?.currentPlan() })
         if !dryRun {
             manualMachines.remove(machine.id)
-            await manualMachines.refresh()
+            if let problem = manualMachines.storeProblem {
+                return failure(.internalError, code: "storeProblem", message: problem)
+            }
         }
         return reply(RemoveProjection(name: name, ownership: machine.ownership.rawValue, files: "kept", dryRun: dryRun))
     }
@@ -339,26 +350,46 @@ private extension VMCommands {
         return reply(LauncherProjection(shown, dryRun: dryRun))
     }
 
-    func removeRefusal(_ machine: ManualMachine) throws -> Data? {
-        if machine.isProtected || manualMachines.isProtected(machine.id.name) {
-            return failure(
-                .refused, code: "protected",
-                message: "\(machine.id.name) is protected. Run `tartelet vm protect \(machine.id.name) off` before removing it."
+    struct RemovalRefusal: Error {
+        var exit: ControlExit = .refused
+        let code: String
+        let reason: String
+        var next: String = ""
+    }
+
+    func removalTarget(_ name: String, plan: Result<SlotPlan?, Error>) throws -> ManualMachineReference {
+        if manualMachines.storeProblem != nil {
+            throw RemovalRefusal(exit: .internalError, code: "storeProblem", reason: "The saved VM list needs repair.")
+        }
+        if let launcher = manualMachines.launcherClaiming(name), launcher.name != name {
+            throw RemovalRefusal(
+                code: "hiddenByLauncher", reason: "\(name) is the Tart machine of launcher VM \(launcher.name).",
+                next: " Remove \(launcher.name) instead."
             )
         }
-        if let plan = try slots?.currentPlan(), plan.vms.contains(machine.id.name) {
-            return failure(
-                .refused, code: "roleInPlan",
-                message: "The current slots plan gives \(machine.id.name) a seat. Remove that seat before removing the VM."
+        let matches = manualMachines.listedReferences(named: name)
+        guard let machine = matches.first else {
+            throw RemovalRefusal(exit: .usage, code: "notFound", reason: "No manual VM is named \(name).", next: " `tartelet vm list` shows them.")
+        }
+        guard matches.count == 1 else {
+            throw RemovalRefusal(exit: .usage, code: "ambiguous", reason: "More than one manual VM is named \(name), so none was changed.")
+        }
+        if manualMachines.isProtected(name) {
+            throw RemovalRefusal(
+                code: "protected", reason: "\(name) is protected.", next: " Run `tartelet vm protect \(name) off` before removing it."
             )
         }
-        if poolTemplates().contains(machine.id.name) {
-            return failure(
-                .refused, code: "templateInUse",
-                message: "A saved pool setting uses \(machine.id.name) as its template. Change the template before removing it."
+        if try plan.get()?.vms.contains(name) == true {
+            throw RemovalRefusal(
+                code: "roleInPlan", reason: "The current slots plan gives \(name) a seat.", next: " Remove that seat before removing the VM."
             )
         }
-        return nil
+        if poolTemplates().contains(name) {
+            throw RemovalRefusal(
+                code: "templateInUse", reason: "A saved pool setting uses \(name) as its template.", next: " Change the template before removing it."
+            )
+        }
+        return machine
     }
 
     func canProtect(_ name: String) -> Bool {

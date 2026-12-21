@@ -14,24 +14,30 @@ enum ControlText {
               envelope["ok"] as? Bool == true, let result = envelope["result"] as? Object else {
             return nil
         }
-        let warnings = objects(result["staleReferences"]).map { reference in
-            "Stale reference \(string(reference["name"])) — Tart library \(string(reference["library"])) is unavailable. "
-                + "To forget it, run \(string(reference["fix"]))\n"
-        }.joined()
         switch words {
         case ["images", "list"]:
-            return images(result) + warnings
+            return images(result) + warnings(result)
         case ["layout", "check"]:
-            return layout(result, plan: false) + warnings
+            return layout(result, plan: false)
         case ["layout", "plan"]:
-            return layout(result, plan: true) + warnings
+            return layout(result, plan: true)
         case ["layout", "size"]:
-            return size(result) + warnings
+            return size(result)
         case ["capacity"], ["status"], ["slots"]:
             return places(result, words: words)
         default:
             return nil
         }
+    }
+
+    static func warnings(_ result: Object) -> String {
+        objects(result["staleReferences"]).map { reference in
+            let fix = string(reference["fix"])
+            let advice = fix.hasPrefix("tartelet vm remove ")
+                ? "Remount the library to see the VM again. To forget only the reference, run \(fix)"
+                : fix
+            return "VM \(string(reference["name"])) — Tart library \(string(reference["library"])) is unavailable. \(advice)\n"
+        }.joined()
     }
 
     static func images(_ result: Object) -> String {
@@ -103,7 +109,7 @@ enum ControlText {
                 text += "  The host keeps \(string(reserve["cpus"])) CPUs and \(string(reserve["memoryGiB"])) GiB free: \(string(reserve["reason"]))\n"
             }
         }
-        return text + "Add --json for the full reply.\n"
+        return text + warnings(result) + "Add --json for the full reply.\n"
     }
 
     static func size(_ result: Object) -> String {
@@ -136,7 +142,7 @@ enum ControlText {
         if let stages = result["hostStages"] as? Object {
             text += "\nStages that need the host: " + objects(stages["stages"]).filter { string($0["runsOn"]) == "host" }.map { string($0["stage"]) }.joined(separator: ", ") + "\n"
         }
-        return text + "Add --json for the full reply.\n"
+        return text + warnings(result) + "Add --json for the full reply.\n"
     }
 
     static func table(_ headers: [String], _ rows: [[String]]) -> String {
