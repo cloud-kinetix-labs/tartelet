@@ -15,17 +15,26 @@ struct GitHubActionsRunnerStartScript {
     let disableDefaultLabels: Bool
     let analyticsHooksEnabled: Bool
 
-    // Writes the script privately and launches it in one command, so the acknowledgement
-    // is printed only when every step succeeded. The SSH layer does not report exit codes.
+    // The launcher can return before the guest reads the script. Cleanup passes to the script on success.
     var installAndLaunchCommand: String {
-        let path = "\"$HOME/.tartelet/start-runner.sh\""
+        let path = "\"$runner_script\""
         let delimiter = "TARTELET_START_RUNNER_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
         return """
-        umask 077 && mkdir -p "$HOME/.tartelet" \
-        && cat > \(path) << '\(delimiter)' \
-        && chmod 700 \(path) && \(guest.launchCommand(forScriptAt: path)) && echo \(Self.launchAcknowledgement)
+        fail_launch() {
+          echo "Tartelet: could not $1" >&2
+          exit 1
+        }
+        umask 077 || fail_launch "set private permissions"
+        runner_dir=$(mktemp -d "$HOME/.tartelet-runner.XXXXXXXXXX") || fail_launch "create the private runner directory"
+        runner_script="$runner_dir/start-runner.sh"
+        trap 'rm -f -- "$runner_script"; rmdir -- "$runner_dir"' EXIT
+        cat > \(path) << '\(delimiter)' || fail_launch "write the runner start script"
         \(script)
         \(delimiter)
+        chmod 700 \(path) || fail_launch "make the runner start script executable"
+        \(guest.launchCommand(forScriptAt: path)) || fail_launch "launch the runner"
+        trap - EXIT
+        echo \(Self.launchAcknowledgement)
         """
     }
 
@@ -34,6 +43,7 @@ struct GitHubActionsRunnerStartScript {
         #!\(guest.shell)
         set -e -o pipefail
         rm -f -- "$0"
+        rmdir -- "${0%/*}"
 
         shutdown_guest() {
           sudo -n shutdown -h now

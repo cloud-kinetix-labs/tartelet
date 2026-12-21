@@ -198,10 +198,18 @@ private extension GuestFixture {
         try writeStub("open", """
         [ "$1" = "-a" ] && [ "$2" = "Terminal" ] && [ $# -eq 3 ] || exit 64
         echo "$3" >> "$FIXTURE_RECORDS/open"
-        ls -l "$3" | cut -c1-10 > "$FIXTURE_RECORDS/script-mode"
-        "$3" > "$FIXTURE_RECORDS/script-output" 2>&1
-        echo "$?" > "$FIXTURE_RECORDS/script-status"
+        \(launchStub(script: "$3"))
         """)
+        try writeStub("loginctl", "printf '%s\\n' \"${FIXTURE_LINGER:-yes}\"")
+        try writeStub("systemd-run", """
+        printf '%s\\n' "$@" > "$FIXTURE_RECORDS/systemd-run"
+        for last; do :; done
+        \(launchStub(script: "$last"))
+        """)
+        try writeMountStubs()
+    }
+
+    func writeMountStubs() throws {
         // What `df -P` and `mount` print for a shared folder differs by guest: a Linux guest names the
         // file system `com.apple.virtio-fs.automount`, a macOS guest shows `/dev/disk0` and the type `AppleVirtIOFS`.
         try writeStub("df", """
@@ -241,14 +249,18 @@ private extension GuestFixture {
           fi
         done
         """)
-        try writeStub("loginctl", "printf '%s\\n' \"${FIXTURE_LINGER:-yes}\"")
-        try writeStub("systemd-run", """
-        printf '%s\\n' "$@" > "$FIXTURE_RECORDS/systemd-run"
-        for last; do :; done
-        ls -l "$last" | cut -c1-10 > "$FIXTURE_RECORDS/script-mode"
-        "$last" > "$FIXTURE_RECORDS/script-output" 2>&1
+    }
+
+    func launchStub(script: String) -> String {
+        """
+        script="\(script)"
+        printf '%s\\n' "$script" > "$FIXTURE_RECORDS/script-path"
+        ls -ld "${script%/*}" | cut -c1-10 > "$FIXTURE_RECORDS/directory-mode"
+        ls -l "$script" | cut -c1-10 > "$FIXTURE_RECORDS/script-mode"
+        if [ -n "$FIXTURE_LAUNCH_STATUS" ]; then exit "$FIXTURE_LAUNCH_STATUS"; fi
+        "$script" > "$FIXTURE_RECORDS/script-output" 2>&1
         echo "$?" > "$FIXTURE_RECORDS/script-status"
-        """)
+        """
     }
 
     func writeStub(_ name: String, _ body: String) throws {
