@@ -217,7 +217,7 @@ tartelet layout size --target-queue-p90 60 --dev-share 0.3
 
 - The host: CPUs, memory, Apple's limit of two macOS guests, memory pressure, swap, and the `cpuOvercommit` setting.
 - The pools: their counts, maximums and templates, and each template's size.
-- The guests running now, and the machines `layout check` reads. A guest another tool runs keeps its resources; a Tart guest in the selected library that is not a pool's runner counts as a dev guest, unless it is a protected VM or plays the `run` or `qa` role: that one is fixed capacity too, holds its macOS seat, and is never the dev VM. A guest in a Tart library Tartelet does not manage, such as a rehearsal's scratch library, is counted for macOS seats and memory but is never named, planned or sized as a role.
+- The guests running now, and the machines `layout check` reads. A guest another tool runs keeps its resources; a Tart guest in the selected library that is not a pool's runner counts as a dev guest, unless it is a protected VM or plays the `run` or `qa` role: that one is fixed capacity too, holds its macOS seat, and is never the dev VM. A protected VM named for dev is the dev VM and stays so: it is counted once, as fixed capacity, so no second dev VM is sized for it, it is not tagged as a role, and no preset stops it. A macOS `agt-` VM takes one of the two macOS seats; a protected one that runs is counted once among the fixed guests. A guest in a Tart library Tartelet does not manage, such as a rehearsal's scratch library, is counted for macOS seats and memory but is never named, planned or sized as a role.
 - Job history and host samples (the ones `analytics snapshot` exports), when they exist.
 
 ### What it proposes

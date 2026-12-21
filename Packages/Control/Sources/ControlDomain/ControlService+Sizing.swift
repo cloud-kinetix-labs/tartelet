@@ -32,7 +32,8 @@ extension ControlService {
             )
             let input = SizingInput.make(
                 reading: reading, machines: layoutMachines(images, ownGuests: own), pools: SizingInput.Pools(counts: counts, maximums: maximumCounts, templates: templates),
-                history: SizingHistory.make(analyticsCommands().currentSnapshot(), now: now()), options: options
+                history: SizingHistory.make(analyticsCommands().currentSnapshot(), now: now()), options: options,
+                isProtected: { manualMachines.isProtected($0) }
             )
             var proposal = VMSizing.recommend(input)
             proposal.dryRun = invocation.switches.contains("--dry-run")

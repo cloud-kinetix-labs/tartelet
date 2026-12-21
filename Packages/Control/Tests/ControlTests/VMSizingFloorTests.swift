@@ -196,4 +196,77 @@ final class VMSizingFloorTests: XCTestCase {
         let unsized = VMSizing.recommend(quietInput(history: history(nil)))
         XCTAssertTrue(unsized.defaults.contains { $0.name == "guestSize.linux" }, "\(unsized.defaults.map(\.name))")
     }
+
+    func testARunningProtectedDevMacIsCountedOnceAndNeitherTaggedNorStoppedByAPreset() throws {
+        let machines = [VMLayout.Machine(name: "dev-mac-01", guest: .darwin, use: .manualVM, isProtected: true, isRunning: true)]
+        let guests = [VMSizing.Guest(name: "dev-mac-01", guest: .darwin, size: size(4, 16))]
+        let proposal = VMSizing.recommend(quietInput(machines: machines, guests: guests, configuredMac: 2))
+        let dev = try XCTUnwrap(proposal.roles.first { $0.role == "dev" })
+        XCTAssertEqual(dev.system, "mac")
+        XCTAssertEqual(dev.existing, ["dev-mac-01"])
+        XCTAssertEqual(dev.count, 0, "it is already among the fixed guests, so no second dev VM is sized")
+        XCTAssertTrue(dev.note?.contains("protected") == true, "\(String(describing: dev.note))")
+        XCTAssertEqual(proposal.budget.fixedMemoryGiB, 16)
+        XCTAssertEqual(proposal.seats.limit, 1, "it holds one seat, once")
+        XCTAssertEqual(proposal.seats.ciDay, proposal.seats.ciNight, "a dev VM that is never stopped takes no seat by day only")
+        XCTAssertEqual(proposal.seats.ciNight, 1)
+        XCTAssertFalse(proposal.commands.contains { $0.command.contains("dev-mac-01") }, "\(proposal.commands)")
+        XCTAssertFalse(proposal.presets.contains { $0.vms.contains("dev-mac-01") || $0.when.contains("stopped") }, "\(proposal.presets)")
+        XCTAssertFalse(proposal.notes.contains { $0.contains("is stopped when the night preset") }, "\(proposal.notes)")
+        let free = VMSizing.recommend(quietInput(machines: [], guests: [], configuredMac: 2))
+        XCTAssertEqual(proposal.budget.memoryGiB + 16, free.budget.memoryGiB, "its memory leaves the budget once")
+        XCTAssertLessThanOrEqual(VMSizingFixtures.proposedGuestMemoryGiB(proposal) + 16 + dev.memoryGiB, proposal.budget.memoryCeilingGiB)
+    }
+
+    func testAStoppedProtectedDevMacKeepsItsSeatAndNothingStopsIt() {
+        let machines = [VMLayout.Machine(name: "dev-mac-01", guest: .darwin, use: .manualVM, isProtected: true)]
+        let proposal = VMSizing.recommend(quietInput(machines: machines, configuredMac: 2))
+        XCTAssertEqual(proposal.seats.limit, 1)
+        XCTAssertEqual(proposal.seats.ciDay, proposal.seats.ciNight)
+        XCTAssertFalse(proposal.commands.contains { $0.command.contains("dev-mac-01") })
+        XCTAssertFalse(proposal.presets.contains { $0.vms.contains("dev-mac-01") })
+    }
+
+    func testAMacOSAgentVMTakesASeatSoThreeMacOSGuestsAreNeverProposed() throws {
+        let machines = [
+            VMLayout.Machine(name: "agt-mac-01", guest: .darwin, use: .manualVM, isRunning: true),
+            VMLayout.Machine(name: "dev-mac-01", guest: .darwin, use: .manualVM, isRunning: true)
+        ]
+        let guests = [
+            VMSizing.Guest(name: "agt-mac-01", guest: .darwin, size: size(2, 6)),
+            VMSizing.Guest(name: "dev-mac-01", guest: .darwin, size: size(4, 16))
+        ]
+        let proposal = VMSizing.recommend(quietInput(machines: machines, guests: guests, configuredMac: 2))
+        XCTAssertEqual(proposal.seats.limit, 1, "the agent VM holds one of the two seats")
+        XCTAssertEqual(proposal.seats.ciDay, 0, "dev takes the other by day")
+        XCTAssertLessThanOrEqual(proposal.seats.ciNight + 1, 2, "at night CI and the agent VM")
+        let ci = proposal.roles.first { $0.role == "ci" && $0.system == "mac" }?.count ?? 0
+        XCTAssertLessThanOrEqual(ci + 1, 2, "CI and the agent VM")
+        let planned = proposal.seats.ciDay + 1 + 1
+        XCTAssertLessThanOrEqual(planned, 2, "ci by day, the agent VM and dev")
+    }
+
+    func testAProtectedRunningAgentVMIsCountedOnceNotAlsoReserved() throws {
+        let machines = [VMLayout.Machine(name: "agt-mac-01", guest: .darwin, use: .manualVM, isProtected: true, isRunning: true)]
+        let guests = [VMSizing.Guest(name: "agt-mac-01", guest: .darwin, size: size(2, 6))]
+        let proposal = VMSizing.recommend(quietInput(machines: machines, guests: guests))
+        let agent = try XCTUnwrap(proposal.roles.first { $0.role == "agt" })
+        XCTAssertEqual(agent.count, 0, "it is among the fixed guests already")
+        XCTAssertEqual(proposal.budget.fixedMemoryGiB, 6)
+        XCTAssertEqual(proposal.seats.limit, 1, "one seat, taken once")
+        let free = VMSizing.recommend(quietInput(machines: [], guests: [])).budget
+        XCTAssertEqual(proposal.budget.memoryGiB + 6, free.memoryGiB)
+    }
+
+    func testTheDefaultedGuestSizeIsLoggedOnlyWhileHistoryLeavesAFieldOpen() {
+        func defaulted(peak: UInt64?, cpu: Double?) -> Bool {
+            let history = VMSizing.History(windowDays: 14, pools: [
+                .lnx: VMSizing.PoolHistory(jobs: 40, queueWaitP90Seconds: 10, meanDurationSeconds: 300, peakArrivalsPerHour: 2, peakMemoryP90Bytes: peak, cpuP90Percent: cpu)
+            ])
+            return VMSizing.recommend(quietInput(history: history)).defaults.contains { $0.name == "guestSize.linux" }
+        }
+        XCTAssertFalse(defaulted(peak: 6 << 30, cpu: 300), "memory and CPU both overwrite the default")
+        XCTAssertTrue(defaulted(peak: 6 << 30, cpu: nil))
+        XCTAssertTrue(defaulted(peak: nil, cpu: 300))
+    }
 }

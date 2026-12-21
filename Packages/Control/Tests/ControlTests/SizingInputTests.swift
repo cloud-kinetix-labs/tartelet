@@ -64,6 +64,19 @@ final class SizingInputTests: XCTestCase {
         XCTAssertEqual(byName["tools-vm"]?.guest, .other)
     }
 
+    func testAGuestWhoseNameIsProtectedInALibraryTheLayoutDoesNotListIsProtectedToo() throws {
+        let sizing = SizingInput.make(
+            reading: reading(guests: .known([running("/other-library/kept-vm", .linux, 4, 8)])), machines: [],
+            pools: SizingInput.Pools(counts: [:], maximums: [:], templates: [:]), history: nil, options: VMSizing.Options(),
+            isProtected: { $0 == "kept-vm" }
+        )
+        XCTAssertEqual(sizing.guests.first?.isProtected, true)
+        XCTAssertEqual(SizingInput.make(
+            reading: reading(guests: .known([running("/other-library/kept-vm", .linux, 4, 8)])), machines: [],
+            pools: SizingInput.Pools(counts: [:], maximums: [:], templates: [:]), history: nil, options: VMSizing.Options()
+        ).guests.first?.isProtected, false)
+    }
+
     func testPoolsAndTemplatesAreReadWithTheirSizes() throws {
         let sizing = input(reading(guests: .known([])))
         let mac = try XCTUnwrap(sizing.pools[.mac])

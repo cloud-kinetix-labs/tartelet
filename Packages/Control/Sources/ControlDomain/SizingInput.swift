@@ -13,7 +13,8 @@ enum SizingInput {
     }
 
     static func make(
-        reading: HostCapacityReading, machines: [VMLayout.Machine], pools: Pools, history: VMSizing.History?, options: VMSizing.Options
+        reading: HostCapacityReading, machines: [VMLayout.Machine], pools: Pools, history: VMSizing.History?, options: VMSizing.Options,
+        isProtected: (String) -> Bool = { _ in false }
     ) -> VMSizing.Input {
         let snapshot = reading.snapshot
         let policy = reading.policy
@@ -21,7 +22,7 @@ enum SizingInput {
         var guests: [VMSizing.Guest] = []
         switch snapshot.guests {
         case let .known(running):
-            guests = running.map { guest(of: $0, snapshot: snapshot, committed: reading.committed, machines: machines) }
+            guests = running.map { guest(of: $0, snapshot: snapshot, committed: reading.committed, machines: machines, isProtected: isProtected) }
         case let .unknown(reason):
             problem = reason
         }
@@ -44,9 +45,12 @@ enum SizingInput {
         )
     }
 
-    /// A guest by the name its directory carries; another tool's guest, or a launcher VM, by the name it was given.
+    /// A guest by the name its directory carries; another tool's guest, or a launcher VM, by the name it was given. A guest is
+    /// protected when a machine of the layout is, or when `isProtected` says its name is, as it does for a name in a library
+    /// the layout does not list.
     static func guest(
-        of running: RunningGuest, snapshot: HostSnapshot, committed: [ManagedGuest], machines: [VMLayout.Machine] = []
+        of running: RunningGuest, snapshot: HostSnapshot, committed: [ManagedGuest], machines: [VMLayout.Machine] = [],
+        isProtected: (String) -> Bool = { _ in false }
     ) -> VMSizing.Guest {
         let directory = (running.vmDirectory as NSString).lastPathComponent
         let name = running.displayName ?? directory
@@ -63,7 +67,7 @@ enum SizingInput {
         return VMSizing.Guest(
             name: name, guest: os, size: VMSizing.Size(vcpus: running.spec.cpuCount, memoryBytes: running.spec.memoryBytes), managed: managed,
             foreign: running.spec.os == .other || running.displayName != nil || !inManagedLibrary,
-            isProtected: machines.contains { $0.isProtected && ($0.name == name || $0.guestName == name) }
+            isProtected: isProtected(name) || isProtected(directory) || machines.contains { $0.isProtected && ($0.name == name || $0.guestName == name) }
         )
     }
 
