@@ -74,31 +74,8 @@ public extension Keychain {
 }
 
 // MARK: - Keys
+/// Key items are read and removed only, to find what an older build stored. Adding one needs a keychain entitlement.
 public extension Keychain {
-    func setKey(_ key: RSAPrivateKey, withTag tag: String) -> Bool {
-        let findQuery = FindKeyQuery(accessGroup: accessGroup, tag: tag)
-        if SecItemCopyMatching(findQuery.rawQuery, nil) == errSecSuccess {
-            let removeStatus = SecItemDelete(findQuery.rawQuery)
-            guard removeStatus == errSecSuccess else {
-                logger.error(
-                    "Failed removing existing RSA private key with tag \(tag)."
-                    + " Received status code: \(removeStatus)"
-                )
-                return false
-            }
-        }
-        let addQuery = AddKeyQuery(accessGroup: accessGroup, tag: tag, key: key.rawValue)
-        let addStatus = SecItemAdd(addQuery.rawQuery, nil)
-        guard addStatus == errSecSuccess else {
-            logger.error(
-                "Failed storing RSA private key with tag \(tag)."
-                + " Received status code: \(addStatus)"
-            )
-            return false
-        }
-        return true
-    }
-
     func key(withTag tag: String) -> RSAPrivateKey? {
         let query = ReadKeyQuery(accessGroup: accessGroup, tag: tag)
         guard let key = read(SecKey.self, usingQuery: query.rawQuery) else {

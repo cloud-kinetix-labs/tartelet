@@ -56,12 +56,16 @@ struct AuthCommands<Store: SettingsStore> {
             return refused
         }
         if name == "gitHub.privateKey" {
-            guard Self.keyWorks(input, appID: gitHub.appId ?? "1") || Self.keyWorks(Data(secret.utf8), appID: gitHub.appId ?? "1") else {
-                return failure(.usage, code: "invalidValue", message: "gitHub.privateKey needs an RSA private key in PEM form.")
+            let appID = gitHub.appId ?? "1"
+            guard let key = [input, Data(secret.utf8)].first(where: { Self.keyWorks($0, appID: appID) }) else {
+                return failure(
+                    .usage, code: "invalidValue",
+                    message: "gitHub.privateKey needs an RSA private key in PEM form that the app can sign with: "
+                        + "BEGIN RSA PRIVATE KEY or BEGIN PRIVATE KEY, with LF line endings. The stored key was left as it was."
+                )
             }
-            gitHub.setPrivateKey(input)
-            // The Keychain store keeps a parsed key, not the PEM bytes, so a successful write is one that leaves a key.
-            guard gitHub.privateKey != nil else {
+            gitHub.setPrivateKey(key)
+            guard gitHub.privateKey == key else {
                 return failure(.internalError, code: "storeFailed", message: "The credential store did not keep the value.")
             }
             if store.gitHubPrivateKeyName == nil {
