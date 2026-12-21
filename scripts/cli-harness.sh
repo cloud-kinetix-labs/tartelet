@@ -9,7 +9,7 @@
 # CLIBinaryHarnessHookAnalyticsTests, CLIBinaryHarnessHookSafetyTests, CLIBinaryHarnessFleetTests, CLIBinaryHarnessFleetHostsTests,
 # CLIBinaryHarnessDiagnoseTests, CLIBinaryHarnessDiagnoseEvidenceTests, CLIBinaryHarnessAutotuneTests, CLIBinaryHarnessAutotuneHoldoutTests, CLIBinaryHarnessAutotuneSafetyTests, CLIBinaryHarnessAutotuneRollbackTests, CLIBinaryHarnessHooksTests, ReadOnlyCLIBinaryHarnessTests,
 # CLIBinaryHarnessDaemonTests, CLIBinaryHarnessLoginRestoreTests, SSHConfigCLIBinaryHarnessTests, CLIBinaryHarnessAuditTests,
-# CLIBinaryHarnessTasksTests, CLIBinaryHarnessLayoutTests, CLIBinaryHarnessLayoutAgentTests, and CLIBinaryHarnessLayoutHostTests: the real helper as a subprocess,
+# CLIBinaryHarnessTasksTests, CLIBinaryHarnessLayoutTests, CLIBinaryHarnessLayoutAgentTests, CLIBinaryHarnessLayoutHostTests, and LayoutReviewTests: the real helper as a subprocess,
 # the control socket named by TARTELET_CONTROL_SOCKET, and a ControlServer with fakes in place of Tart, VMs and the Keychain.
 # Daemon tests start the real headless process. Login-restore tests also start Tartelet.app with --daemon --login.
 # Needs no Tart guest. Later tickets reuse this script and CLIBinaryHarness.

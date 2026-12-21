@@ -80,4 +80,9 @@ final class ProjectTraitsTests: XCTestCase {
         try write("settings:\n  DEVELOPMENT_TEAM: ABCDE12345\n", to: "project.yml")
         XCTAssertEqual(try ProjectTraits.read(at: folder.path(percentEncoded: false)).traits, [.keychain])
     }
+
+    func testAQuotedSigningTeamInAProjectFileIsAlsoTheKeychain() throws {
+        try write("\t\t\t\tDEVELOPMENT_TEAM = \"ABCDE12345\";\n", to: "App.xcodeproj/project.pbxproj")
+        XCTAssertEqual(try ProjectTraits.read(at: folder.path(percentEncoded: false)).traits, [.keychain])
+    }
 }
