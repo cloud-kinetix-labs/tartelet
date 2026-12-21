@@ -111,7 +111,7 @@ enum CLICompletionDriver {
             ["completion", shell], socketPath: socketPath.map { Optional($0) } ?? .some(nil)
         )
         XCTAssertEqual(reply.exit, 0, reply.stderr)
-        let url = FileManager.default.temporaryDirectory
+        let url = testDirectory
             .appending(path: "tartelet-completion-\(UUID().uuidString).\(shell)")
         try reply.stdout.write(to: url)
         return url

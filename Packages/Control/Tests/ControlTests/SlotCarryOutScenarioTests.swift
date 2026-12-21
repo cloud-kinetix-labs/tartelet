@@ -150,7 +150,7 @@ final class SlotCarryOutScenarioTests: XCTestCase {
         let reply7 = try await rig.run("slots")
         XCTAssertEqual(reply7.generation, 2, "the plan stays saved for the app to carry out")
 
-        let silent = "/tmp/tt-silent-\(UUID().uuidString.prefix(8)).sock"
+        let silent = "\(testDirectory.path)/tt-silent-\(UUID().uuidString.prefix(8)).sock"
         let server = ControlServer(socketPath: silent, logger: SilentLogger()) { _ in
             try? await Task.sleep(for: .seconds(5))
             return Data()

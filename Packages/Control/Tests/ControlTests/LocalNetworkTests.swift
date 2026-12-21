@@ -16,7 +16,7 @@ final class LocalNetworkTests: XCTestCase {
 
     /// An `ssh` that reads a configuration file of its own, so the real `ssh -G` resolves destinations from it.
     private func ssh(configuration: String) throws -> String {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "local-network-\(UUID().uuidString)")
+        let folder = testDirectory.appending(path: "local-network-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         self.folder = folder
         let config = folder.appending(path: "config")
