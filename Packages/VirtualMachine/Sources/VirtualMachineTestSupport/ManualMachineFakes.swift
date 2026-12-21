@@ -16,6 +16,7 @@ public final class FakeManualHost: ManualMachineHost {
     public var spec = GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30)
     /// Specs by machine name; any other machine has `spec`.
     public var specs: [String: GuestSpec] = [:]
+    public var unreadableSpecs: Set<ManualMachineID> = []
     public var launched: [ManualMachineID] = []
     public var broughtForward: [ManualMachineID] = []
     public var shutdownRequests: [ManualMachineID] = []
@@ -74,6 +75,9 @@ public final class FakeManualHost: ManualMachineHost {
 
     public func spec(of id: ManualMachineID) async throws -> GuestSpec {
         await beforeSpec?()
+        if unreadableSpecs.contains(id) {
+            throw ManualMachineError.unavailable(id.name)
+        }
         return specs[id.name] ?? spec
     }
 

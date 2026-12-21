@@ -14,7 +14,7 @@ public extension ControlCommands {
         )
         public static let refused = ControlErrorCode(
             "refused", .refused,
-            "The Settings window would not take this change now: a pool or the template editor is running, or the key is a secret."
+            "A pool or the template editor is running, a template does not match its pool, settings changed during validation, or the key is a secret."
         )
         public static let writeFailed = ControlErrorCode(
             "writeFailed", .internalError, "The write did not finish; the previous settings were restored."
@@ -53,6 +53,7 @@ public extension ControlCommands {
             details: "Each KEY VALUE pair is one setting. The write is atomic: a refused or failed write leaves the previous "
                 + "settings intact. `--dry-run` runs the same validation and returns the diff without saving. "
                 + "Setting a value to what it already is succeeds and reports no change. Secrets are never written here. "
+                + "A new macOS.template or linux.template must have a readable OS matching the pool. See `tartelet images list`. "
                 + "`keepAwake` takes true or false and may change while a pool is running. "
                 + "`launchAtLogin` takes true or false. `--dry-run` does not install or remove the login item. "
                 + "`control.readOnlyUsers` takes comma-separated local user names; an empty value grants nobody. "

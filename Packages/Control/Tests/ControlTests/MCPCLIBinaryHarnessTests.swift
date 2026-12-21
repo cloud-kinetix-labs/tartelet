@@ -421,3 +421,16 @@ private enum MCPOpsTools {
         XCTAssertEqual((applyProperties["dryRun"] as? [String: Any])?["type"] as? String, "boolean", file: file, line: line)
     }
 }
+
+extension MCPCLIBinaryHarnessTests {
+    func testSettingsSetRefusesAMismatchedTemplateOverMCP() async throws {
+        let session = try await started()
+        let refused = try await Self.offMain {
+            try session.mcp.call("settings_set", arguments: ["arguments": ["linux.template", "base"]])
+        }
+        assertEnvelope(refused)
+        XCTAssertTrue(refused.isError)
+        XCTAssertEqual(refused.code, "refused")
+        XCTAssertTrue(refused.text.contains("macOS"))
+    }
+}

@@ -26,6 +26,48 @@ struct SettingsCommands<Store: SettingsStore> {
         }
     }
 
+    func templateRefusal(_ arguments: [String], machines: ManualMachines) async -> Data? {
+        let before = snapshot()
+        do {
+            let pairs = try Self.pairs(arguments)
+            let proposed = try proposal(pairs, from: before)
+            let defaultHome = FileManager.default.homeDirectoryForCurrentUser.appending(component: ".tart")
+            let library = proposed.tartHome == before.tartHome ? machines.selectedLibrary() : proposed.tartHome ?? defaultHome.path(percentEncoded: false)
+            for pool in RunnerPool.allCases {
+                let key = "\(pool.rawValue).template"
+                let template = pool == .macOS ? proposed.macOSTemplate : proposed.linuxTemplate
+                guard pairs.contains(where: { $0.0 == key }), let name = template.templateName,
+                      before.values[key] != proposed.values[key] || before.tartHome != proposed.tartHome else {
+                    continue
+                }
+                let system = await machines.templateOS(of: ManualMachineID(library: library, name: name))
+                if system != pool.guestOS {
+                    let reason = RunnerPool.allCases.first { $0.guestOS == system }.map { "\(name) runs \($0.title)" }
+                        ?? "Tart could not read the OS of \(name)"
+                    return failure(.refused(key, "\(reason). \(key) needs a \(pool.title) VM. Run `tartelet images list` to see each VM’s OS."))
+                }
+            }
+            guard before == snapshot() else {
+                return failure(.refused("template", "Settings changed while checking the template. Run the command again."))
+            }
+            return nil
+        } catch let error as SettingsCommandError {
+            return failure(error)
+        } catch {
+            return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
+        }
+    }
+
+    private func proposal(_ pairs: [(String, String)], from before: SettingsSnapshot) throws -> SettingsSnapshot {
+        var proposed = before
+        for (key, raw) in pairs {
+            try proposed.apply(key, raw, maxima: maxima)
+        }
+        try proposed.validateLocks(changedFrom: before, pools: pools, editorStarted: isEditorStarted())
+        try proposed.validateConflicts(changed: Set(pairs.map(\.0)))
+        return proposed
+    }
+
     private func get(_ key: String?) -> Data {
         let current = snapshot()
         if let key {
@@ -38,23 +80,12 @@ struct SettingsCommands<Store: SettingsStore> {
     }
 
     private func set(_ arguments: [String], dryRun: Bool) -> Data {
+        let before = snapshot()
         let pairs: [(String, String)]
+        let proposed: SettingsSnapshot
         do {
             pairs = try Self.pairs(arguments)
-        } catch let error as SettingsCommandError {
-            return failure(error)
-        } catch {
-            return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
-        }
-
-        let before = snapshot()
-        var proposed = before
-        do {
-            for (key, raw) in pairs {
-                try proposed.apply(key, raw, maxima: maxima)
-            }
-            try proposed.validateLocks(changedFrom: before, pools: pools, editorStarted: isEditorStarted())
-            try proposed.validateConflicts(changed: Set(pairs.map(\.0)))
+            proposed = try proposal(pairs, from: before)
         } catch let error as SettingsCommandError {
             return failure(error)
         } catch {

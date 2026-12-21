@@ -1,29 +1,51 @@
 import SettingsDomain
 import SwiftUI
+import VirtualMachineDomain
 
 struct VirtualMachinePicker: View {
-    @Binding var selection: VirtualMachine
-    let virtualMachineNames: [String]
+    @Binding var selection: SettingsDomain.VirtualMachine
+    let pool: RunnerPool
+    let templates: RunnerTemplates?
+    let isRefreshing: Bool
     let isPickerEnabled: Bool
 
-    @State private var disabledValue = L10n.Settings.VirtualMachine.noVirtualMachinesAvailable
+    private typealias Strings = L10n.Settings.VirtualMachine
 
     var body: some View {
-        if !virtualMachineNames.isEmpty {
+        let names = templates?.names(for: pool) ?? []
+        let stale = selection != .unknown && !names.contains(selection.name)
+        VStack(alignment: .leading, spacing: 2) {
             Picker(L10n.Settings.virtualMachine, selection: $selection) {
-                Text(L10n.Settings.VirtualMachine.unknown)
-                    .tag(VirtualMachine.unknown)
-                ForEach(virtualMachineNames, id: \.self) { virtualMachineName in
+                Text(names.isEmpty && !stale ? Strings.noVirtualMachinesAvailable(pool.title) : Strings.unknown)
+                    .tag(SettingsDomain.VirtualMachine.unknown)
+                if stale {
+                    Text(selection.name).tag(selection).disabled(true)
+                }
+                ForEach(names, id: \.self) { name in
                     HStack {
                         Image(systemName: "desktopcomputer")
-                        Text(virtualMachineName)
-                    }.tag(VirtualMachine(named: virtualMachineName))
+                        Text(name)
+                    }.tag(SettingsDomain.VirtualMachine(named: name))
                 }
-            }.disabled(!isPickerEnabled)
-        } else {
-            Picker(L10n.Settings.virtualMachine, selection: $disabledValue) {
-                Text(disabledValue).tag(disabledValue)
-            }.disabled(true)
+            }
+            .labelsHidden()
+            .accessibilityLabel(L10n.Settings.Capacity.Pools.template(pool.title))
+            .disabled(!isPickerEnabled || templates == nil || (names.isEmpty && !stale))
+
+            Group {
+                if templates == nil, !isRefreshing {
+                    Text(Strings.libraryUnavailable)
+                }
+                if templates != nil, stale {
+                    Text(Strings.templateMismatch(pool.title))
+                        .foregroundStyle(.orange)
+                }
+                if names.isEmpty, templates?.hasUnknownOS == true {
+                    Text(Strings.unreadableSystem)
+                }
+            }
+            .font(.footnote)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

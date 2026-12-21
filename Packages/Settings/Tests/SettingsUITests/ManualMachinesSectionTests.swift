@@ -19,6 +19,29 @@ final class ManualMachinesSectionTests: XCTestCase {
         super.tearDown()
     }
 
+    func testRefreshingTemplatesPreservesMismatchedAndMissingSelections() async throws {
+        let suite = TestWorkspace.suiteName("ManualMachinesSectionTests")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStorageSettingsStore(userDefaults: defaults)
+        store[pool: .macOS, \.virtualMachine] = .virtualMachine("missing")
+        store[pool: .linux, \.virtualMachine] = .virtualMachine("example-mac")
+        let view = VirtualMachineSettingsView(
+            settingsStore: store,
+            credentialsStores: [.macOS: MemoryLogin(""), .linux: MemoryLogin("")],
+            virtualMachinesSourceNameRepository: Names(),
+            maximumLinuxCount: 18,
+            readCapacity: { _ in CapacityEstimate.example.reading },
+            isSettingsEnabled: true,
+            isPoolSettingsEnabled: { _ in true },
+            manualMachines: .none()
+        )
+        .environment(SyntheticHistory.make())
+        _ = try await render(view, appearance: .aqua)
+        XCTAssertEqual(store[pool: .macOS, \.virtualMachine], .virtualMachine("missing"))
+        XCTAssertEqual(store[pool: .linux, \.virtualMachine], .virtualMachine("example-mac"))
+    }
+
     func testManualVMsSitBelowThePoolsWithStatusOwnershipAndReasons() async throws {
         let suite = TestWorkspace.suiteName("ManualMachinesSectionTests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
