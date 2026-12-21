@@ -72,6 +72,7 @@ public extension VMLayout {
     Commands:
       tartelet layout check            this Mac's VM names against the convention, the roles it lacks, and its macOS seats
       tartelet layout plan --dry-run   the renames and new VMs that would reach the minimal layout; it writes nothing
+      tartelet layout size             a starting split of this Mac between dev and CI: guests, seat presets, pool counts, tuning limits
 
     vm add, vm copy and slots role add give a hint when a name does not follow the convention. A name is never refused.
 
@@ -86,5 +87,7 @@ public extension VMLayout {
     A Mac runs two macOS guests at most, so one dev-mac plus one ci-mac copy fills it; Linux guests do not count.
     Before creating, copying or renaming a VM, run layout check (tool layout_check) and layout plan --dry-run (tool layout_plan). \
     A name is never refused: vm_add, vm_copy and slots_role_add return a hint when it does not follow the convention.
+    To size a new Mac, run layout size (tool layout_size) and follow "Size a new Mac" in docs/layout.md: size, validate with analytics host, \
+    analytics steps and history import, then tune with analytics diagnose, allocation check and auto-tuning.
     """
 }

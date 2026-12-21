@@ -1,0 +1,33 @@
+import ControlProtocol
+import Foundation
+import SettingsDomain
+import VirtualMachineDomain
+
+extension ControlService {
+    /// `layout size`: reads the host, the pools, the machines and the history, proposes, and changes nothing.
+    func sizeReply(_ invocation: ControlInvocation) async -> Data {
+        await withLocalImages { images in
+            var templates: [RunnerPool: String] = [:]
+            for pool in RunnerPool.allCases {
+                templates[pool] = settingsStore[pool: pool, \.virtualMachine].templateName
+            }
+            let reading: HostCapacityReading
+            do {
+                reading = try await readCapacity(templates)
+            } catch {
+                return ControlJSON.failure(.refused, code: "unavailable", message: error.localizedDescription, app: app)
+            }
+            let counts = Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, settingsStore[pool: $0, \.numberOfVirtualMachines]) })
+            let options = VMSizing.Options(
+                targetQueueP90Seconds: invocation.counts["--target-queue-p90"], devShare: ControlCommands.devShare(invocation)
+            )
+            let input = SizingInput.make(
+                reading: reading, images: images, pools: SizingInput.Pools(counts: counts, maximums: maximumCounts, templates: templates),
+                history: SizingHistory.make(analyticsCommands().currentSnapshot(), now: now()), options: options
+            )
+            var proposal = VMSizing.recommend(input)
+            proposal.dryRun = invocation.switches.contains("--dry-run")
+            return ControlJSON.line(ControlReply(app: app, result: proposal))
+        }
+    }
+}

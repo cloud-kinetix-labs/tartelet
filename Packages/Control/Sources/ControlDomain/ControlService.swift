@@ -21,7 +21,7 @@ import VirtualMachineDomain
 /// commands rewrite that file from the listed machines without discovering guests. A read-only caller never rewrites it.
 /// `vm list`, `vm exec`, `vm copy-file`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export`, `hooks list` and
-/// `allocation check`, `layout check`, `layout plan`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`,
+/// `allocation check`, `layout check`, `layout plan`, `layout size`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`,
 /// `analytics selective`, `analytics snapshot`, `audit` and `tasks` read and save nothing.
 /// `analytics report` stores one hook report in the analytics store.
 /// Every write, including a refused one, is recorded in the audit log.
@@ -216,6 +216,8 @@ public final class ControlService<Store: SettingsStore> {
             return await imagesList()
         case ["layout", "check"], ["layout", "plan"]:
             return await layoutReply(invocation)
+        case ["layout", "size"]:
+            return await sizeReply(invocation)
         case ["vm", "list"]:
             await manualMachines.refresh()
             return reply(ManualMachinesProjection(manualMachines))
@@ -839,7 +841,7 @@ private extension ControlService {
     }
 
     /// Reads the local images as `images list` does and answers with `answer`, or with the read's own refusal.
-    private func withLocalImages(_ answer: ([LocalImage]) -> Data) async -> Data {
+    internal func withLocalImages(_ answer: ([LocalImage]) async -> Data) async -> Data {
         let templates = Set(RunnerPool.allCases.compactMap { settingsStore[pool: $0, \.virtualMachine].templateName })
         let roles: [ManualMachineID]
         do {
@@ -850,7 +852,7 @@ private extension ControlService {
             return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
         }
         do {
-            return answer(try await manualMachines.localImages(templates: templates, roles: roles))
+            return await answer(try await manualMachines.localImages(templates: templates, roles: roles))
         } catch ManualMachineError.tartMissing {
             return ControlJSON.failure(.refused, code: "tartMissing", message: "Tart could not be found", app: app)
         } catch let ManualMachineError.libraryUnavailable(library) {

@@ -250,7 +250,7 @@ public enum ControlCommands {
         )
     ] + [
         pool, exec, copyFile, guest, sshConfig, vmManagement, slots, settings, auth, daemon, mcp, events, logs,
-        historyImport, allocation, tasks, analytics, autotune, audit, hooks, layout
+        historyImport, allocation, tasks, analytics, autotune, audit, hooks, layout, layoutSize
     ].flatMap { $0 }
 
     /// The longest command whose words start `argv`, and the arguments after them.
@@ -323,11 +323,7 @@ public enum ControlCommands {
         if let rest = command.rest, invocation.rest.isEmpty {
             throw ControlUsageError(message: "\(command.name) needs `--` and a \(rest) after it. Usage: tartelet \(command.usage)")
         }
-        if command.words == ["layout", "plan"], !invocation.switches.contains("--dry-run") {
-            throw ControlUsageError(
-                message: "layout plan has no write mode yet; pass --dry-run to see the plan. Usage: tartelet layout plan --dry-run"
-            )
-        }
+        try checkLayoutFlags(invocation)
         if command.words == ["vm", "copy-file"] {
             let toGuest = invocation.strings["--to-guest"]?.isEmpty == false
             let fromGuest = invocation.strings["--from-guest"]?.isEmpty == false
@@ -338,6 +334,23 @@ public enum ControlCommands {
             }
         }
         return invocation
+    }
+
+    private static func checkLayoutFlags(_ invocation: ControlInvocation) throws {
+        let command = invocation.command
+        if command.words == ["layout", "plan"], !invocation.switches.contains("--dry-run") {
+            throw ControlUsageError(
+                message: "layout plan has no write mode yet; pass --dry-run to see the plan. Usage: tartelet layout plan --dry-run"
+            )
+        }
+        if command.words == ["layout", "size"], let raw = invocation.strings["--dev-share"]?.first {
+            guard let share = Double(raw), devShareRange.contains(share) else {
+                throw ControlUsageError(
+                    message: "--dev-share needs a number from \(devShareRange.lowerBound) to \(devShareRange.upperBound), such as 0.35. "
+                        + "Usage: tartelet \(command.usage)"
+                )
+            }
+        }
     }
 
     private static func positionalValues(

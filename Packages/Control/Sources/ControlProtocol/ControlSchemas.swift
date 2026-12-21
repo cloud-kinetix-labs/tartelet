@@ -109,7 +109,8 @@ enum ControlSchemas {
         "hooks remove": hooksRemove,
         "hooks test": hooksTest,
         "layout check": layoutCheck,
-        "layout plan": layoutPlan
+        "layout plan": layoutPlan,
+        "layout size": layoutSize
     ]
 
     static let mcpServe = ControlJSONSchema.object(
