@@ -22,7 +22,7 @@ final class VMLayoutTests: XCTestCase {
     }
 
     func testParseRejectsNamesOutsideTheConvention() {
-        for name in ["ci-mac", "mac-template", "Dev-mac-01", "dev-win-01", "dev-mac-1", "dev-mac-01-", "qa-1", "dev-mac-01-x", ""] {
+        for name in ["ci-mac", "mac-template", "Dev-mac-01", "dev-win-01", "dev-mac-1", "dev-mac-00", "dev-mac-01-", "qa-1", "dev-mac-01-x", ""] {
             XCTAssertNil(VMLayout.parse(name), name)
         }
     }

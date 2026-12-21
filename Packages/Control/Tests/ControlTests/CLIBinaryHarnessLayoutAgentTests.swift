@@ -36,6 +36,28 @@ final class CLIBinaryHarnessLayoutAgentTests: LayoutHarnessTestCase {
         XCTAssertNil(dry.result["hints"])
     }
 
+    func testAHintNeverSuggestsANameAnotherMachineOnTheMacAlreadyHas() async throws {
+        let (rig, harness) = try await started()
+        let library = rig.world.selectedLibrary
+        let mac = GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30)
+        for name in ["desk", "dev-mac-01", "ci-mac-01"] {
+            rig.world.host.libraries[library, default: [:]][name] = .stopped
+            rig.world.host.specs[name] = mac
+        }
+
+        let added = try await run(harness, ["vm", "add", "desk"])
+        let hint = try XCTUnwrap((added.result["hints"] as? [String])?.first)
+        XCTAssertTrue(hint.contains("`dev-mac-02`"), "dev-mac-01 is a Tart machine on this Mac though it is not on the manual list: \(hint)")
+        XCTAssertFalse(hint.contains("`dev-mac-01`"), hint)
+
+        let copied = try await run(harness, ["vm", "copy", "base", "--as", "scratch-dev"])
+        XCTAssertFalse((copied.result["hints"] as? [String])?.first?.contains("`dev-mac-01`") == true, copied.stdoutText)
+
+        let tagged = try await run(harness, ["slots", "role", "add", "ci-mac"])
+        let roleHint = try XCTUnwrap((tagged.result["hints"] as? [String])?.first)
+        XCTAssertTrue(roleHint.contains("`ci-mac-02`"), "ci-mac-01 exists in the Tart library: \(roleHint)")
+    }
+
     func testSlotsRoleAddHintsAtAConformingNameAndTagsTheRoleAnyway() async throws {
         let (_, harness) = try await started()
         let tagged = try await run(harness, ["slots", "role", "add", "ci-mac"])

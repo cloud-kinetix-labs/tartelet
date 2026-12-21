@@ -7,6 +7,8 @@ import VirtualMachineDomain
 struct SlotsCommands {
     let controller: SlotController
     let app: ControlAppInfo
+    /// Every machine name on this Mac, so a hint never suggests one that is taken.
+    var takenNames: () async -> Set<String> = { [] }
 
     func handle(_ invocation: ControlInvocation) async -> Data {
         let arguments = invocation.arguments
@@ -86,7 +88,8 @@ struct SlotsCommands {
         let observation = try await controller.addRole(
             name, assumeMacOS: invocation.switches.contains("--macos"), dryRun: dryRun, ifGeneration: ifGeneration
         )
-        let hint = VMLayout.hint(for: name, system: .mac, taken: Set(observation.config.roles.map(\.name)))
+        let taken = await takenNames().union(observation.config.roles.map(\.name))
+        let hint = VMLayout.hint(for: name, system: .mac, taken: taken)
         return SlotRolesProjection(observation, hints: hint.map { [$0] })
     }
 

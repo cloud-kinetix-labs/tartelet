@@ -12,6 +12,8 @@ struct VMCommands<Store: SettingsStore> {
     let pools: VirtualMachinePools
     let slots: SlotController?
     let app: ControlAppInfo
+    /// Every machine name on this Mac, so a hint never suggests one that is taken.
+    var takenNames: () async -> Set<String> = { [] }
 
     func handle(_ invocation: ControlInvocation) async -> Data {
         guard !Task.isCancelled else {
@@ -68,7 +70,7 @@ private extension VMCommands {
         let library = invocation.strings["--library"]?.first ?? manualMachines.selectedLibrary()
         let id = ManualMachineID(library: library, name: name)
         if let existing = manualMachines.machines.first(where: { $0.id == id }) {
-            return added(existing, alreadyPresent: true, dryRun: dryRun)
+            return await added(existing, alreadyPresent: true, dryRun: dryRun)
         }
         if manualMachines.machines.contains(where: { $0.id.name == name && $0.id != id }) {
             return failure(.refused, code: "duplicate", message: "A manual VM named \(name) is already on the list.")
@@ -91,13 +93,13 @@ private extension VMCommands {
                 spec: nil, isInSelectedLibrary: selected,
                 isProtected: manualMachines.isProtected(name)
             )
-            return added(preview, alreadyPresent: false, dryRun: true)
+            return await added(preview, alreadyPresent: false, dryRun: true)
         }
         try await manualMachines.addReference(library: library, name: name)
         guard let machine = manualMachines.machine(id) ?? manualMachines.machines.first(where: { $0.id.name == name }) else {
             return failure(.internalError, code: "internal", message: "\(name) was added but is not on the list.")
         }
-        return added(machine, alreadyPresent: false, dryRun: false)
+        return await added(machine, alreadyPresent: false, dryRun: false)
     }
 
     func addLauncher(_ name: String, _ invocation: ControlInvocation, dryRun: Bool) async throws -> Data {
@@ -124,7 +126,7 @@ private extension VMCommands {
                 guard let row = manualMachines.machine(existing.id) else {
                     return failure(.internalError, code: "internal", message: "\(name) is saved but is not on the list.")
                 }
-                return added(row, alreadyPresent: true, dryRun: dryRun)
+                return await added(row, alreadyPresent: true, dryRun: dryRun)
             }
             return failure(.refused, code: "duplicate", message: "A launcher VM named \(name) is already on the list.")
         }
@@ -140,13 +142,13 @@ private extension VMCommands {
                 id: machine.id, ownership: .launcher, state: .stopped, spec: machine.spec,
                 isInSelectedLibrary: false, isProtected: manualMachines.isProtected(name)
             )
-            return added(preview, alreadyPresent: false, dryRun: true)
+            return await added(preview, alreadyPresent: false, dryRun: true)
         }
         try await manualMachines.addLauncher(machine)
         guard let row = manualMachines.machine(machine.id) else {
             return failure(.internalError, code: "internal", message: "\(name) was added but is not on the list.")
         }
-        return added(row, alreadyPresent: false, dryRun: false)
+        return await added(row, alreadyPresent: false, dryRun: false)
     }
 
     func copy(_ invocation: ControlInvocation, dryRun: Bool) async throws -> Data {
@@ -156,21 +158,21 @@ private extension VMCommands {
         }
         let sourceSystem = manualMachines.machines.first { $0.id.name == source }?.spec?.os
         try await manualMachines.createCopy(of: source, named: named, dryRun: dryRun)
-        return reply(CopyProjection(
+        return await reply(CopyProjection(
             name: named, ownership: "persistentCopy", source: source, dryRun: dryRun, hints: layoutHints(for: named, os: sourceSystem)
         ))
     }
 
     /// The reply to an add, with a non-fatal hint when the name does not follow the layout convention.
-    func added(_ machine: ManualMachine, alreadyPresent: Bool, dryRun: Bool) -> Data {
-        reply(AddProjection(
+    func added(_ machine: ManualMachine, alreadyPresent: Bool, dryRun: Bool) async -> Data {
+        await reply(AddProjection(
             machine: listed(machine), alreadyPresent: alreadyPresent, dryRun: dryRun,
             hints: layoutHints(for: machine.id.name, os: machine.spec?.os)
         ))
     }
 
     /// A non-fatal hint when a new VM's name does not follow the layout convention; the name is never refused.
-    func layoutHints(for name: String, os: GuestOS?) -> [String]? {
+    func layoutHints(for name: String, os: GuestOS?) async -> [String]? {
         let system: VMLayout.System? = switch os {
         case .macOS?:
             .mac
@@ -179,7 +181,7 @@ private extension VMCommands {
         case .other?, nil:
             nil
         }
-        return VMLayout.hint(for: name, system: system, taken: Set(manualMachines.machines.map(\.id.name))).map { [$0] }
+        return VMLayout.hint(for: name, system: system, taken: await takenNames()).map { [$0] }
     }
 
     func remove(_ name: String, dryRun: Bool) async throws -> Data {

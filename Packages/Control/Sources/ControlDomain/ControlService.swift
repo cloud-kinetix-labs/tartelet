@@ -237,7 +237,8 @@ public final class ControlService<Store: SettingsStore> {
             return await sshConfigReply(invocation)
         case ["vm", "add"], ["vm", "copy"], ["vm", "remove"], ["vm", "protect"], ["vm", "launcher"], ["vm", "prune"]:
             return await VMCommands(
-                manualMachines: manualMachines, settingsStore: settingsStore, pools: pools, slots: slots, app: app
+                manualMachines: manualMachines, settingsStore: settingsStore, pools: pools, slots: slots, app: app,
+                takenNames: { await self.layoutTakenNames() }
             ).handle(invocation)
         case ["history"]:
             jobHistory.refreshReport()
@@ -284,7 +285,8 @@ public final class ControlService<Store: SettingsStore> {
             guard let slots else {
                 return ControlJSON.failure(.usage, code: "usage", message: "This app does not keep slots", app: app)
             }
-            let reply = await SlotsCommands(controller: slots, app: app).handle(invocation)
+            let reply = await SlotsCommands(controller: slots, app: app, takenNames: { await self.layoutTakenNames() })
+                .handle(invocation)
             await emitSlots(invocation, reply: reply, controller: slots)
             return trackSlots(invocation, reply: reply)
         default:
@@ -815,6 +817,17 @@ private extension ControlService {
                 images: images
             ))
         }
+    }
+
+    /// Every machine name on this Mac a new VM's name must not collide with: the manual VM list and every local image.
+    func layoutTakenNames() async -> Set<String> {
+        var names = Set(manualMachines.machines.map(\.id.name))
+        let templates = Set(RunnerPool.allCases.compactMap { settingsStore[pool: $0, \.virtualMachine].templateName })
+        let roles = (try? slots?.taggedRoles()) ?? []
+        if let images = try? await manualMachines.localImages(templates: templates, roles: roles) {
+            names.formUnion(images.map(\.name))
+        }
+        return names
     }
 
     /// `layout check` and `layout plan`: the same machines `images list` reads, judged against the VM layout convention.

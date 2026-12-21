@@ -77,7 +77,7 @@ public enum VMLayout {
         guard parts.count == 3 || parts.count == 4,
               let role = Role(rawValue: String(parts[0])),
               let system = System(rawValue: String(parts[1])),
-              parts[2].count >= 2, let number = digits(parts[2]) else {
+              parts[2].count >= 2, let number = digits(parts[2]), number >= 1 else {
             return nil
         }
         guard parts.count == 4 else {
