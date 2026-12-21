@@ -27,7 +27,7 @@ class DiagnoseHarnessTestCase: XCTestCase {
     }
 
     func folder() -> URL {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "diagnose-\(UUID().uuidString)")
+        let folder = testDirectory.appending(path: "diagnose-\(UUID().uuidString)")
         folders.append(folder)
         return folder
     }
@@ -38,7 +38,7 @@ class DiagnoseHarnessTestCase: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let world = World(historyDirectory: folder)
         world.configurePoolsReady()
-        let socket = "/tmp/tt-dg-\(UUID().uuidString.prefix(8)).sock"
+        let socket = "\(testDirectory.path)/tt-dg-\(UUID().uuidString.prefix(8)).sock"
         let server = ControlServer(
             socketPath: socket, logger: SilentLogger(),
             stream: { request, write in await world.service.stream(request, write: write) },

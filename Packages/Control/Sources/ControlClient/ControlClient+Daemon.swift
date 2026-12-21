@@ -24,8 +24,12 @@ extension ControlClient {
                 message: "This command is not inside Tartelet.app, so the headless daemon cannot be started."
             )
         }
-        let log = FileManager.default.temporaryDirectory.appending(path: "tartelet-daemon-\(UUID().uuidString).log")
-        guard let pid = Self.spawnDaemon(binary: appBinary, log: log, socketPath: socketPath) else {
+        // Keep startup diagnostics readable without leaving a named file if either process is killed.
+        guard let log = tmpfile() else {
+            return failure(.refused, code: "launchFailed", message: "Cannot open the daemon startup log.")
+        }
+        defer { fclose(log) }
+        guard let pid = Self.spawnDaemon(binary: appBinary, log: fileno(log), socketPath: socketPath) else {
             return failure(.refused, code: "launchFailed", message: "The headless daemon could not be launched from \(appBinary.path).")
         }
         let deadline = ContinuousClock.now.advanced(by: .seconds(20))
@@ -43,9 +47,10 @@ extension ControlClient {
                     message: "The \(owner) already owns the control socket at \(socketPath). It was left running."
                 )
             }
-            if kill(pid, 0) != 0 {
-                let detail = (try? String(contentsOf: log, encoding: .utf8))?
-                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            // A child that exited before opening the socket still answers kill(pid, 0) until reaped.
+            let waited = waitpid(pid, nil, WNOHANG)
+            if waited == pid || (waited == -1 && errno == ECHILD) {
+                let detail = Self.startupLog(fileno(log))
                 let suffix = detail.isEmpty ? "" : " \(detail)"
                 return failure(
                     .refused, code: "launchFailed",
@@ -59,6 +64,17 @@ extension ControlClient {
             .refused, code: "launchFailed",
             message: "The headless daemon did not serve the control socket at \(socketPath) within 20 s."
         )
+    }
+
+    private static func startupLog(_ descriptor: Int32) -> String {
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        do {
+            try handle.seek(toOffset: 0)
+            let data = try handle.readToEnd() ?? Data()
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch {
+            return ""
+        }
     }
 
     /// After a successful `daemon stop`, wait until the socket is gone so the next command sees 69.
@@ -105,7 +121,7 @@ extension ControlClient {
         return FileManager.default.isExecutableFile(atPath: binary.path) ? binary : nil
     }
 
-    static func spawnDaemon(binary: URL, log: URL, socketPath: String) -> pid_t? {
+    static func spawnDaemon(binary: URL, log: Int32, socketPath: String) -> pid_t? {
         var environment = ProcessInfo.processInfo.environment
         environment[ControlSocket.environmentKey] = socketPath
         var pid: pid_t = 0
@@ -118,8 +134,11 @@ extension ControlClient {
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, log.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        posix_spawn_file_actions_adddup2(&actions, log, STDOUT_FILENO)
         posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO)
+        if log > STDERR_FILENO {
+            posix_spawn_file_actions_addclose(&actions, log)
+        }
 
         let argvStrings = [binary.path, "--daemon"]
         var argv = argvStrings.map { strdup($0) } + [nil]

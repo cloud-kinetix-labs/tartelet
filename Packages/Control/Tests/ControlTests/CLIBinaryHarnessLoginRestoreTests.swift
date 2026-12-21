@@ -344,8 +344,8 @@ private extension CLIBinaryHarnessLoginRestoreTests {
 
 private extension CLIBinaryHarnessLoginRestoreTests {
     func startedDaemonHarness() throws -> CLIBinaryHarness {
-        socketPath = "/tmp/tt-l-\(UUID().uuidString.prefix(8)).sock"
-        home = "/tmp/tt-lh-\(UUID().uuidString.prefix(8))"
+        socketPath = "\(testDirectory.path)/tt-l-\(UUID().uuidString.prefix(8)).sock"
+        home = "\(testDirectory.path)/tt-lh-\(UUID().uuidString.prefix(8))"
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
         previousKeychains = Self.userKeychains()
         isolatedKeychain = try prepareIsolatedKeychain()

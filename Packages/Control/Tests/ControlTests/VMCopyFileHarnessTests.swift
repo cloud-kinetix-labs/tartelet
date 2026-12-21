@@ -31,7 +31,7 @@ final class VMCopyFileHarnessTests: XCTestCase {
         self.rig = rig
         let harness = CLIBinaryHarness(binary: binary, socketPath: rig.socket)
         self.harness = harness
-        let scratch = FileManager.default.temporaryDirectory.appending(path: "tt-copy-\(UUID().uuidString.prefix(8))")
+        let scratch = testDirectory.appending(path: "tt-copy-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         self.scratch = scratch
         return (rig, harness, scratch)

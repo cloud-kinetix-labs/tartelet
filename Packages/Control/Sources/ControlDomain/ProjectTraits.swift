@@ -25,7 +25,7 @@ enum ProjectTraits {
     /// Patterns, for a signal a plain string cannot say: a declared signing team (an ad hoc build, `CODE_SIGN_IDENTITY=-` with no
     /// team, is not one). A repo that names a team signs its release with that team's certificate, held in a keychain.
     private static let patterns: [(trait: VMLayout.Trait, expression: String)] = [
-        (.keychain, "DEVELOPMENT_" + "TEAM *= *[A-Z0-9]{10}"),
+        (.keychain, "DEVELOPMENT_" + "TEAM *= *[\"']?[A-Z0-9]{10}"),
         (.keychain, "DEVELOPMENT_" + "TEAM: *[\"']?[A-Z0-9]{10}")
     ]
 

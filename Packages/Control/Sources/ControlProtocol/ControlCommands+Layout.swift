@@ -81,7 +81,7 @@ public extension ControlCommands {
             result: "{convention, follows, places:[{where:host|vm, name, system, state, role?, status, suggestion?, cpus?, memoryBytes?}], "
                 + "conforming:[name], nonConforming:[{name, system, use, role?, suggestion?, assumedSystem?}], missing:[dev|ci], "
                 + "problems:[{machine, problem, fix?}], macOS:{seats, limit, overLimit, holders:[name]}, "
-                + "host?:{traits, evidence, stages:[{runsOn:host|vm, stage, reason, traits}], reserve?:{cpus, memoryGiB, reason}}}",
+                + "host?:{traits, evidence, notes:[text], stages:[{runsOn:host|vm, stage, reason, traits}], reserve?:{cpus, memoryGiB, reason}}}",
             errors: LayoutErrors.reads
         ),
         ControlCommand(
@@ -95,7 +95,7 @@ public extension ControlCommands {
                 + "says nothing, a golden image, a pool template of the wrong system and a guest in a library Tartelet does not manage are never offered a name. "
                 + "`create` lists the dev VM or ci template the Mac would still lack, on macOS while a seat is free and on Linux after. "
                 + "`notes` flags a layout with several dev VMs, an over-limit macOS count, or a VM left without a suggested name.",
-            result: "{dryRun, nothingToDo, places:[...as layout check], rows:[{machine, row, role, steps:[command]}], "
+            result: "{dryRun, nothingToDo, places:[...as layout check], rows:[{machine, row, role, steps:[command], byHand:[text]}], "
                 + "create:[{name, role, system}], problems:[{machine, problem, fix?}], macOS:{seats, limit, overLimit, holders:[name]}, notes:[text], "
                 + "host?:{as layout check}}",
             errors: LayoutErrors.reads

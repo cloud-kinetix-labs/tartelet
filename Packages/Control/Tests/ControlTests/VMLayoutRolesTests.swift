@@ -182,6 +182,18 @@ final class VMLayoutRolesTests: XCTestCase {
         XCTAssertTrue(tart.rows[0].steps[0].contains("--guest-name lab --os linux"), "a Tart machine is its own guest name")
     }
 
+    func testTheLauncherHintQuotesAVMNameWithASpace() throws {
+        let plan = VMLayout.plan([VMLayout.Machine(name: "Lab VM", guest: .other, use: .manualVM, isProtected: true, isLauncher: true)])
+        let byHand = try XCTUnwrap(plan.rows.first?.byHand.first)
+        XCTAssertTrue(byHand.contains("`tartelet vm launcher 'Lab VM'`"), byHand)
+    }
+
+    func testTheLayoutCommandsSayInTheirSummaryWhatTheyReturnForHostNotesAndByHand() {
+        let layout = ControlCommands.all.filter { $0.words.first == "layout" }
+        XCTAssertTrue(layout.first { $0.words == ["layout", "check"] }?.result?.contains("notes:[text]") == true)
+        XCTAssertTrue(layout.first { $0.words == ["layout", "plan"] }?.result?.contains("byHand:[text]") == true)
+    }
+
     func testAWrongSystemPoolTemplateIsAProblemEvenWithAConformingName() throws {
         let layout = [
             VMLayout.Machine(name: "ci-mac-01", guest: .darwin, use: .poolTemplate, pool: .linux),

@@ -214,7 +214,7 @@ final class CLIBinaryHarnessAnalyticsTests: XCTestCase {
 
     func testSamplesSurviveARestartWithinTheRetentionBound() async throws {
         let binary = try CLIBinaryHarness.requireBinary()
-        let folder = FileManager.default.temporaryDirectory.appending(path: "analytics-restart-\(UUID().uuidString)")
+        let folder = testDirectory.appending(path: "analytics-restart-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
 
@@ -222,7 +222,7 @@ final class CLIBinaryHarnessAnalyticsTests: XCTestCase {
             let world = World(historyDirectory: folder)
             world.configurePoolsReady()
             world.historyClient.tokenError = nil
-            let socket = "/tmp/tt-an-\(UUID().uuidString.prefix(8)).sock"
+            let socket = "\(testDirectory.path)/tt-an-\(UUID().uuidString.prefix(8)).sock"
             let server = ControlServer(
                 socketPath: socket, logger: SilentLogger(),
                 stream: { request, write in await world.service.stream(request, write: write) },

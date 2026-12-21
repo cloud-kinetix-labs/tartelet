@@ -7,6 +7,7 @@ let package = Package(
     name: "Settings",
     platforms: [.macOS(.v14)],
     products: [
+        .library(name: "SettingsTestSupport", targets: ["SettingsTestSupport"]),
         .library(name: "SettingsData", targets: [
             "SettingsData"
         ]),
@@ -24,6 +25,7 @@ let package = Package(
         .package(path: "../VirtualMachine")
     ],
     targets: [
+        .target(name: "SettingsTestSupport"),
         .target(name: "SettingsData", dependencies: [
             "SettingsDomain",
             .product(name: "GitHubDomain", package: "GitHub")
@@ -45,6 +47,7 @@ let package = Package(
             .process("Internal/Localizable.strings")
         ]),
         .testTarget(name: "SettingsUITests", dependencies: [
+            "SettingsTestSupport",
             "SettingsData",
             "SettingsUI",
             .product(name: "VirtualMachineTestSupport", package: "VirtualMachine"),
@@ -54,6 +57,7 @@ let package = Package(
             .product(name: "VirtualMachineDomain", package: "VirtualMachine")
         ]),
         .testTarget(name: "SettingsDataTests", dependencies: [
+            "SettingsTestSupport",
             "SettingsData",
             "SettingsDomain",
             .product(name: "VirtualMachineDomain", package: "VirtualMachine")

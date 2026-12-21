@@ -90,7 +90,7 @@ final class CLIBinaryHarnessOpsTests: XCTestCase {
 
     func testEventsSinceLastTruncationRestartAndSecretRedaction() async throws {
         let binary = try CLIBinaryHarness.requireBinary()
-        let ops = FileManager.default.temporaryDirectory.appending(path: "ops-restart-\(UUID().uuidString)")
+        let ops = testDirectory.appending(path: "ops-restart-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: ops) }
 
         func serve(_ retention: Int) async throws -> ServedOps {
@@ -98,7 +98,7 @@ final class CLIBinaryHarnessOpsTests: XCTestCase {
             world.configurePoolsReady()
             world.ssh[.macOS]?.password = planted
             world.gitHub.privateKey = Data(planted.utf8)
-            let socket = "/tmp/tt-ops-\(UUID().uuidString.prefix(8)).sock"
+            let socket = "\(testDirectory.path)/tt-ops-\(UUID().uuidString.prefix(8)).sock"
             let server = ControlServer(
                 socketPath: socket, logger: SilentLogger(),
                 stream: { request, write in await world.service.stream(request, write: write) },
@@ -174,7 +174,7 @@ final class CLIBinaryHarnessOpsTests: XCTestCase {
         XCTAssertFalse((stdout.result["logs"] as? String ?? "").contains(planted))
         XCTAssertFalse(stdout.stdoutText.contains(planted))
 
-        let file = FileManager.default.temporaryDirectory.appending(path: "tartelet-logs-\(UUID().uuidString).txt")
+        let file = testDirectory.appending(path: "tartelet-logs-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: file) }
         let exported = try await run(harness, ["logs", "export", "--output", file.path])
         XCTAssertEqual(exported.exit, 0, exported.stdoutText)
@@ -182,14 +182,14 @@ final class CLIBinaryHarnessOpsTests: XCTestCase {
         let written = try String(contentsOf: file, encoding: .utf8)
         XCTAssertFalse(written.contains(planted))
 
-        let archive = FileManager.default.temporaryDirectory.appending(path: "tartelet-bundle-\(UUID().uuidString).zip")
+        let archive = testDirectory.appending(path: "tartelet-bundle-\(UUID().uuidString).zip")
         defer { try? FileManager.default.removeItem(at: archive) }
         let bundled = try await run(harness, ["logs", "export", "--bundle", "--output", archive.path])
         XCTAssertEqual(bundled.exit, 0, bundled.stdoutText)
         XCTAssertEqual(bundled.result["path"] as? String, archive.path)
         try OpsBundleCheck.assertRedacts(archive, secret: planted)
 
-        let locked = FileManager.default.temporaryDirectory.appending(path: "tartelet-locked-\(UUID().uuidString)")
+        let locked = testDirectory.appending(path: "tartelet-locked-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
         XCTAssertEqual(chmod(locked.path, 0o555), 0)
         defer {

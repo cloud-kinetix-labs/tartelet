@@ -293,7 +293,7 @@ extension VMLayout {
         if known == nil {
             byHand.append(
                 "Name the guest \(machine.name) runs in --guest-name: for a QEMU VM, the `-name` of its process. "
-                    + "`tartelet vm launcher \(machine.name)` shows the name saved now, which Tartelet could not match to a running guest."
+                    + "`tartelet vm launcher \(old)` shows the name saved now, which Tartelet could not match to a running guest."
             )
         }
         let holdsRole = machine.use == .slotsRole
