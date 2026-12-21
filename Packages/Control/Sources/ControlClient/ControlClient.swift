@@ -86,7 +86,8 @@ public struct ControlClient: Sendable {
         // After `--` a `--help` is a command's own argument, as in `vm exec qa-1 -- git --help`.
         let own = Array(argv.prefix(while: { $0 != "--" }))
         if own.contains("--help") || own.contains("-h") {
-            return help(for: own.filter { $0 != "--help" && $0 != "-h" })
+            let topic = own.filter { $0 != "--help" && $0 != "-h" }
+            return help(for: topic == ["--version"] ? [] : topic)
         }
         switch argv {
         case ["schema"]:

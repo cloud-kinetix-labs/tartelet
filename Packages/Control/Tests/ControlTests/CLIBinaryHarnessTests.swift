@@ -42,6 +42,13 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
     func testHelpShowsOnlyTheRequestedCommandOffline() async throws {
         let harness = CLIBinaryHarness(binary: try CLIBinaryHarness.requireBinary(), socketPath: nil)
+        let general = try await run(harness, ["--help"])
+        for flag in ["--help", "-h"] {
+            let reply = try await run(harness, ["--version", flag])
+            XCTAssertEqual(reply.exit, 0, "--version \(flag)")
+            XCTAssertEqual(reply.stdout, general.stdout, "--version \(flag)")
+        }
+
         for command in ControlCommands.all {
             let direct = try await run(harness, command.words + ["--help"])
             let topic = try await run(harness, ["help"] + command.words)
@@ -62,7 +69,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
     func testUnknownHelpTopicIsAUsageErrorOffline() async throws {
         let harness = CLIBinaryHarness(binary: try CLIBinaryHarness.requireBinary(), socketPath: nil)
-        let unknown = [["bogus"], ["vm", "bogus"]]
+        let unknown = [["bogus"], ["vm", "bogus"], ["--version", "bogus"]]
         let topics = (unknown + [["status", "bogus"]]).map { ["help"] + $0 }
         let flagged = unknown.flatMap { [$0 + ["--help"], $0 + ["-h"]] }
         for arguments in topics + flagged {
