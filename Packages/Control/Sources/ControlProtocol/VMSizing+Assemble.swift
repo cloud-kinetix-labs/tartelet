@@ -58,10 +58,10 @@ extension VMSizing.Planner {
         }) {
             return named.name
         }
-        if let running = input.guests.first(where: { !$0.managed && !$0.foreign && $0.guest == .darwin }) {
+        if let running = input.guests.first(where: { isDevCandidate($0) && machine(of: $0) == nil && $0.guest == .darwin }) {
             return running.name
         }
-        if let manual = input.machines.first(where: { $0.guest == .darwin && ($0.use == .manualVM || $0.use == .slotsRole) }) {
+        if let manual = input.machines.first(where: { $0.guest == .darwin && VMLayout.effectiveRole($0).map { $0.role == .dev && !$0.copy } == true }) {
             return manual.name
         }
         var taken = Set(input.machines.map(\.name) + input.guests.map(\.name) + existing)
@@ -92,7 +92,7 @@ extension VMSizing.Planner {
         if let agent {
             let names = input.machines.filter { VMLayout.parse($0.name)?.role == .agt }.map(\.name).sorted()
             roles.append(VMSizing.RolePlan(
-                role: "agt", system: agent.rawValue, count: 1, vcpus: VMSizing.agentSize.vcpus, memoryGiB: VMSizing.agentSize.memoryGiB,
+                role: "agt", system: agent.rawValue, count: shortfall == nil ? 1 : 0, vcpus: VMSizing.agentSize.vcpus, memoryGiB: VMSizing.agentSize.memoryGiB,
                 existing: names, note: nil
             ))
         }

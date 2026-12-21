@@ -21,7 +21,7 @@ enum SizingInput {
         var guests: [VMSizing.Guest] = []
         switch snapshot.guests {
         case let .known(running):
-            guests = running.map { guest(of: $0, snapshot: snapshot, committed: reading.committed) }
+            guests = running.map { guest(of: $0, snapshot: snapshot, committed: reading.committed, machines: machines) }
         case let .unknown(reason):
             problem = reason
         }
@@ -45,7 +45,9 @@ enum SizingInput {
     }
 
     /// A guest by the name its directory carries; another tool's guest, or a launcher VM, by the name it was given.
-    static func guest(of running: RunningGuest, snapshot: HostSnapshot, committed: [ManagedGuest]) -> VMSizing.Guest {
+    static func guest(
+        of running: RunningGuest, snapshot: HostSnapshot, committed: [ManagedGuest], machines: [VMLayout.Machine] = []
+    ) -> VMSizing.Guest {
         let directory = (running.vmDirectory as NSString).lastPathComponent
         let name = running.displayName ?? directory
         let managed = committed.contains { snapshot.managedVirtualMachinesDirectory + "/" + $0.name == running.vmDirectory }
@@ -60,7 +62,8 @@ enum SizingInput {
         }
         return VMSizing.Guest(
             name: name, guest: os, size: VMSizing.Size(vcpus: running.spec.cpuCount, memoryBytes: running.spec.memoryBytes), managed: managed,
-            foreign: running.spec.os == .other || running.displayName != nil || !inManagedLibrary
+            foreign: running.spec.os == .other || running.displayName != nil || !inManagedLibrary,
+            isProtected: machines.contains { $0.isProtected && ($0.name == name || $0.guestName == name) }
         )
     }
 

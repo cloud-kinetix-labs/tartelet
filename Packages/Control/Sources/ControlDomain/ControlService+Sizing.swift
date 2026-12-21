@@ -5,14 +5,15 @@ import VirtualMachineDomain
 
 extension ControlService {
     /// `layout size`: reads the host, the pools, the machines and the history, proposes, and changes nothing.
-    func sizeReply(_ invocation: ControlInvocation) async -> Data {
+    func sizeReply(_ invocation: ControlInvocation, readOnly: Bool = false) async -> Data {
         let needs: VMLayout.HostNeeds?
-        switch hostNeeds(invocation, host: HostIdentity.current()) {
+        switch hostNeeds(invocation, host: HostIdentity.current(), readOnly: readOnly) {
         case let .success(found):
             needs = found
         case let .failure(refusal):
             return refusal.data
         }
+        let own = await manualMachines.ownGuestNames()
         return await withLocalImages { images in
             var templates: [RunnerPool: String] = [:]
             for pool in RunnerPool.allCases {
@@ -30,7 +31,7 @@ extension ControlService {
                 hostNeeds: needs
             )
             let input = SizingInput.make(
-                reading: reading, machines: layoutMachines(images), pools: SizingInput.Pools(counts: counts, maximums: maximumCounts, templates: templates),
+                reading: reading, machines: layoutMachines(images, ownGuests: own), pools: SizingInput.Pools(counts: counts, maximums: maximumCounts, templates: templates),
                 history: SizingHistory.make(analyticsCommands().currentSnapshot(), now: now()), options: options
             )
             var proposal = VMSizing.recommend(input)

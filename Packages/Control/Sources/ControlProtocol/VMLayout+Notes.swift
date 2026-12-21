@@ -4,7 +4,8 @@ extension VMLayout {
     static func planNotes(machines: [Machine], projected: [Machine], seats: Seats, report: Report) -> [String] {
         var templates: [(name: String, role: Role, system: System)] = []
         for machine in projected {
-            guard let effective = effectiveRole(machine), !effective.copy, let system = machine.guest.system else {
+            guard let effective = effectiveRole(machine), !effective.copy,
+                  let system = machine.guest.system ?? parse(machine.name)?.system else {
                 continue
             }
             templates.append((machine.name, effective.role, system))
@@ -42,7 +43,7 @@ extension VMLayout {
         if !unnamed.isEmpty {
             notes.append(
                 "No name is suggested for \(unnamed.joined(separator: ", ")): its system is not known, or nothing uses it and its "
-                    + "name says nothing about a role. Rename it by hand if it should follow the convention."
+                    + "name says nothing about a role. Add a row with `--guest-name` for it (and `--os` for a launcher VM) if it should follow the convention."
             )
         }
         let foreign = report.places.filter { $0.status == "unmanaged" }.map(\.name)

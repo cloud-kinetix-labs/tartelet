@@ -5,6 +5,10 @@ import Foundation
 enum ControlText {
     typealias Object = [String: Any]
 
+    static func supports(_ words: [String]) -> Bool {
+        [["images", "list"], ["layout", "check"], ["layout", "plan"], ["layout", "size"], ["capacity"], ["status"], ["slots"]].contains(words)
+    }
+
     static func render(words: [String], stdout: String) -> String? {
         guard let data = stdout.data(using: .utf8), let envelope = try? JSONSerialization.jsonObject(with: data) as? Object,
               envelope["ok"] as? Bool == true, let result = envelope["result"] as? Object else {
@@ -27,7 +31,7 @@ enum ControlText {
     }
 
     static func images(_ result: Object) -> String {
-        let rows = objects(result["machines"]).map { machine in
+        let rows = objects(result["places"]).map { machine in
             [
                 string(machine["where"]), string(machine["name"]), string(machine["system"]), string(machine["cpus"]),
                 gib(machine["memoryBytes"]), string(machine["state"]), string(machine["use"]),
@@ -67,6 +71,7 @@ enum ControlText {
             for row in objects(result["rows"]) {
                 text += "\nRow \(string(row["row"])) (\(string(row["role"]))) points at \(string(row["machine"])):\n"
                 text += strings(row["steps"]).map { "  \($0)\n" }.joined()
+                text += strings(row["byHand"]).map { "  By hand: \($0)\n" }.joined()
             }
             for creation in objects(result["create"]) {
                 text += "\nCreate \(string(creation["name"])) (\(string(creation["role"])), \(string(creation["system"])))\n"
@@ -88,6 +93,7 @@ enum ControlText {
         }
         if let host = result["host"] as? Object {
             text += "\nWhat the project needs (\(strings(host["traits"]).joined(separator: ", "))):\n"
+            text += strings(host["notes"]).map { "  Note: \($0)\n" }.joined()
             text += objects(host["stages"]).map { "  \(string($0["stage"]).padding(toLength: 10, withPad: " ", startingAt: 0)) \(string($0["runsOn"]))  \(string($0["reason"]))\n" }.joined()
             if let reserve = host["reserve"] as? Object {
                 text += "  The host keeps \(string(reserve["cpus"])) CPUs and \(string(reserve["memoryGiB"])) GiB free: \(string(reserve["reason"]))\n"

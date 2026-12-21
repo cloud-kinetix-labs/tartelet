@@ -141,6 +141,23 @@ final class SizingInputTests: XCTestCase {
         XCTAssertEqual(history.windowDays, 3, accuracy: 0.01)
     }
 
+    func testArrivalsAreBucketedByWhenAJobWasQueuedNotWhenItStarted() throws {
+        func job(_ id: Int, hour: Int, queue: Double) -> SnapshotJob {
+            DiagnoseSeed.snapshotJob(
+                DiagnoseSeed.Job(
+                    id: id, workflow: "ci", pool: .macOS, created: DiagnoseSeed.at(day: 1, hour: hour, minute: 0), queue: queue, duration: 600,
+                    cpu: [250], vcpus: 4, memory: 8 * gib, peakMemory: 6 * gib
+                ),
+                host: "Example Mac"
+            )
+        }
+        let slow = (0 ..< 12).map { job($0, hour: 13, queue: 7_200) }
+        let fast = (100 ..< 112).map { job($0, hour: 15, queue: 0) }
+        let pool = try XCTUnwrap(SizingHistory.make(snapshot(jobs: slow + fast), now: DiagnoseSeed.midnight)?.pools[.mac])
+        XCTAssertEqual(pool.peakArrivalsPerHour, 12, "twelve queued in hour 13 and twelve in hour 15; by start time all 24 would fall in hour 15")
+        XCTAssertEqual(SizingHistory.make(snapshot(jobs: slow + fast), now: DiagnoseSeed.midnight)?.busiestHoursUTC, [13, 15])
+    }
+
     func testHostHoursBecomeMeanUtilizationAndIdleShare() throws {
         let hours = DiagnoseSeed.hours(host: "Example Mac", busy: [14: 80, 15: 90], days: 1 ... 3)
         let history = try XCTUnwrap(SizingHistory.make(snapshot(jobs: [macJob(1, day: 1, hour: 14, minute: 0)], hours: hours), now: DiagnoseSeed.midnight))

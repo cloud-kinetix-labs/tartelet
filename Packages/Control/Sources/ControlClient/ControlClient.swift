@@ -74,16 +74,21 @@ public struct ControlClient: Sendable {
 
     /// Runs the command. On a terminal the listings that name where work runs print tables; `--json` keeps the JSON there and
     /// `--text` prints the tables to a pipe.
-    public func run(_ argv: [String], terminal: Bool = isatty(STDOUT_FILENO) == 1) -> ControlClientResult {
+    public func run(_ argv: [String], terminal: Bool = false) -> ControlClientResult {
         let own = argv.prefix(while: { $0 != "--" })
-        let wantsJSON = own.contains("--json")
-        let wantsText = own.contains("--text")
-        let command = argv.enumerated().filter { index, word in
+        var bare = argv.filter { $0 != "--json" && $0 != "--text" }
+        if let index = bare.firstIndex(of: "--host"), index + 1 < bare.count {
+            bare.removeSubrange(index ... index + 1)
+        }
+        let words = ControlCommands.match(bare)?.command.words
+        let tabled = words.map { ControlText.supports($0) } ?? false
+        let wantsJSON = tabled && own.contains("--json")
+        let wantsText = tabled && own.contains("--text")
+        let command = tabled ? argv.enumerated().filter { index, word in
             !((word == "--json" || word == "--text") && index < own.count)
-        }.map(\.element)
+        }.map(\.element) : argv
         let result = execute(command)
-        guard wantsText || (terminal && !wantsJSON), result.exit == 0,
-              let words = ControlCommands.match(command)?.command.words,
+        guard tabled, wantsText || (terminal && !wantsJSON), result.exit == 0, let words,
               let text = ControlText.render(words: words, stdout: result.stdout) else {
             return result
         }
@@ -282,7 +287,7 @@ extension ControlClient {
     /// Host paths are resolved against this process's working directory, so a relative path names the caller's file
     /// rather than a file beside the app.
     func resolvedCopyFileArgv(_ argv: [String]) -> [String] {
-        if let index = argv.firstIndex(of: "--project"), index + 1 < argv.count,
+        if let index = argv.firstIndex(of: "--project"), index + 1 < argv.count, !argv[index + 1].hasPrefix("--"),
            ControlCommands.match(argv)?.command.words.first == "layout" {
             var resolved = argv
             resolved[index + 1] = Self.absoluteHostPath(argv[index + 1])

@@ -11,7 +11,10 @@ final class CLIBinaryHarnessLayoutHostTests: LayoutHarnessTestCase {
         try await seedOldNames(rig)
 
         let images = try await run(harness, ["images", "list"])
-        let machines = try XCTUnwrap(images.result["machines"] as? [[String: Any]])
+        let vms = try XCTUnwrap(images.result["machines"] as? [[String: Any]])
+        XCTAssertTrue(vms.allSatisfy { $0["where"] as? String == "vm" }, "machines stays the local machines only: \(vms)")
+        let machines = try XCTUnwrap(images.result["places"] as? [[String: Any]])
+        XCTAssertEqual(machines.count, vms.count + 1)
         XCTAssertEqual(machines.first?["where"] as? String, "host", "the host is the first row: \(machines)")
         XCTAssertEqual(machines.first?["use"] as? String, "host")
         XCTAssertEqual(machines.filter { $0["where"] as? String == "host" }.count, 1)
