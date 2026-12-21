@@ -139,15 +139,39 @@ final class GitHubActionsRunnerStartScriptTests: XCTestCase {
         XCTAssertEqual(fixture.record("sudo")?.trimmed, "-n shutdown -h now")
     }
 
-    func testStartScriptIsPrivateAndRemovedOnceRunning() async throws {
-        let fixture = try GuestFixture(system: .linux)
-        try fixture.installRunner(.preinstalled)
-        _ = try await connect(fixture)
+    func testLaunchUsesFreshPrivateDirectoriesWithReadOnlyHooks() async throws {
+        for system in [GuestFixture.System.macOS, .linux] {
+            let fixture = try GuestFixture(system: system)
+            try fixture.installRunner(.preinstalled)
+            try fixture.writeHook(named: "pre-run.sh")
+            let hooks = fixture.homeURL.appending(component: ".tartelet")
+            let hook = hooks.appending(component: "pre-run.sh")
+            let original = try Data(contentsOf: hook)
+            // Match the guest user's access to a root-owned 0755 directory without requiring privileges.
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: hooks.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hooks.path) }
 
-        XCTAssertEqual(fixture.record("script-mode")?.trimmed, "-rwx------")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: startScriptPath(in: fixture)))
+            var directories = Set<URL>()
+            for _ in 0..<2 {
+                _ = try await connect(fixture)
+                let path = try startScriptPath(in: fixture)
+                let directory = URL(filePath: path).deletingLastPathComponent()
+                XCTAssertTrue(directories.insert(directory).inserted)
+                XCTAssertFalse(path.hasPrefix(hooks.path + "/"))
+                XCTAssertEqual(fixture.record("directory-mode")?.trimmed, "drwx------")
+                XCTAssertEqual(fixture.record("script-mode")?.trimmed, "-rwx------")
+                XCTAssertEqual(fixture.record("script-status")?.trimmed, "0")
+                XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+            }
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: hooks.path), ["pre-run.sh"])
+            XCTAssertEqual(try Data(contentsOf: hook), original)
+            let attributes = try FileManager.default.attributesOfItem(atPath: hooks.path)
+            XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o555)
+        }
     }
+}
 
+extension GitHubActionsRunnerStartScriptTests {
     func testAnalyticsHooksStayOffUnlessTheTemplateIsOptedIn() async throws {
         let fixture = try GuestFixture(system: .macOS)
         try fixture.installRunner(.preinstalled)
