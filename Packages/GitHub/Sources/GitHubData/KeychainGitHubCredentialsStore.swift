@@ -9,9 +9,6 @@ public final class KeychainGitHubCredentialsStore: GitHubCredentialsStore {
         static let repositoryName = "github.credentials.repositoryName"
         static let ownerName = "github.credentials.ownerName"
         static let appId = "github.credentials.appId"
-    }
-
-    private enum KeyTag {
         static let privateKey = "github.credentials.privateKey"
     }
 
@@ -45,15 +42,28 @@ public final class KeychainGitHubCredentialsStore: GitHubCredentialsStore {
     }
     public var privateKey: Data? {
         access(keyPath: \.privateKey)
-        return keychain.key(withTag: KeyTag.privateKey)?.data
+        let password: Data? = keychain.password(
+            forAccount: PasswordAccount.privateKey,
+            belongingToService: serviceName
+        )
+        return password ?? keychain.key(withTag: legacyKeyTag)?.data
     }
 
-    private let keychain: Keychain
+    private let keychain: any KeychainItemStoring
     private let serviceName: String
+    private let legacyKeyTag: String
 
-    public init(keychain: Keychain, serviceName: String) {
+    /// Older builds kept the App key as a keychain key item under `legacyKeyTag`. Writing one needs a keychain
+    /// entitlement that builds signed without a provisioning profile lack, so the key is a password item now and the
+    /// old item is only read, then removed when the key is set again or cleared.
+    public init(
+        keychain: any KeychainItemStoring,
+        serviceName: String,
+        legacyKeyTag: String = "github.credentials.privateKey"
+    ) {
         self.keychain = keychain
         self.serviceName = serviceName
+        self.legacyKeyTag = legacyKeyTag
     }
 
     public func setOrganizationName(_ organizationName: String?) {
@@ -121,12 +131,25 @@ public final class KeychainGitHubCredentialsStore: GitHubCredentialsStore {
         }
     }
 
+    /// Stores any key the app can sign with. Anything else is refused and leaves the stored key as it was; `nil` clears.
     public func setPrivateKey(_ privateKeyData: Data?) {
         withMutation(keyPath: \.privateKey) {
-            if let privateKeyData, let key = RSAPrivateKey(privateKeyData) {
-                _ = keychain.setKey(key, withTag: KeyTag.privateKey)
-            } else {
-                keychain.removeKey(withTag: KeyTag.privateKey)
+            guard let privateKeyData else {
+                keychain.removePassword(
+                    forAccount: PasswordAccount.privateKey,
+                    belongingToService: serviceName
+                )
+                keychain.removeKey(withTag: legacyKeyTag)
+                return
+            }
+            let signs = (try? GitHubJWTTokenFactory.makeJWTToken(privateKey: privateKeyData, appID: "1")) != nil
+            let stored = signs && keychain.setPassword(
+                privateKeyData,
+                forAccount: PasswordAccount.privateKey,
+                belongingToService: serviceName
+            )
+            if stored {
+                keychain.removeKey(withTag: legacyKeyTag)
             }
         }
     }
