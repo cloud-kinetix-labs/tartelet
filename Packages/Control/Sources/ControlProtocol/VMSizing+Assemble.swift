@@ -246,7 +246,10 @@ extension VMSizing.Planner {
             ledger.note("No dev VM exists on macOS yet; create \(devName) first (`tartelet layout plan --dry-run` lists the steps), then tag it as a role.")
         }
         if devOnMac, seats.ciNight > seats.ciDay {
-            ledger.note("Dev on macOS holds a seat by day, so CI has \(seats.ciDay) by day and \(seats.ciNight) at night; the dev VM is stopped when the night preset applies.")
+            ledger.note(
+                "Dev on macOS holds a seat by day, so CI has \(seats.ciDay) by day and \(seats.ciNight) at night; the dev VM is stopped "
+                    + "when the night preset applies."
+            )
         }
     }
 }

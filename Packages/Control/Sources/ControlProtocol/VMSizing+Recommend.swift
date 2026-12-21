@@ -204,10 +204,16 @@ extension VMSizing {
             }
             let enabled = system == .mac || pool.template != nil || pool.configured > 0 || enough
             if system == .mac, pool.template == nil, pool.configured == 0 {
-                ledger.note("No macOS template is configured, so the macOS guests are sized from defaults; `tartelet layout plan --dry-run` lists the steps to make one.")
+                ledger.note(
+                    "No macOS template is configured, so the macOS guests are sized from defaults; `tartelet layout plan --dry-run` lists the "
+                        + "steps to make one."
+                )
             }
             if !enabled {
-                ledger.note("No Linux template is configured and no Linux job ran, so no Linux CI guests are proposed; add a ci-lnx template to use spare capacity.")
+                ledger.note(
+                    "No Linux template is configured and no Linux job ran, so no Linux CI guests are proposed; add a ci-lnx template to use "
+                        + "spare capacity."
+                )
             }
             let cap = system == .mac ? min(pool.maximum, macSeats) : pool.maximum
             var demand = Demand(
@@ -272,7 +278,10 @@ extension VMSizing {
             if let wait = history.queueWaitP90Seconds {
                 if wait > Double(target), needed <= pool.configured {
                     count = pool.configured + 1
-                    ledger.note("\(title) queue wait p90 is \(Int(wait.rounded())) s, over the \(target) s target, though the model needs only \(needed); one guest is added.")
+                    ledger.note(
+                        "\(title) queue wait p90 is \(Int(wait.rounded())) s, over the \(target) s target, though the model needs only \(needed); "
+                            + "one guest is added."
+                    )
                 } else if wait <= Double(target) * Double(VMSizing.queueSlackPercent) / 100, needed < pool.configured {
                     count = max(needed, pool.configured - 1)
                 }
@@ -325,7 +334,10 @@ extension VMSizing {
             }
             for demand in demands where demand.enabled && demand.guests < demand.wanted {
                 let title = demand.system == .mac ? "macOS" : "Linux"
-                ledger.note("\(title) CI gets \(demand.guests) of the \(demand.wanted) guests wanted: the budget has \(cpu) vCPUs and \(memoryGiB) GiB beside dev.")
+                ledger.note(
+                    "\(title) CI gets \(demand.guests) of the \(demand.wanted) guests wanted: the budget has \(cpu) vCPUs and \(memoryGiB) "
+                        + "GiB beside dev."
+                )
             }
             let shortOnCPU = wanted.cpu > cpu
             if shortOnCPU, demands.contains(where: { $0.guests < $0.wanted }) {

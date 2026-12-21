@@ -7,15 +7,26 @@ public extension VMSizing {
         return Reasoned(name: name, value: value ?? entry.value, reason: reason ?? entry.reason)
     }
 
-
     /// What to run after applying a proposal: validate it against the history it will build, then tune.
     static let nextSteps = [
-        VMSizing.Step(command: "tartelet analytics host --since 7d", why: "Check the host's utilization, idle time and queue depth against this proposal after a week of jobs."),
-        VMSizing.Step(command: "tartelet analytics steps --since 7d", why: "See which steps of a job take the time, and whether provisioning or the job itself is the wait."),
-        VMSizing.Step(command: "tartelet history import", why: "Bring finished jobs from GitHub into the local history, so the next sizing uses measured figures."),
+        VMSizing.Step(
+            command: "tartelet analytics host --since 7d",
+            why: "Check the host's utilization, idle time and queue depth against this proposal after a week of jobs."
+        ),
+        VMSizing.Step(
+            command: "tartelet analytics steps --since 7d",
+            why: "See which steps of a job take the time, and whether provisioning or the job itself is the wait."
+        ),
+        VMSizing.Step(
+            command: "tartelet history import",
+            why: "Bring finished jobs from GitHub into the local history, so the next sizing uses measured figures."
+        ),
         VMSizing.Step(command: "tartelet analytics diagnose", why: "Read the ranked advice on pool mix, VM size and time of day from that history."),
         VMSizing.Step(command: "tartelet allocation check", why: "Judge a changed pool mix against the host's capacity before applying it."),
-        VMSizing.Step(command: "tartelet analytics autotune run --dry-run", why: "Show what auto-tuning would change inside the limits above, and apply nothing.")
+        VMSizing.Step(
+            command: "tartelet analytics autotune run --dry-run",
+            why: "Show what auto-tuning would change inside the limits above, and apply nothing."
+        )
     ]
 
     static let defaultNames = [
@@ -37,7 +48,8 @@ public extension VMSizing {
             ),
             Reasoned(
                 name: "swapAllowance", value: "\(swapAllowanceBytes >> 30) GiB",
-                reason: "Swap above this counts as memory pressure even when macOS reports normal. It is the allowance the capacity check already keeps for swap growth."
+                reason: "Swap above this counts as memory pressure even when macOS reports normal. It is the allowance the capacity check already keeps for "
+                    + "swap growth."
             ),
             Reasoned(
                 name: "devShareCap", value: "\(devSharePercentCap)% of the usable CPU and memory",
@@ -63,11 +75,13 @@ public extension VMSizing {
             ),
             Reasoned(
                 name: "macOSCount", value: "both macOS seats",
-                reason: "macOS jobs can run on nothing else and a Mac runs two macOS guests at most, so CI takes both whenever dev is not on macOS, and at night when it is."
+                reason: "macOS jobs can run on nothing else and a Mac runs two macOS guests at most, so CI takes both whenever dev is not on macOS, and at "
+                    + "night when it is."
             ),
             Reasoned(
                 name: "linuxCountCap", value: "\(linuxCountWithoutHistory) guests",
-                reason: "Linux guests take no macOS seat, but with no history there is no sign how many Linux jobs arrive, so the count stops here. History replaces it."
+                reason: "Linux guests take no macOS seat, but with no history there is no sign how many Linux jobs arrive, so the count stops here. History "
+                    + "replaces it."
             ),
             Reasoned(
                 name: "devSystem", value: "Linux",
