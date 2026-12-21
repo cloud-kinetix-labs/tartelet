@@ -41,11 +41,11 @@ extension ControlService {
         case let .failure(refusal):
             return refusal.data
         }
-        return await withLocalImages { images in
+        return await withLocalImages { images, staleReferences in
             let machines = layoutMachines(images)
             return invocation.command.words == ["layout", "plan"]
-                ? json(VMLayout.plan(machines, host: host, needs: needs))
-                : json(VMLayout.check(machines, host: host, needs: needs))
+                ? json(VMLayout.plan(machines, host: host, needs: needs, staleReferences: staleReferences))
+                : json(VMLayout.check(machines, host: host, needs: needs, staleReferences: staleReferences))
         }
     }
 

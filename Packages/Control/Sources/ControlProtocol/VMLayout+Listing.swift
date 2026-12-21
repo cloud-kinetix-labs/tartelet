@@ -1,6 +1,20 @@
 import Foundation
 
 public extension VMLayout {
+    struct StaleReference: Encodable, Equatable, Sendable {
+        public let name: String
+        public let library: String
+        public let fix: String
+
+        public init(name: String, library: String) {
+            self.name = name
+            self.library = library
+            let plain = name.allSatisfy { $0.isLetter || $0.isNumber || "-_.".contains($0) }
+            let argument = plain ? name : "'" + name.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            fix = "tartelet vm remove \(argument)"
+        }
+    }
+
     /// One row of `status`, `capacity` and `slots`: the host first, then each VM, each saying where it runs.
     struct Listed: Encodable, Equatable, Sendable {
         public var `where`: String

@@ -181,12 +181,18 @@ extension ControlSchemas {
         required: ["name", "spec"]
     )
 
+    static let staleReferences = ControlJSONSchema.array(
+        .object(["name": .string(), "library": .string(), "fix": .string()], required: ["name", "library", "fix"]),
+        description: "Saved VMs omitted because their Tart library is unavailable. The suggested command forgets the reference and keeps the VM files."
+    )
+
     static let imagesList = ControlJSONSchema.object(
         [
             "selectedLibrary": .string(),
-            "machines": .array(image)
+            "machines": .array(image),
+            "staleReferences": staleReferences
         ],
-        required: ["selectedLibrary", "machines"]
+        required: ["selectedLibrary", "machines", "staleReferences"]
     )
 
     static let image = ControlJSONSchema.object(

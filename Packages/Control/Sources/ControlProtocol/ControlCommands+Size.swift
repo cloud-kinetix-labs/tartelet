@@ -40,7 +40,8 @@ public extension ControlCommands {
                 + "budget:{vcpus, memoryGiB, memoryCeilingGiB, fixedVCPUs, fixedMemoryGiB, hostVCPUs, hostMemoryGiB}, shortfall?:{resource:memory|cpu, unit, needed, available, toFree, stop:[{name, amount}], why}, hostStages?:{as layout check host}, roles:[{where:vm, role, system, count, vcpus, memoryGiB, "
                 + "existing, note?}], seats:{limit, ciNight, ciDay, devSystem}, presets:[{name, pool, vms, when}], pools:[{where:vm, pool, count, "
                 + "currentCount, maximum, template?, vcpus, memoryGiB, basis}], autotune:{macOSCount?, linuxCount?, vcpus, memoryGiB}, "
-                + "defaults:[{name, value, reason}], figures:[{name, value}], commands:[{command, why}], next:[{command, why}], notes}",
+                + "defaults:[{name, value, reason}], figures:[{name, value}], commands:[{command, why}], next:[{command, why}], notes, "
+                + "staleReferences:[{name, library, fix}]}",
             errors: LayoutErrors.reads
         )
     ]

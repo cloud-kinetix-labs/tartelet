@@ -35,6 +35,15 @@ final class VMLayoutPlanTests: XCTestCase {
         XCTAssertFalse(plan.macOS.overLimit)
     }
 
+    func testUnavailableVMNamesStayReservedWithoutFillingRolesOrSeats() {
+        let stale = [VMLayout.StaleReference(name: "dev-mac-01", library: "/Volumes/Lab")]
+        let plan = VMLayout.plan([], staleReferences: stale)
+        XCTAssertEqual(plan.create.map(\.name), ["dev-mac-02", "ci-mac-01"])
+        XCTAssertEqual(plan.macOS.seats, 2)
+        let report = VMLayout.check([machine("desk", .darwin, .manualVM)], staleReferences: stale)
+        XCTAssertEqual(report.nonConforming.first?.suggestion, "dev-mac-02")
+    }
+
     func testPlanPutsANewVMOnLinuxWhenMacOSSeatsAreFull() {
         let layout = [machine("agt-mac-01", .darwin, .manualVM), machine("agt-mac-02", .darwin, .manualVM)]
         let plan = VMLayout.plan(layout)

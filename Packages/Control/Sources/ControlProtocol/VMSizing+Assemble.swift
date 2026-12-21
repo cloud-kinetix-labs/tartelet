@@ -31,7 +31,7 @@ extension VMSizing.Planner {
             dryRun: false, basis: demands.contains { $0.basis == "history" } ? "history" : "defaults", targetQueueP90Seconds: target,
             host: reading, budget: budget, shortfall: shortfall, hostStages: input.options.hostNeeds, roles: roles, seats: seats, presets: presets,
             pools: [poolPlan(mac, .mac), poolPlan(linux, .lnx)], autotune: limits, defaults: ledger.defaults, figures: ledger.figures,
-            commands: commands, next: VMSizing.nextSteps, notes: ledger.notes
+            commands: commands, next: VMSizing.nextSteps, notes: ledger.notes, staleReferences: input.staleReferences
         )
     }
 
@@ -65,6 +65,7 @@ extension VMSizing.Planner {
             return manual.name
         }
         var taken = Set(input.machines.map(\.name) + input.guests.map(\.name) + existing)
+        taken.formUnion(input.staleReferences.map(\.name))
         return VMLayout.nextName(role: .dev, system: .mac, taken: &taken)
     }
 

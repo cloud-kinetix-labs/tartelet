@@ -54,6 +54,7 @@ public extension VMLayout {
     }
 
     struct Report: Encodable, Equatable, Sendable {
+        public var staleReferences: [StaleReference]
         public var convention: String
         public var follows: Bool
         public var places: [Place]
@@ -79,6 +80,7 @@ public extension VMLayout {
     }
 
     struct Plan: Encodable, Equatable, Sendable {
+        public var staleReferences: [StaleReference]
         public var dryRun: Bool
         public var nothingToDo: Bool
         public var places: [Place]
@@ -91,10 +93,12 @@ public extension VMLayout {
     }
 
     /// This Mac's machines against the convention. A runner clone is a per-job copy and is never judged.
-    static func check(_ machines: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil) -> Report {
+    static func check(
+        _ machines: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil, staleReferences: [StaleReference] = []
+    ) -> Report {
         let machines = distinct(machines)
         let judged = machines.filter { $0.use != .runnerClone }.sorted { $0.name < $1.name }
-        var taken = Set(machines.map(\.name))
+        var taken = Set(machines.map(\.name)).union(staleReferences.map(\.name))
         var conforming: [String] = []
         var nonConforming: [Unconforming] = []
         var places: [Place] = host.map { [hostPlace($0)] } ?? []
@@ -132,7 +136,7 @@ public extension VMLayout {
         let seats = macOSSeats(judged)
         let missing = missingRoles(in: judged)
         return Report(
-            convention: pattern,
+            staleReferences: staleReferences, convention: pattern,
             follows: nonConforming.isEmpty && missing.isEmpty && !seats.overLimit && problems.isEmpty,
             places: places, conforming: conforming, nonConforming: nonConforming, missing: missing, problems: problems,
             macOS: seats, host: needs
@@ -141,9 +145,11 @@ public extension VMLayout {
 
     /// The rows and new VMs that would reach the minimal layout. It describes steps and changes nothing. A machine keeps its
     /// own name: a row takes the conventional name and points at the machine with `--guest-name`.
-    static func plan(_ machines: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil) -> Plan {
+    static func plan(
+        _ machines: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil, staleReferences: [StaleReference] = []
+    ) -> Plan {
         let machines = distinct(machines)
-        let report = check(machines, host: host, needs: needs)
+        let report = check(machines, host: host, needs: needs, staleReferences: staleReferences)
         var rows: [Row] = []
         for entry in report.nonConforming {
             if let suggestion = entry.suggestion, let role = entry.role, let machine = machines.first(where: { $0.name == entry.name }) {
@@ -160,7 +166,7 @@ public extension VMLayout {
             named.use = .manualVM
             projected[index] = named
         }
-        var taken = Set(machines.map(\.name)).union(rows.map(\.row))
+        var taken = Set(machines.map(\.name)).union(rows.map(\.row)).union(staleReferences.map(\.name))
         var creations: [Creation] = []
         for role in [Role.dev, Role.ci] where missingRoles(in: projected).contains(role.rawValue) {
             let system: System = macOSSeats(projected).seats < macOSGuestLimit ? .mac : .lnx
@@ -171,7 +177,8 @@ public extension VMLayout {
         let seats = macOSSeats(projected)
         let notes = planNotes(machines: machines, projected: projected, seats: seats, report: report)
         return Plan(
-            dryRun: true, nothingToDo: rows.isEmpty && creations.isEmpty && notes.isEmpty && report.problems.isEmpty,
+            staleReferences: staleReferences, dryRun: true,
+            nothingToDo: rows.isEmpty && creations.isEmpty && notes.isEmpty && report.problems.isEmpty,
             places: report.places, rows: rows, create: creations, problems: report.problems, macOS: seats, notes: notes, host: needs
         )
     }

@@ -814,16 +814,16 @@ private extension ControlService {
 
     /// `images list`: local Tart machines Tartelet can already see. Discovery is left to `vm list`.
     func imagesList() async -> Data {
-        await withLocalImages { images in
+        await withLocalImages { images, staleReferences in
             reply(ImagesProjection(
                 selectedLibrary: ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library,
-                images: images, host: HostIdentity.current(), isProtected: { manualMachines.isProtected($0) }
-            ))
+                images: images, staleReferences: staleReferences, host: HostIdentity.current()
+            ) { manualMachines.isProtected($0) })
         }
     }
 
     /// Reads the local images as `images list` does and answers with `answer`, or with the read's own refusal.
-    internal func withLocalImages(_ answer: ([LocalImage]) async -> Data) async -> Data {
+    internal func withLocalImages(_ answer: ([LocalImage], [VMLayout.StaleReference]) async -> Data) async -> Data {
         let templates = Set(RunnerPool.allCases.compactMap { settingsStore[pool: $0, \.virtualMachine].templateName })
         let roles: [ManualMachineID]
         do {
@@ -834,7 +834,9 @@ private extension ControlService {
             return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
         }
         do {
-            return await answer(try await manualMachines.localImages(templates: templates, roles: roles))
+            let inventory = try await manualMachines.imageInventory(templates: templates, roles: roles)
+            let stale = inventory.staleReferences.map { VMLayout.StaleReference(name: $0.name, library: $0.library) }
+            return await answer(inventory.images, stale)
         } catch ManualMachineError.tartMissing {
             return ControlJSON.failure(.refused, code: "tartMissing", message: "Tart could not be found", app: app)
         } catch let ManualMachineError.libraryUnavailable(library) {

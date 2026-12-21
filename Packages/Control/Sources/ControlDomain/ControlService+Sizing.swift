@@ -13,7 +13,7 @@ extension ControlService {
         case let .failure(refusal):
             return refusal.data
         }
-        return await withLocalImages { images in
+        return await withLocalImages { images, staleReferences in
             var templates: [RunnerPool: String] = [:]
             for pool in RunnerPool.allCases {
                 templates[pool] = settingsStore[pool: pool, \.virtualMachine].templateName
@@ -29,10 +29,11 @@ extension ControlService {
                 targetQueueP90Seconds: invocation.counts["--target-queue-p90"], devShare: ControlCommands.devShare(invocation),
                 hostNeeds: needs
             )
-            let input = SizingInput.make(
+            var input = SizingInput.make(
                 reading: reading, machines: layoutMachines(images), pools: SizingInput.Pools(counts: counts, maximums: maximumCounts, templates: templates),
                 history: SizingHistory.make(analyticsCommands().currentSnapshot(), now: now()), options: options
             )
+            input.staleReferences = staleReferences
             var proposal = VMSizing.recommend(input)
             proposal.dryRun = invocation.switches.contains("--dry-run")
             return ControlJSON.line(ControlReply(app: app, result: proposal))

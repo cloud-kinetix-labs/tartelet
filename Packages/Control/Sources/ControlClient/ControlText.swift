@@ -10,15 +10,19 @@ enum ControlText {
               envelope["ok"] as? Bool == true, let result = envelope["result"] as? Object else {
             return nil
         }
+        let warnings = objects(result["staleReferences"]).map { reference in
+            "Stale reference \(string(reference["name"])) — Tart library \(string(reference["library"])) is unavailable. "
+                + "To forget it, run \(string(reference["fix"]))\n"
+        }.joined()
         switch words {
         case ["images", "list"]:
-            return images(result)
+            return images(result) + warnings
         case ["layout", "check"]:
-            return layout(result, plan: false)
+            return layout(result, plan: false) + warnings
         case ["layout", "plan"]:
-            return layout(result, plan: true)
+            return layout(result, plan: true) + warnings
         case ["layout", "size"]:
-            return size(result)
+            return size(result) + warnings
         case ["capacity"], ["status"], ["slots"]:
             return places(result, words: words)
         default:

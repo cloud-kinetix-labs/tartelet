@@ -327,9 +327,14 @@ struct ImagesProjection: Encodable {
 
     var selectedLibrary: String
     var machines: [Machine]
+    var staleReferences: [VMLayout.StaleReference]
 
-    init(selectedLibrary: String, images: [LocalImage], host: VMLayout.HostPlace, isProtected: (String) -> Bool) {
+    init(
+        selectedLibrary: String, images: [LocalImage], staleReferences: [VMLayout.StaleReference],
+        host: VMLayout.HostPlace, isProtected: (String) -> Bool
+    ) {
         self.selectedLibrary = selectedLibrary
+        self.staleReferences = staleReferences
         let hostRow = Machine(
             where: "host", name: host.name, library: nil, system: "darwin", cpus: host.cpus, memoryBytes: host.memoryBytes,
             state: "running", protected: false, use: "host"
