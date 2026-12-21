@@ -472,20 +472,23 @@ extension VMSizing.Planner {
         if floorOf.isEmpty {
             floorOf = ["the VMs proposed"]
         }
-        let why = "\(memoryShort ? "Memory" : "CPU") is the limit: \(held), and \(floorOf.joined(separator: ", ")) need "
+        let subject = floorOf.count > 1 ? floorOf.dropLast().joined(separator: ", ") + " and " + floorOf[floorOf.count - 1] : floorOf[0]
+        let verb = floorOf.count > 1 || floorOf[0] == "the VMs proposed" ? "need" : "needs"
+        let why = "\(memoryShort ? "Memory" : "CPU") is the limit: \(held), and \(subject) \(verb) "
             + "\(needed) \(unit). No VM is proposed below a floor. Free at least \(toFree) \(unit), then size again.\(example)"
         return VMSizing.Shortfall(resource: resource, unit: unit, needed: needed, available: available, toFree: toFree, stop: stop, why: why)
     }
 
     /// The smallest single running guest that frees enough, else the largest ones until they do. A protected, run or qa VM is never one.
     private func candidates(toFree: Int, memory: Bool) -> [VMSizing.Candidate] {
-        let protected = Set(input.machines.filter(\.isProtected).flatMap { [$0.name, $0.guestName ?? $0.name] })
-        // Only a guest the proposal leaves alone frees anything when stopped, and never a protected VM, a run VM someone relies on
-        // or a qa VM an agent may hold.
-        let stoppable = input.guests.filter { guest in
-            let role = machine(of: guest).flatMap { VMLayout.effectiveRole($0)?.role }
-            return isFixed(guest) && !guest.isProtected && !protected.contains(guest.name) && role != .run && role != .qa
-        }
+        // "Stopping <name>" is only a name, so a guest that shares the name of a protected VM, a run VM someone relies on or a qa VM
+        // an agent may hold is never offered, whichever library it is in and whether or not that VM runs.
+        let kept = Set(input.machines.filter { machine in
+            let role = VMLayout.effectiveRole(machine)?.role
+            return machine.isProtected || role == .run || role == .qa
+        }.flatMap { [$0.name, $0.guestName ?? $0.name] })
+        // Only a guest the proposal leaves alone frees anything when stopped.
+        let stoppable = input.guests.filter { isFixed($0) && !$0.isProtected && !kept.contains($0.name) }
         let sized = stoppable.map { guest in
             VMSizing.Candidate(name: guest.name, amount: memory ? guest.size.memoryGiB : guest.size.vcpus)
         }.sorted { $0.amount < $1.amount }
