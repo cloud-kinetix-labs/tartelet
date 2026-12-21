@@ -132,15 +132,78 @@ final class VMLayoutRolesTests: XCTestCase {
         let run = try XCTUnwrap(plan.rows.first { $0.machine == "svc1" })
         XCTAssertEqual(run.row, "run-lnx-01")
         XCTAssertEqual(run.steps, [
-            "tartelet vm add run-lnx-01 --launcher --guest-name Svc --start <START> --stop <STOP> --status <STATUS>",
-            "tartelet vm protect svc1 off",
-            "tartelet vm remove svc1",
+            "tartelet vm add run-lnx-01 --launcher --guest-name Svc --os linux --start <START> --stop <STOP> --status <STATUS>",
             "tartelet vm protect run-lnx-01 on"
-        ])
+        ], "a protected VM is never unprotected or removed by a plan")
+        XCTAssertEqual(run.byHand.count, 1)
+        XCTAssertTrue(run.byHand[0].contains("stays protected") && run.byHand[0].contains("the plan never does either"), "\(run.byHand)")
         let tart = try XCTUnwrap(plan.rows.first { $0.machine == "box-linux-ci" })
         XCTAssertEqual(tart.row, "ci-lnx-01")
         XCTAssertTrue(try XCTUnwrap(tart.steps.first).contains("--guest-name box-linux-ci"))
         XCTAssertFalse(plan.rows.contains { $0.machine == "box-macos-ci" }, "a pool template is named by a saved setting")
+    }
+
+    func testNoPlanStepEverUnprotectsOrRemovesAProtectedVM() {
+        let layout = [
+            VMLayout.Machine(name: "svc1", guest: .other, use: .manualVM, isProtected: true, isLauncher: true, guestName: "Svc One"),
+            VMLayout.Machine(name: "svc2", guest: .other, use: .slotsRole, isProtected: true, isLauncher: true),
+            VMLayout.Machine(name: "svc-box", guest: .linux, use: .manualVM, isProtected: true)
+        ]
+        let plan = VMLayout.plan(layout)
+        XCTAssertFalse(plan.rows.isEmpty)
+        for row in plan.rows {
+            XCTAssertFalse(row.steps.contains { $0.contains(" off") || $0.contains("vm remove") }, "\(row)")
+            XCTAssertTrue(row.steps.contains("tartelet vm protect \(row.row) on"), "\(row)")
+        }
+        let slotted = plan.rows.first { $0.machine == "svc2" }
+        XCTAssertFalse(slotted?.steps.contains { $0.contains("slots role") } == true, "the role moves by hand: \(String(describing: slotted))")
+        XCTAssertTrue(slotted?.byHand.contains { $0.contains("slots role remove svc2") } == true)
+    }
+
+    func testALauncherGuestNameIsTheRunningGuestsOrAPlaceholderNeverAGuess() throws {
+        let unknown = VMLayout.plan([VMLayout.Machine(name: "svc1", guest: .other, use: .manualVM, isProtected: true, isLauncher: true)])
+        let row = try XCTUnwrap(unknown.rows.first)
+        XCTAssertTrue(row.steps[0].contains("--guest-name <GUEST NAME>"), row.steps[0])
+        XCTAssertTrue(row.byHand.first?.contains("Name the guest") == true, "\(row.byHand)")
+        XCTAssertTrue(unknown.notes.contains { $0.contains("<START>") && $0.contains("VM tool") })
+        let tart = VMLayout.plan([VMLayout.Machine(name: "lab", guest: .linux, use: .manualVM)])
+        XCTAssertTrue(tart.rows[0].steps[0].contains("--guest-name lab --os linux"), "a Tart machine is its own guest name")
+    }
+
+    func testAWrongSystemPoolTemplateIsAProblemEvenWithAConformingName() throws {
+        let layout = [
+            VMLayout.Machine(name: "ci-mac-01", guest: .darwin, use: .poolTemplate, pool: .linux),
+            VMLayout.Machine(name: "ci-lnx-01", guest: .linux, use: .manualVM)
+        ]
+        let problem = try XCTUnwrap(VMLayout.check(layout).problems.first { $0.machine == "ci-mac-01" })
+        XCTAssertTrue(problem.problem.contains("wrong system"), problem.problem)
+        XCTAssertEqual(problem.fix, "tartelet settings set linux.template ci-lnx-01")
+    }
+
+    func testANameForTheWrongSystemIsAProblem() throws {
+        let report = VMLayout.check([VMLayout.Machine(name: "dev-mac-01", guest: .linux, use: .manualVM)])
+        XCTAssertTrue(report.problems.contains { $0.machine == "dev-mac-01" && $0.problem.contains("Named for mac") })
+    }
+
+    func testAManagedMachineIsNeverShadowedByASameNamedGuestInAnotherLibrary() {
+        let layout = [
+            VMLayout.Machine(name: "box", guest: .darwin, use: .manualVM, isRunning: true, isManaged: false),
+            VMLayout.Machine(name: "box", guest: .darwin, use: .manualVM, isRunning: true),
+            VMLayout.Machine(name: "ci-mac-01", guest: .darwin, use: .poolTemplate)
+        ]
+        let report = VMLayout.check(layout)
+        XCTAssertEqual(report.places.first { $0.name == "box" }?.status, "row", "the managed one is judged, not the scratch copy")
+        XCTAssertEqual(report.macOS.seats, 3, "both running macOS guests and the template count before names are de-duplicated")
+        XCTAssertTrue(report.macOS.overLimit)
+        XCTAssertEqual(VMLayout.plan(layout).macOS.seats, 3)
+    }
+
+    func testTwoLaunchersOfUndeclaredOSStillTriggerTheOneDevVMNote() {
+        let layout = [
+            VMLayout.Machine(name: "desk1", guest: .other, use: .manualVM, isLauncher: true),
+            VMLayout.Machine(name: "desk2", guest: .other, use: .manualVM, isLauncher: true)
+        ]
+        XCTAssertTrue(VMLayout.plan(layout).notes.contains { $0.contains("one dev VM") }, "\(VMLayout.plan(layout).notes)")
     }
 
     func testAQAVMHoldsASeatOnlyWhileItRuns() {

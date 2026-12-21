@@ -39,7 +39,7 @@ Neither is a missing role: `layout check` never reports a Mac for lacking one. I
 
 Work runs in one of two places. A VM is a guest of one of the roles above. The **host** is the Mac itself, bare metal with no VM between the job and the hardware. Some stages cannot run in a guest, and the layout says which.
 
-Every listing that names where work runs shows the host as its own row beside the VMs, with a `where` field that says `host` or `vm`, in the JSON and in the table: `images list`, `status`, `capacity`, `slots`, `layout check` and `layout plan`. Run on a terminal, those commands print a table; a pipe gets JSON. `--json` keeps the JSON on a terminal and `--text` prints the table to a pipe.
+Every listing that names where work runs shows the host as its own row beside the VMs, with a `where` field that says `host` or `vm`, in the JSON and in the table: `images list`, `status`, `capacity`, `slots`, `layout check` and `layout plan`. In `images list` the host row is in `places`; `machines` stays the local machines only. Run on a terminal, those commands print a table; a pipe gets JSON. `--json` keeps the JSON on a terminal and `--text` prints the table to a pipe.
 
 ```
 $ tartelet images list --text
@@ -58,13 +58,13 @@ tartelet layout check --needs hypervisor,keychain
 tartelet layout check --project ~/code/my-app
 ```
 
-`--needs` takes a comma-separated list of traits. `--project` reads the traits from a folder: entitlements, `Info.plist` usage strings, framework imports and the tools a release script runs. Both can be given; `host.evidence` lists the first file that showed each trait. A flag and a folder, rather than a committed file, because the traits are facts about the project's code that a file would only repeat, and `--needs` covers whatever the folder does not show.
+`--needs` takes a comma-separated list of traits. `--project` reads the traits from a folder: entitlements, `Info.plist` usage strings, framework imports and the tools a release script runs. Both can be given; `host.evidence` lists the first file that showed each trait, and `host.notes` says what could not be read (a folder that cannot be listed, a stop at 6,000 files), since a trait only that would show is then missing. A folder that cannot be listed at all is refused with `projectUnreadable`, never read as a project with no traits. A read-only caller may use `--needs` but not `--project`. A flag and a folder, rather than a committed file, because the traits are facts about the project's code that a file would only repeat, and `--needs` covers whatever the folder does not show.
 
 | Trait | Stage on the host | Why (measured on an Apple M4 Max, macOS 27) |
 |---|---|---|
 | `hypervisor` | `e2e` | Hypervisor.framework answers on the host, but `hv_vm_create` fails in a macOS guest (`kern.hv_support` is 0) even with the entitlement, and a Linux guest has no `/dev/kvm`. A guest cannot run guests. Build, unit tests and CI can still run in a VM |
 | `usb` | `e2e` | A guest sees only virtual USB devices, and Tart's only USB flag is `--no-usb-accessories`, so a test against an iPhone runs on the host |
-| `keychain` | `release` | The host held 6 valid code-signing identities and a macOS guest held 0, so signing and notarizing run on the host |
+| `keychain` | `release` | The host held 6 valid code-signing identities and a macOS guest held 0, so signing and notarizing run on the host. `--project` reads a declared signing team (`DEVELOPMENT_TEAM`, `notarytool`, a Developer ID) as this trait; an ad hoc build (`CODE_SIGN_IDENTITY=-` with no team) needs no keychain |
 | `gpu` | `e2e` | A guest has a paravirtual GPU: a compute-bound Metal run was within 4% of the host and a bandwidth-bound one 20-35% slower, with an 8 GiB buffer cap. A speed or local-model test runs on the host |
 | `system-extension` | `e2e` | A guest has its own, empty list of system extensions, and a clone forgets an approval |
 | `privacy` | `e2e` | Full Disk Access and Accessibility are granted per machine: the host and a guest keep separate TCC databases, so a grant on the host does not carry over |
@@ -72,7 +72,7 @@ tartelet layout check --project ~/code/my-app
 
 A stage no trait names runs in a VM. When any stage runs on the host, `host.reserve` says how much CPU and memory the Mac keeps free for it, never more than half: a share for the stage itself, two guests of 4 CPUs and 8 GiB when it starts guests of its own, and room for a local model when the GPU matters.
 
-Tartelet itself is the example: its build, unit tests and CI run in a VM, and its final end-to-end test, which starts real guests, runs on the host.
+Tartelet itself is the example: its build, unit tests and CI run in a VM (CI builds ad hoc), its end-to-end test, which starts real guests, runs on the host, and so does its release, which is signed with the team certificate held in the host's keychain.
 
 ## macOS seats
 
@@ -151,19 +151,20 @@ It reads the machines `images list` reads, adds nothing to the manual VM list, a
   "places": ["...as layout check"],
   "rows": [
     {"machine": "ci-mac", "row": "ci-mac-01", "role": "ci", "steps": [
-      "tartelet vm add ci-mac-01 --launcher --guest-name ci-mac --start <START> --stop <STOP> --status <STATUS>",
+      "tartelet vm add ci-mac-01 --launcher --guest-name ci-mac --os macos --start <START> --stop <STOP> --status <STATUS>",
       "tartelet slots role remove ci-mac",
       "tartelet slots role add ci-mac-01"
-    ]}
+    ], "byHand": []}
   ],
   "create": [{"name": "dev-mac-01", "role": "dev", "system": "mac"}],
   "problems": [],
-  "macOS": {"seats": 2, "limit": 2, "overLimit": false, "holders": ["ci-mac", "dev-mac-01"]},
-  "notes": ["No name is suggested for qa-1: its system is not known, or nothing uses it and its name says nothing about a role. Rename it by hand if it should follow the convention."]
+  "macOS": {"seats": 2, "limit": 2, "overLimit": false, "holders": ["ci-mac-01", "dev-mac-01"]},
+  "notes": ["No name is suggested for qa-1: its system is not known, or nothing uses it and its name says nothing about a role. Add a row with `--guest-name` for it (and `--os` for a launcher VM) if it should follow the convention.", "<START>, <STOP> and <STATUS> are the commands your VM tool provides to start, stop and read the status of that VM. `tartelet vm launcher NAME` shows what a launcher VM already has saved."]
 }
 ```
 
-- `rows` are steps for you to take: add the row that points at the machine, and move its protection and slot role to it. `<START>`, `<STOP>` and `<STATUS>` are the commands that start, stop and read that machine; `tartelet vm launcher NAME` shows a launcher VM's own.
+- `rows` are steps for you to take: add the row that points at the machine (with its `--os`), and move its slot role to it. `<START>`, `<STOP>` and `<STATUS>` are the commands your VM tool provides to start, stop and read that VM; `tartelet vm launcher NAME` shows a launcher VM's own. `--guest-name` is the guest the VM really runs, read from the running process; when Tartelet cannot match one it writes `<GUEST NAME>` and says so in `byHand`.
+- **A plan never unprotects or removes a protected VM.** For a protected machine the row is added and protected beside it, a slot role it holds moves by hand, and `byHand` says how to retire the old row once you choose to: `vm protect NAME off`, then `vm remove NAME`. `byHand` is what only a person decides.
 - `create` lists the dev VM or ci template the Mac would still lack after the rows, on macOS while a seat is free and on Linux after.
 - `notes` flag a layout with several dev VMs or several ci templates for one system, a macOS count over the limit, a launcher VM whose OS nobody declared, a guest in a library Tartelet does not manage, and a VM left without a suggested name.
 - `macOS` is the count after the plan. `nothingToDo` is true when there are no rows, no new VMs, no problems and no notes.

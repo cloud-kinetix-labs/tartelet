@@ -32,34 +32,60 @@ extension ControlService {
     }
 
     /// `layout check` and `layout plan`: the same machines `images list` reads, judged against the VM layout convention.
-    func layoutReply(_ invocation: ControlInvocation) async -> Data {
+    func layoutReply(_ invocation: ControlInvocation, readOnly: Bool = false) async -> Data {
         let host = HostIdentity.current()
-        var traits = ControlCommands.needsTraits(invocation) ?? []
-        var evidence: [String] = []
-        var asked = invocation.strings["--needs"] != nil
-        if let project = invocation.strings["--project"]?.first {
-            do {
-                let reading = try ProjectTraits.read(at: project)
-                traits.formUnion(reading.traits)
-                evidence = reading.evidence
-                asked = true
-            } catch {
-                return ControlJSON.failure(
-                    .refused, code: "projectUnreadable", message: "\(project) is not a folder Tartelet can read.", app: app
-                )
-            }
+        let needs: VMLayout.HostNeeds?
+        switch hostNeeds(invocation, host: host, readOnly: readOnly) {
+        case let .success(found):
+            needs = found
+        case let .failure(refusal):
+            return refusal.data
         }
-        let needs = asked ? VMLayout.needs(traits: traits, evidence: evidence, host: host) : nil
+        let own = await manualMachines.ownGuestNames()
         return await withLocalImages { images in
-            let machines = layoutMachines(images)
+            let machines = layoutMachines(images, ownGuests: own)
             return invocation.command.words == ["layout", "plan"]
                 ? json(VMLayout.plan(machines, host: host, needs: needs))
                 : json(VMLayout.check(machines, host: host, needs: needs))
         }
     }
 
-    /// The machines `images list` reads, with what the layout also needs: protection, the pool a template serves, the library.
-    func layoutMachines(_ images: [LocalImage]) -> [VMLayout.Machine] {
+    struct Refusal: Error {
+        var data: Data
+    }
+
+    /// The stages that need the host, from `--needs` and `--project`; nil when neither was given. A read-only caller may name
+    /// traits but not a folder: reading one would show it the owner's files.
+    func hostNeeds(_ invocation: ControlInvocation, host: VMLayout.HostPlace, readOnly: Bool) -> Result<VMLayout.HostNeeds?, Refusal> {
+        var traits = ControlCommands.needsTraits(invocation) ?? []
+        var evidence: [String] = []
+        var notes: [String] = []
+        var asked = invocation.strings["--needs"] != nil
+        if let project = invocation.strings["--project"]?.first {
+            if readOnly {
+                return .failure(Refusal(data: ControlJSON.failure(
+                    .forbidden, code: "readOnly",
+                    message: "A read-only caller may not use --project, which reads a folder as the app's owner. Use --needs.", app: app
+                )))
+            }
+            do {
+                let reading = try ProjectTraits.read(at: project)
+                traits.formUnion(reading.traits)
+                evidence = reading.evidence
+                notes = reading.notes
+                asked = true
+            } catch {
+                return .failure(Refusal(data: ControlJSON.failure(
+                    .refused, code: "projectUnreadable", message: "\(project) is not a folder Tartelet can read.", app: app
+                )))
+            }
+        }
+        return .success(asked ? VMLayout.needs(traits: traits, evidence: evidence, notes: notes, host: host) : nil)
+    }
+
+    /// The machines `images list` reads, with what the layout also needs: protection, the pool a template serves, the library,
+    /// and the guest a launcher VM really runs.
+    func layoutMachines(_ images: [LocalImage], ownGuests: [String: String] = [:]) -> [VMLayout.Machine] {
         let selected = ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library
         var pools: [String: VMLayout.Pool] = [:]
         for pool in RunnerPool.allCases {
@@ -70,7 +96,7 @@ extension ControlService {
         return images.map { image in
             VMLayout.Machine(
                 image, selectedLibrary: selected, isProtected: manualMachines.isProtected(image.name),
-                pool: pools[image.name], guestName: manualMachines.launcherNamed(image.name)?.tartGuestName
+                pool: pools[image.name], guestName: ownGuests[image.name]
             )
         }
     }

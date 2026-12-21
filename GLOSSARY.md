@@ -417,8 +417,8 @@ _Not to be confused with_: **Cloud macOS**. This repository does not name a host
 | **Allocation** | A history-based suggestion of pool counts | A capacity **Reservation** |
 | **Drain** | A **Runner Pool** finishing jobs with no replacement | `slots drain`, unless that command is named |
 | **Shut Down** | Asking a **Manual VM** to stop, never killing it | Draining a runner pool |
-| **Role** | A VM tagged so a **Plan** can give it a **Seat** | A **Layout role** (`dev`, `ci`, `agt`) |
-| **Layout role** | The `dev`, `ci` or `agt` in a VM's name | A slots **Role** |
+| **Role** | A VM tagged so a **Plan** can give it a **Seat** | A **Layout role** (`dev`, `ci`, `agt`, `run`, `qa`) |
+| **Layout role** | The `dev`, `ci`, `agt`, `run` or `qa` in a VM's name | A slots **Role** |
 | **Launcher VM** | A VM driven by saved shell commands | Tart itself |
 | **Guest** | A running VM | A stopped template or a manual-VM reference |
 | **Cloud macOS** | A Mac VM that cannot run Tart guests | The `xcode-27` image name |

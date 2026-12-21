@@ -215,7 +215,7 @@ public final class ControlService<Store: SettingsStore> {
         case ["images", "list"]:
             return await imagesList()
         case ["layout", "check"], ["layout", "plan"]:
-            return await layoutReply(invocation)
+            return await layoutReply(invocation, readOnly: request.readOnly)
         case ["vm", "list"]:
             await manualMachines.refresh()
             return reply(ManualMachinesProjection(manualMachines))

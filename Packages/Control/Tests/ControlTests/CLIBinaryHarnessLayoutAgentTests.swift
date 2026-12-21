@@ -51,7 +51,9 @@ final class CLIBinaryHarnessLayoutAgentTests: LayoutHarnessTestCase {
         XCTAssertFalse(hint.contains("`dev-mac-01`"), hint)
 
         let copied = try await run(harness, ["vm", "copy", "base", "--as", "scratch-dev"])
-        XCTAssertFalse((copied.result["hints"] as? [String])?.first?.contains("`dev-mac-01`") == true, copied.stdoutText)
+        let copyHint = try XCTUnwrap((copied.result["hints"] as? [String])?.first, "a source that is not on the manual list still has a system: \(copied.stdoutText)")
+        XCTAssertTrue(copyHint.contains("`dev-mac-02`"), copyHint)
+        XCTAssertFalse(copyHint.contains("`dev-mac-01`"), copyHint)
 
         let tagged = try await run(harness, ["slots", "role", "add", "ci-mac"])
         let roleHint = try XCTUnwrap((tagged.result["hints"] as? [String])?.first)

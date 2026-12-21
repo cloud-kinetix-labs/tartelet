@@ -47,6 +47,8 @@ public extension VMLayout {
         public var traits: [String]
         /// Where each trait was found, when it was read from a project.
         public var evidence: [String]
+        /// What could not be read from the project, so the stages may be missing a trait. Empty when nothing was left out.
+        public var notes: [String]
         public var stages: [StageVerdict]
         /// What the Mac keeps free for the stages that run on it; absent when no stage needs the host.
         public var reserve: Reserve?
@@ -77,7 +79,7 @@ public extension VMLayout {
     ]
 
     /// Where each stage of a project with these traits runs, and what the Mac keeps free for the ones that run on it.
-    static func needs(traits: Set<Trait>, evidence: [String] = [], host: HostPlace? = nil) -> HostNeeds {
+    static func needs(traits: Set<Trait>, evidence: [String] = [], notes: [String] = [], host: HostPlace? = nil) -> HostNeeds {
         let ordered = Trait.allCases.filter(traits.contains)
         let stages = Stage.allCases.map { stage -> StageVerdict in
             let hits = rules.filter { $0.stage == stage && traits.contains($0.trait) }
@@ -93,7 +95,7 @@ public extension VMLayout {
         }
         let onHost = stages.contains { $0.runsOn == "host" }
         return HostNeeds(
-            traits: ordered.map(\.rawValue), evidence: evidence, stages: stages,
+            traits: ordered.map(\.rawValue), evidence: evidence, notes: notes, stages: stages,
             reserve: onHost ? reserve(for: traits, host: host) : nil
         )
     }

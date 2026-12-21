@@ -69,7 +69,10 @@ public extension VMLayout {
         public var machine: String
         public var row: String
         public var role: String
+        /// Commands that add the row and carry the machine's protection and slot role to it. None unprotects or removes a protected VM.
         public var steps: [String]
+        /// What a person has to do or decide: the plan never does it, such as unprotecting and removing the old row of a protected VM.
+        public var byHand: [String]
     }
 
     struct Creation: Encodable, Equatable, Sendable {
@@ -91,8 +94,8 @@ public extension VMLayout {
     }
 
     /// This Mac's machines against the convention. A runner clone is a per-job copy and is never judged.
-    static func check(_ machines: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil) -> Report {
-        let machines = distinct(machines)
+    static func check(_ everything: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil) -> Report {
+        let (machines, dropped) = distinct(everything)
         let judged = machines.filter { $0.use != .runnerClone }.sorted { $0.name < $1.name }
         var taken = Set(machines.map(\.name))
         var conforming: [String] = []
@@ -129,7 +132,7 @@ public extension VMLayout {
             places.append(vmPlace(machine, status: status, suggestion: suggestion))
         }
         let problems = problems(judged)
-        let seats = macOSSeats(judged)
+        let seats = macOSSeats(judged + dropped.filter { $0.use != .runnerClone })
         let missing = missingRoles(in: judged)
         return Report(
             convention: pattern,
@@ -141,13 +144,15 @@ public extension VMLayout {
 
     /// The rows and new VMs that would reach the minimal layout. It describes steps and changes nothing. A machine keeps its
     /// own name: a row takes the conventional name and points at the machine with `--guest-name`.
-    static func plan(_ machines: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil) -> Plan {
-        let machines = distinct(machines)
-        let report = check(machines, host: host, needs: needs)
+    static func plan(_ everything: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil) -> Plan {
+        let (machines, dropped) = distinct(everything)
+        let report = check(everything, host: host, needs: needs)
         var rows: [Row] = []
         for entry in report.nonConforming {
             if let suggestion = entry.suggestion, let role = entry.role, let machine = machines.first(where: { $0.name == entry.name }) {
-                rows.append(Row(machine: entry.name, row: suggestion, role: role, steps: steps(for: machine, row: suggestion)))
+                let system = parse(suggestion)?.system ?? .lnx
+                let how = steps(for: machine, row: suggestion, system: system)
+                rows.append(Row(machine: entry.name, row: suggestion, role: role, steps: how.steps, byHand: how.byHand))
             }
         }
         var projected = machines.filter { $0.use != .runnerClone }
@@ -168,8 +173,14 @@ public extension VMLayout {
             projected.append(Machine(name: name, guest: system == .mac ? .darwin : .linux, use: .unused))
             creations.append(Creation(name: name, role: role.rawValue, system: system.rawValue))
         }
-        let seats = macOSSeats(projected)
-        let notes = planNotes(machines: machines, projected: projected, seats: seats, report: report)
+        let seats = macOSSeats(projected + dropped.filter { $0.use != .runnerClone })
+        var notes = planNotes(machines: machines, projected: projected, seats: seats, report: report)
+        if rows.contains(where: { $0.steps.contains { $0.contains("<START>") } }) {
+            notes.append(
+                "<START>, <STOP> and <STATUS> are the commands your VM tool provides to start, stop and read the status of that VM. "
+                    + "`tartelet vm launcher NAME` shows what a launcher VM already has saved."
+            )
+        }
         return Plan(
             dryRun: true, nothingToDo: rows.isEmpty && creations.isEmpty && notes.isEmpty && report.problems.isEmpty,
             places: report.places, rows: rows, create: creations, problems: report.problems, macOS: seats, notes: notes, host: needs
@@ -225,10 +236,23 @@ extension VMLayout {
     static func problems(_ machines: [Machine]) -> [Problem] {
         var problems: [Problem] = []
         for machine in machines {
-            if case let .image(reason) = place(machine), machine.use == .poolTemplate {
-                problems.append(Problem(machine: machine.name, problem: "A pool template of the wrong system: \(reason).", fix: templateFix(machine, in: machines)))
+            if machine.use == .poolTemplate, let pool = machine.pool, machine.guest != .other, machine.guest != pool.guest {
+                problems.append(Problem(
+                    machine: machine.name,
+                    problem: "A pool template of the wrong system: it is the \(pool.rawValue) pool's template, but it is a \(machine.guest.rawValue) machine.",
+                    fix: templateFix(machine, in: machines)
+                ))
             }
-            guard case let .named(name) = place(machine), name.role == .run else {
+            guard case let .named(name) = place(machine) else {
+                continue
+            }
+            if let system = machine.guest.system, system != name.system, machine.isManaged {
+                problems.append(Problem(
+                    machine: machine.name,
+                    problem: "Named for \(name.system.rawValue), but it is a \(machine.guest.rawValue) machine.", fix: nil
+                ))
+            }
+            guard name.role == .run else {
                 continue
             }
             if !machine.isProtected {
@@ -256,32 +280,66 @@ extension VMLayout {
         return "tartelet settings set \(pool.rawValue).template \(named)"
     }
 
-    static func steps(for machine: Machine, row: String) -> [String] {
-        let guest = machine.guestName ?? machine.name
-        var steps = ["tartelet vm add \(row) --launcher --guest-name \(guest) --start <START> --stop <STOP> --status <STATUS>"]
-        if machine.use == .manualVM || machine.use == .slotsRole {
-            if machine.isProtected {
-                steps.append("tartelet vm protect \(machine.name) off")
-            }
-            if machine.use == .slotsRole {
-                steps.append("tartelet slots role remove \(machine.name)")
-            }
-            if machine.isLauncher {
-                steps.append("tartelet vm remove \(machine.name)")
-            }
+    /// The commands that adopt a machine into a row and what is left to a person. A protected VM is never unprotected or
+    /// removed here: the row is added beside it and protected too, and removing the old row is the person's call.
+    static func steps(for machine: Machine, row: String, system: System) -> (steps: [String], byHand: [String]) {
+        let known = machine.guestName ?? (machine.isLauncher ? nil : machine.name)
+        let os = system == .mac ? "macos" : "linux"
+        var steps = [
+            "tartelet vm add \(row) --launcher --guest-name \(known ?? "<GUEST NAME>") --os \(os) --start <START> --stop <STOP> --status <STATUS>"
+        ]
+        var byHand: [String] = []
+        if known == nil {
+            byHand.append(
+                "Name the guest \(machine.name) runs in --guest-name: for a QEMU VM, the `-name` of its process. "
+                    + "`tartelet vm launcher \(machine.name)` shows the name saved now, which Tartelet could not match to a running guest."
+            )
         }
+        let holdsRole = machine.use == .slotsRole
         if machine.isProtected {
+            if holdsRole {
+                byHand.append("`\(machine.name)` is protected and holds a slot role: move the role to \(row) yourself, with `tartelet slots role remove \(machine.name)` and `tartelet slots role add \(row)`.")
+            }
             steps.append("tartelet vm protect \(row) on")
+            if machine.isLauncher {
+                byHand.append(
+                    "`\(machine.name)` stays protected and listed beside \(row). To retire the old row, run `tartelet vm protect \(machine.name) off` "
+                        + "and then `tartelet vm remove \(machine.name)` yourself; the plan never does either."
+                )
+            }
+            return (steps, byHand)
         }
-        if machine.use == .slotsRole {
+        if holdsRole {
+            steps.append("tartelet slots role remove \(machine.name)")
+        }
+        if machine.isLauncher, machine.use == .manualVM || holdsRole {
+            steps.append("tartelet vm remove \(machine.name)")
+        }
+        if holdsRole {
             steps.append("tartelet slots role add \(row)")
         }
-        return steps
+        return (steps, byHand)
     }
 
-    /// The first machine of each name, so one name in two Tart libraries is judged once.
-    static func distinct(_ machines: [Machine]) -> [Machine] {
-        var seen = Set<String>()
-        return machines.filter { seen.insert($0.name).inserted }
+    /// The first machine of each name, preferring one Tartelet manages, so a same-named guest in a library it does not manage
+    /// never shadows it. `dropped` keeps the others, which still hold macOS seats while they run.
+    static func distinct(_ machines: [Machine]) -> (kept: [Machine], dropped: [Machine]) {
+        var chosen: [String: Machine] = [:]
+        var order: [String] = []
+        var dropped: [Machine] = []
+        for machine in machines {
+            guard let current = chosen[machine.name] else {
+                chosen[machine.name] = machine
+                order.append(machine.name)
+                continue
+            }
+            if !current.isManaged, machine.isManaged {
+                dropped.append(current)
+                chosen[machine.name] = machine
+            } else {
+                dropped.append(machine)
+            }
+        }
+        return (order.compactMap { chosen[$0] }, dropped)
     }
 }

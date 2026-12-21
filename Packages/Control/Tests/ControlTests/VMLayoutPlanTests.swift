@@ -99,7 +99,7 @@ final class VMLayoutPlanTests: XCTestCase {
         let plan = VMLayout.plan(layout)
         XCTAssertEqual(plan.rows.map(\.row), ["ci-mac-01"])
         XCTAssertEqual(plan.rows.first?.steps, [
-            "tartelet vm add ci-mac-01 --launcher --guest-name ci-mac --start <START> --stop <STOP> --status <STATUS>",
+            "tartelet vm add ci-mac-01 --launcher --guest-name ci-mac --os macos --start <START> --stop <STOP> --status <STATUS>",
             "tartelet slots role remove ci-mac",
             "tartelet slots role add ci-mac-01"
         ])
@@ -111,7 +111,9 @@ final class VMLayoutPlanTests: XCTestCase {
         XCTAssertEqual(plan.macOS.holders, ["ci-mac-01", "dev-mac-01"], "the row stands in for the machine, which keeps its name")
         XCTAssertEqual(plan.notes, [
             "No name is suggested for qa-1: its system is not known, or nothing uses it and its name says nothing about a role. "
-                + "Rename it by hand if it should follow the convention."
+                + "Add a row with `--guest-name` for it (and `--os` for a launcher VM) if it should follow the convention.",
+            "<START>, <STOP> and <STATUS> are the commands your VM tool provides to start, stop and read the status of that VM. "
+                + "`tartelet vm launcher NAME` shows what a launcher VM already has saved."
         ])
     }
 }
