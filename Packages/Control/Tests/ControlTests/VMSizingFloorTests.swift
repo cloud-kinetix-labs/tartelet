@@ -37,11 +37,11 @@ final class VMSizingFloorTests: XCTestCase {
         XCTAssertGreaterThan(short.toFree, 0)
         XCTAssertEqual(short.needed - short.available, short.toFree)
         XCTAssertTrue(short.why.contains("below a floor"), short.why)
-        for role in proposal.roles where role.count > 0 {
+        for role in proposal.roles where role.count != 0 { // swiftlint:disable:this empty_count
             XCTAssertGreaterThan(role.memoryGiB, 0, "\(role.role) is proposed at 0 GiB: \(role)")
         }
         XCTAssertEqual(proposal.roles.first { $0.role == "dev" }?.count, 0, "a dev VM with no memory is not a proposal")
-        XCTAssertTrue(proposal.roles.allSatisfy { $0.role == "dev" || $0.count == 0 })
+        XCTAssertTrue(proposal.roles.allSatisfy { $0.role == "dev" || $0.count == 0 }) // swiftlint:disable:this empty_count
         XCTAssertTrue(proposal.commands.isEmpty, "nothing applies until memory is freed: \(proposal.commands)")
     }
 

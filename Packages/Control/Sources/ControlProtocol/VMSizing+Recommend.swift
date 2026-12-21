@@ -397,49 +397,6 @@ extension VMSizing {
             demand.size = next
             return true
         }
-
-        // MARK: Dev
-
-        private mutating func devSize(_ demands: [Demand], budget: Budget, reserve: Size, agent: Size) -> Size {
-            let ciCPU = demands.reduce(0) { $0 + $1.guests * $1.size.vcpus }
-            let ciMemory = demands.reduce(0) { $0 + $1.guests * $1.size.memoryGiB }
-            let leftCPU = max(0, budget.vcpus - ciCPU - agent.vcpus)
-            let leftMemory = max(0, budget.memoryGiB - ciMemory - agent.memoryGiB)
-            if let share = input.options.devShare {
-                ledger.usedDefault("devShare", value: "\(Int((share * 100).rounded()))% of the usable CPU and memory")
-                return Size(vcpus: min(reserve.vcpus, leftCPU), memoryBytes: UInt64(min(reserve.memoryGiB, leftMemory)) << 30)
-            }
-            let percent = devCapPercent(demands)
-            let floor = devFloorFor(budget)
-            let capCPU = max(floor.vcpus, budget.vcpus * percent / 100)
-            let capMemory = max(floor.memoryGiB, budget.memoryGiB * percent / 100)
-            ledger.usedDefault("devFloor", value: "\(floor.vcpus) vCPUs, \(floor.memoryGiB) GiB")
-            let vcpus = min(leftCPU, capCPU, VMSizing.devCeiling.vcpus)
-            let memory = min(leftMemory, capMemory, VMSizing.devCeiling.memoryGiB)
-            return Size(vcpus: vcpus, memoryBytes: UInt64(memory) << 30)
-        }
-
-        private mutating func devCapPercent(_ demands: [Demand]) -> Int {
-            let measured = input.history?.pools.filter { $0.value.jobs >= VMSizing.minimumJobs } ?? [:]
-            let queued = measured.values.contains { ($0.queueWaitP90Seconds ?? 0) > Double(target) }
-            if queued {
-                ledger.usedDefault(
-                    "devShareCap", value: "\(VMSizing.devSharePercentCapWhenQueued)% of the usable CPU and memory",
-                    reason: "A pool's queue wait is over its target, so dev gives CI more: its cap drops from \(VMSizing.devSharePercentCap)%."
-                )
-                return VMSizing.devSharePercentCapWhenQueued
-            }
-            if let idle = input.history?.idleShare, !measured.isEmpty, idle * 100 >= Double(VMSizing.idleSharePercentForLargerDev) {
-                ledger.usedDefault(
-                    "devShareCap", value: "\(VMSizing.devSharePercentCapWhenIdle)% of the usable CPU and memory",
-                    reason: "The Mac was idle \(Int((idle * 100).rounded()))% of the time and every queue stayed within its target, "
-                        + "so dev may take more: the cap rises from \(VMSizing.devSharePercentCap)%."
-                )
-                return VMSizing.devSharePercentCapWhenIdle
-            }
-            ledger.usedDefault("devShareCap")
-            return VMSizing.devSharePercentCap
-        }
     }
 }
 
@@ -483,5 +440,49 @@ extension VMSizing.Planner {
             freed += candidate.amount
         }
         return freed >= toFree ? picked : []
+    }
+}
+
+extension VMSizing.Planner {
+    
+    mutating func devSize(_ demands: [VMSizing.Demand], budget: VMSizing.Budget, reserve: VMSizing.Size, agent: VMSizing.Size) -> VMSizing.Size {
+        let ciCPU = demands.reduce(0) { $0 + $1.guests * $1.size.vcpus }
+        let ciMemory = demands.reduce(0) { $0 + $1.guests * $1.size.memoryGiB }
+        let leftCPU = max(0, budget.vcpus - ciCPU - agent.vcpus)
+        let leftMemory = max(0, budget.memoryGiB - ciMemory - agent.memoryGiB)
+        if let share = input.options.devShare {
+            ledger.usedDefault("devShare", value: "\(Int((share * 100).rounded()))% of the usable CPU and memory")
+            return VMSizing.Size(vcpus: min(reserve.vcpus, leftCPU), memoryBytes: UInt64(min(reserve.memoryGiB, leftMemory)) << 30)
+        }
+        let percent = devCapPercent(demands)
+        let floor = devFloorFor(budget)
+        let capCPU = max(floor.vcpus, budget.vcpus * percent / 100)
+        let capMemory = max(floor.memoryGiB, budget.memoryGiB * percent / 100)
+        ledger.usedDefault("devFloor", value: "\(floor.vcpus) vCPUs, \(floor.memoryGiB) GiB")
+        let vcpus = min(leftCPU, capCPU, VMSizing.devCeiling.vcpus)
+        let memory = min(leftMemory, capMemory, VMSizing.devCeiling.memoryGiB)
+        return VMSizing.Size(vcpus: vcpus, memoryBytes: UInt64(memory) << 30)
+    }
+
+    mutating func devCapPercent(_ demands: [VMSizing.Demand]) -> Int {
+        let measured = input.history?.pools.filter { $0.value.jobs >= VMSizing.minimumJobs } ?? [:]
+        let queued = measured.values.contains { ($0.queueWaitP90Seconds ?? 0) > Double(target) }
+        if queued {
+            ledger.usedDefault(
+                "devShareCap", value: "\(VMSizing.devSharePercentCapWhenQueued)% of the usable CPU and memory",
+                reason: "A pool's queue wait is over its target, so dev gives CI more: its cap drops from \(VMSizing.devSharePercentCap)%."
+            )
+            return VMSizing.devSharePercentCapWhenQueued
+        }
+        if let idle = input.history?.idleShare, !measured.isEmpty, idle * 100 >= Double(VMSizing.idleSharePercentForLargerDev) {
+            ledger.usedDefault(
+                "devShareCap", value: "\(VMSizing.devSharePercentCapWhenIdle)% of the usable CPU and memory",
+                reason: "The Mac was idle \(Int((idle * 100).rounded()))% of the time and every queue stayed within its target, "
+                    + "so dev may take more: the cap rises from \(VMSizing.devSharePercentCap)%."
+            )
+            return VMSizing.devSharePercentCapWhenIdle
+        }
+        ledger.usedDefault("devShareCap")
+        return VMSizing.devSharePercentCap
     }
 }
