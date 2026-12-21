@@ -307,7 +307,8 @@ extension VMSizing {
                     }
                     switch move.step {
                     case "size":
-                        changed = shrink(&demands[index])
+                        let now = need(demands)
+                        changed = shrink(&demands[index], cpuOver: now.cpu > cpu, memoryOver: now.memory > memoryGiB)
                     case "count":
                         if demands[index].guests > 1 {
                             demands[index].guests -= 1
@@ -336,10 +337,15 @@ extension VMSizing {
             }
         }
 
-        private func shrink(_ demand: inout Demand) -> Bool {
-            let next = Size(
-                vcpus: max(demand.floor.vcpus, demand.size.vcpus - 1), memoryBytes: UInt64(max(demand.floor.memoryGiB, demand.size.memoryGiB - 2)) << 30
-            )
+        /// Takes a step off the resource that is over budget only: a CPU shortage never costs a guest its memory.
+        private func shrink(_ demand: inout Demand, cpuOver: Bool, memoryOver: Bool) -> Bool {
+            var next = demand.size
+            if cpuOver {
+                next.vcpus = max(demand.floor.vcpus, next.vcpus - 1)
+            }
+            if memoryOver {
+                next.memoryBytes = UInt64(max(demand.floor.memoryGiB, next.memoryGiB - 2)) << 30
+            }
             guard next != demand.size else {
                 return false
             }
@@ -362,7 +368,7 @@ extension VMSizing {
             let floor = devFloorFor(budget)
             let capCPU = max(floor.vcpus, budget.vcpus * percent / 100)
             let capMemory = max(floor.memoryGiB, budget.memoryGiB * percent / 100)
-            ledger.usedDefault("devFloor")
+            ledger.usedDefault("devFloor", value: "\(floor.vcpus) vCPUs, \(floor.memoryGiB) GiB")
             let vcpus = min(leftCPU, capCPU, VMSizing.devCeiling.vcpus)
             let memory = min(leftMemory, capMemory, VMSizing.devCeiling.memoryGiB)
             return Size(vcpus: vcpus, memoryBytes: UInt64(memory) << 30)

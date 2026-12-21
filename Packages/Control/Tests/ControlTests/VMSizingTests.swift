@@ -122,6 +122,24 @@ final class VMSizingTests: XCTestCase {
         XCTAssertTrue(proposal.defaults.contains { $0.name == "linuxCountCap" } || linux.count == 0)
     }
 
+    func testASmallMacGetsTheSmallDevFloorAndTheProposalStatesIt() throws {
+        let small = VMSizing.Host(cpus: 8, memoryBytes: 32 << 30)
+        let proposal = recommend(host: small, pools: Fixtures.pools(macOSTemplate: true))
+        assertWithinBudget(proposal)
+        let floor = try XCTUnwrap(proposal.defaults.first { $0.name == "devFloor" })
+        XCTAssertEqual(floor.value, "2 vCPUs, 8 GiB", "the floor the proposal used, not the larger one the table lists")
+        let dev = try XCTUnwrap(role(proposal, "dev", "lnx"))
+        XCTAssertGreaterThanOrEqual(dev.vcpus, 2)
+        XCTAssertGreaterThanOrEqual(dev.memoryGiB, 8)
+    }
+
+    func testACPUShortageShrinksTheGuestsCPUAndLeavesItsMemoryAlone() throws {
+        let proposal = recommend(pools: Fixtures.pools(macOSTemplate: true, linuxTemplate: true))
+        let mac = try XCTUnwrap(pool(proposal, "macOS"))
+        XCTAssertLessThan(mac.vcpus, 4, "12 vCPUs cannot hold dev, two macOS guests and a Linux one at the template's size")
+        XCTAssertEqual(mac.memoryGiB, 8, "memory is not short, so the template's 8 GiB stays")
+    }
+
     func testRaisingCPUOvercommitGivesLinuxCIRoomAndTheNoteSaysItsPrice() throws {
         let tight = recommend(pools: Fixtures.pools(macOSTemplate: true, linuxTemplate: true))
         var host = Fixtures.quietHost
