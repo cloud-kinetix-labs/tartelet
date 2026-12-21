@@ -15,6 +15,7 @@ final class WorldCleanupTests: XCTestCase {
         do {
             let world = World()
             plist = URL(fileURLWithPath: world.suiteName + ".plist")
+            XCTAssertEqual(plist.deletingLastPathComponent().path, testDirectory.path)
             hosts = world.fleetHostsURL
             ops = world.opsFolder
             world.configurePoolsReady()
@@ -36,11 +37,15 @@ final class WorldCleanupTests: XCTestCase {
             }
         }
 
+        // A late preferences flush may recreate an empty plist inside the still-live workspace.
+        if !FileManager.default.fileExists(atPath: plist.path) {
+            try PropertyListSerialization.data(fromPropertyList: [:], format: .binary, options: 0).write(to: plist)
+        }
         let stayed = await settle(until: Self.deadline, stableFor: Self.stableFor) {
             var stayed: [String] = []
             if FileManager.default.fileExists(atPath: hosts.path) { stayed.append("original hosts file stayed") }
             if FileManager.default.fileExists(atPath: ops.path) { stayed.append("ops folder stayed") }
-            if FileManager.default.fileExists(atPath: plist.path) { stayed.append("preference file stayed") }
+            if Self.preferenceKeys(at: plist) > 0 { stayed.append("preference keys stayed") }
             if let replacement, FileManager.default.fileExists(atPath: replacement.path) {
                 stayed.append("moved hosts file stayed")
             }

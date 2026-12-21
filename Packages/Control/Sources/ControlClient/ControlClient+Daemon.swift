@@ -71,7 +71,7 @@ extension ControlClient {
         do {
             try handle.seek(toOffset: 0)
             let data = try handle.readToEnd() ?? Data()
-            return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
             return ""
         }

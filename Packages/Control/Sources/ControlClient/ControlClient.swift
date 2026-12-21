@@ -80,11 +80,8 @@ public struct ControlClient: Sendable {
             if argv == ["help", "--help"] || argv == ["help", "-h"] {
                 return help(for: ["help"])
             }
-            let topic = argv.dropFirst().joined(separator: " ")
-            guard let command = ControlCommands.all.first(where: { $0.name == topic }) else {
-                return failure(.usage, code: "usage", message: "Unknown command. Run `tartelet help` for the list.")
-            }
-            return help(for: command.words)
+            let words = argv.dropFirst().flatMap { $0.components(separatedBy: " ") }
+            return help(for: words, exact: true)
         }
         // After `--` a `--help` is a command's own argument, as in `vm exec qa-1 -- git --help`.
         let own = Array(argv.prefix(while: { $0 != "--" }))
@@ -121,8 +118,13 @@ public struct ControlClient: Sendable {
         }
     }
 
-    private func help(for argv: [String]) -> ControlClientResult {
-        output(ControlJSON.line(ControlReply(app: nil, result: ControlHelp(argv: argv))))
+    private func help(for argv: [String], exact: Bool = false) -> ControlClientResult {
+        if !argv.isEmpty {
+            guard let match = ControlCommands.match(argv), !exact || match.arguments.isEmpty else {
+                return failure(.usage, code: "usage", message: "Unknown command. Run `tartelet help` for the list.")
+            }
+        }
+        return output(ControlJSON.line(ControlReply(app: nil, result: ControlHelp(argv: argv))))
     }
 }
 

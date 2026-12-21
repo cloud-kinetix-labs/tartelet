@@ -78,7 +78,7 @@ final class CLIBinaryHarnessHooksTests: XCTestCase {
         let unset = try await run(harness, ["hooks", "test", "poolStarted"])
         XCTAssertEqual(unset.exit, 1, unset.stdoutText)
 
-        let command = "printf 'hook-out\\n'; printf 'hook-err\\n' >&2; echo ran > '\(marker.path)'; exit 7"
+        let command = "/usr/bin/stat -f 'links=%l' /dev/fd/1; printf 'hook-out\\n'; printf 'hook-err\\n' >&2; echo ran > '\(marker.path)'; exit 7"
         let saved = try await run(harness, ["hooks", "set", "poolStarted", command])
         XCTAssertEqual(saved.exit, 0, saved.stdoutText)
 
@@ -87,6 +87,7 @@ final class CLIBinaryHarnessHooksTests: XCTestCase {
         XCTAssertEqual(tested.result["event"] as? String, "poolStarted")
         XCTAssertEqual(tested.result["exit"] as? Int, 7)
         let output = tested.result["output"] as? String ?? ""
+        XCTAssertTrue(output.contains("links=0"), "the hook log must have no directory entry")
         XCTAssertTrue(output.contains("hook-out"), output)
         XCTAssertTrue(output.contains("hook-err"), output)
         XCTAssertNotNil(tested.result["durationMs"] as? Int)

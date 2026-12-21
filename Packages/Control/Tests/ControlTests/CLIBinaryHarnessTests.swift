@@ -62,9 +62,12 @@ final class CLIBinaryHarnessTests: XCTestCase {
 
     func testUnknownHelpTopicIsAUsageErrorOffline() async throws {
         let harness = CLIBinaryHarness(binary: try CLIBinaryHarness.requireBinary(), socketPath: nil)
-        for words in [["bogus"], ["vm", "bogus"], ["status", "bogus"]] {
-            let reply = try await run(harness, ["help"] + words)
-            XCTAssertEqual(reply.exit, 2, words.joined(separator: " "))
+        let unknown = [["bogus"], ["vm", "bogus"]]
+        let topics = (unknown + [["status", "bogus"]]).map { ["help"] + $0 }
+        let flagged = unknown.flatMap { [$0 + ["--help"], $0 + ["-h"]] }
+        for arguments in topics + flagged {
+            let reply = try await run(harness, arguments)
+            XCTAssertEqual(reply.exit, 2, arguments.joined(separator: " "))
             XCTAssertEqual(reply.code, "usage")
             XCTAssertFalse(reply.json.keys.contains("result"))
         }
@@ -80,7 +83,7 @@ final class CLIBinaryHarnessTests: XCTestCase {
             try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
         try FileManager.default.copyItem(at: binary, to: helper)
-        try Data("#!/bin/sh\necho 'startup diagnostic' >&2\nexit 1\n".utf8).write(to: daemon)
+        try Data("#!/bin/sh\nprintf '\\377startup diagnostic\\n' >&2\nexit 1\n".utf8).write(to: daemon)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: daemon.path)
         let harness = CLIBinaryHarness(binary: helper, socketPath: testDirectory.appending(path: "failed.sock").path)
         let reply = try await run(harness, ["daemon", "start"])

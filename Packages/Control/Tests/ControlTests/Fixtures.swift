@@ -380,6 +380,7 @@ final class World {
         eventLog: eventLog,
         auditLog: auditLog,
         logsDirectory: logsFolder,
+        bundleTemporaryDirectory: testDirectory,
         hooksDirectory: self.opsFolder.appending(path: "Hooks"),
         autotuneDirectory: self.opsFolder.appending(path: "Autotune"),
         now: { [unowned self] in Date().addingTimeInterval(self.serviceClockOffset) }
@@ -536,7 +537,6 @@ final class World {
         if fleetHostsBox.url != createdHostsFile {
             try? FileManager.default.removeItem(at: fleetHostsBox.url)
         }
-        try? FileManager.default.removeItem(atPath: suiteName + ".plist")
         if ownsOpsFolder {
             try? FileManager.default.removeItem(at: opsFolder)
             let folder = opsFolder
