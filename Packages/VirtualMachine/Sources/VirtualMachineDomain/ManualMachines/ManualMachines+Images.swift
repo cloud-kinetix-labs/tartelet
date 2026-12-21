@@ -3,8 +3,8 @@ import Foundation
 public struct RunnerTemplates {
     let bySystem: [GuestOS: [String]]
 
-    public var hasUnknownOS: Bool {
-        bySystem[.other] != nil
+    public var unreadableOSCount: Int {
+        bySystem[.other]?.count ?? 0
     }
 
     public func names(for pool: RunnerPool) -> [String] {

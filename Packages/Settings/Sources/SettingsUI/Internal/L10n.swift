@@ -603,8 +603,12 @@ internal enum L10n {
       }
       /// Unknown
       internal static let unknown = L10n.tr("Localizable", "settings.virtual_machine.unknown", fallback: "Unknown")
-      /// VMs with an unreadable OS are hidden.
-      internal static let unreadableSystem = L10n.tr("Localizable", "settings.virtual_machine.unreadable_system", fallback: "VMs with an unreadable OS are hidden.")
+      /// 1 VM hidden (unreadable OS).
+      internal static let unreadableSystem = L10n.tr("Localizable", "settings.virtual_machine.unreadable_system", fallback: "1 VM hidden (unreadable OS).")
+      /// %d VMs hidden (unreadable OS).
+      internal static func unreadableSystems(_ p1: Int) -> String {
+        return L10n.tr("Localizable", "settings.virtual_machine.unreadable_systems", p1, fallback: "%d VMs hidden (unreadable OS).")
+      }
       internal enum Count {
         /// Each pool starts with its saved number of machines the next time it starts. A start the host cannot fit waits until it can; the saved number never changes on its own.
         internal static let footer = L10n.tr("Localizable", "settings.virtual_machine.count.footer", fallback: "Each pool starts with its saved number of machines the next time it starts. A start the host cannot fit waits until it can; the saved number never changes on its own.")

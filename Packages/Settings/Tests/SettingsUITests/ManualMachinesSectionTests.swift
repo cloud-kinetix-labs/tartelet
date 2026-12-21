@@ -19,6 +19,32 @@ final class ManualMachinesSectionTests: XCTestCase {
         super.tearDown()
     }
 
+    func testUnreadableOSNoteAppearsInPopulatedAndEmptyPickers() async throws {
+        let host = FakeManualHost()
+        host.unreadableSpecs = [ManualMachineID(library: "/Example/runners", name: "broken-os")]
+        let machines = ManualMachines(
+            host: host, store: FakeManualStore(), admission: FakeManualAdmission(),
+            selectedLibrary: { "/Example/runners" }, reservedNames: { [] }
+        )
+        let readable = await machines.runnerTemplates(named: ["working"])
+        let templates = await machines.runnerTemplates(named: ["working", "broken-os"])
+        XCTAssertEqual(templates.names(for: .macOS), ["working"])
+        XCTAssertEqual(templates.names(for: .linux), [])
+
+        for pool in [RunnerPool.macOS, .linux] {
+            func picker(_ library: RunnerTemplates) -> VirtualMachinePicker {
+                VirtualMachinePicker(
+                    selection: .constant(pool == .macOS ? .virtualMachine("working") : .unknown),
+                    pool: pool, templates: library, isRefreshing: false, isPickerEnabled: true
+                )
+            }
+            let view = try await render(picker(templates), appearance: .aqua)
+            try snapshot(view, named: "unreadable-\(pool.title)")
+            let withoutNote = NSHostingView(rootView: picker(readable))
+            XCTAssertGreaterThan(view.fittingSize.height, withoutNote.fittingSize.height, "\(pool.title) should show the unreadable OS note")
+        }
+    }
+
     func testRefreshingTemplatesPreservesMismatchedAndMissingSelections() async throws {
         let suite = TestWorkspace.suiteName("ManualMachinesSectionTests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

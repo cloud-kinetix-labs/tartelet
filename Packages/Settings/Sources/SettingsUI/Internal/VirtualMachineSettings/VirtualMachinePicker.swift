@@ -40,8 +40,8 @@ struct VirtualMachinePicker: View {
                     Text(Strings.templateMismatch(pool.title))
                         .foregroundStyle(.orange)
                 }
-                if names.isEmpty, templates?.hasUnknownOS == true {
-                    Text(Strings.unreadableSystem)
+                if let count = templates?.unreadableOSCount, count > 0 {
+                    Text(count == 1 ? Strings.unreadableSystem : Strings.unreadableSystems(count))
                 }
             }
             .font(.footnote)

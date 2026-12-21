@@ -16,7 +16,7 @@ final class ManualMachinesTests: XCTestCase {
         let templates = await machines.runnerTemplates(named: ["mac-base", "copy", "linux-base"])
         XCTAssertEqual(templates.names(for: .macOS), ["linux-base"])
         XCTAssertEqual(templates.names(for: .linux), ["mac-base"])
-        XCTAssertFalse(templates.hasUnknownOS)
+        XCTAssertEqual(templates.unreadableOSCount, 0)
     }
 
     func testUnreadableTemplateDoesNotHideOtherMachines() async {
@@ -25,16 +25,17 @@ final class ManualMachinesTests: XCTestCase {
         let templates = await makeMachines(host: host).runnerTemplates(named: ["broken", "working"])
         XCTAssertEqual(templates.names(for: .macOS), ["working"])
         XCTAssertEqual(templates.names(for: .linux), [])
-        XCTAssertTrue(templates.hasUnknownOS)
+        XCTAssertEqual(templates.unreadableOSCount, 1)
     }
 
     func testRunnerTemplatesExcludeUnknownGuestsFromBothPools() async {
         let host = FakeManualHost()
         host.specs["mac-base"] = GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30)
-        let templates = await makeMachines(host: host).runnerTemplates(named: ["mac-base"])
+        host.unreadableSpecs = [ManualMachineID(library: selected, name: "broken")]
+        let templates = await makeMachines(host: host).runnerTemplates(named: ["mac-base", "broken"])
         XCTAssertEqual(templates.names(for: .macOS), [])
         XCTAssertEqual(templates.names(for: .linux), [])
-        XCTAssertTrue(templates.hasUnknownOS)
+        XCTAssertEqual(templates.unreadableOSCount, 2)
     }
 
     func testRunningGuestsInAnotherLibraryAppearOnceAcrossRefreshesAndRestarts() async throws {
