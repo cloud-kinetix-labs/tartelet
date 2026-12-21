@@ -52,6 +52,13 @@ extension VMSizing {
         var basis: String
     }
 
+    /// Which of the agent and dev VMs get a macOS seat, and how many seats CI has at night.
+    struct SeatPlan {
+        var agent = false
+        var dev = false
+        var ciSeats = 0
+    }
+
     struct Planner {
         let input: Input
         var ledger = Ledger()
@@ -71,15 +78,6 @@ extension VMSizing {
 
         var target: Int {
             input.options.targetQueueP90Seconds ?? VMSizing.targetQueueP90Seconds
-        }
-
-        /// macOS seats CI and dev can share: Apple's limit less the macOS guests another tool runs, which keep theirs, a macOS agent
-        /// VM and a protected macOS dev VM that is stopped now. A running one is already among those guests.
-        var macSeats: Int {
-            let fixed = input.guests.filter { isFixed($0) && $0.guest == .darwin }.count
-            let agent = agentSystem() == .mac && !agentIsAccounted ? 1 : 0
-            let dev = protectedDev?.guest == .darwin && !devIsAccounted ? 1 : 0
-            return max(0, host.macOSGuestLimit - fixed - agent - dev)
         }
 
         /// The machine a running guest is, by its name or the guest name a launcher VM claims.
@@ -138,7 +136,7 @@ extension VMSizing {
             let roomCPU = max(0, budget.vcpus - reserve.vcpus - agentUse.vcpus)
             let roomMemory = max(0, budget.memoryGiB - reserve.memoryGiB - agentUse.memoryGiB)
             fit(&demands, cpu: roomCPU, memoryGiB: roomMemory, reading: reading)
-            let dev = devIsAccounted ? Size(vcpus: 0, memoryBytes: 0) : devSize(demands, budget: budget, reserve: reserve, agent: agentUse)
+            let dev = devPlanned ? devSize(demands, budget: budget, reserve: reserve, agent: agentUse) : Size(vcpus: 0, memoryBytes: 0)
             return assemble(reading: reading, budget: budget, demands: demands, dev: dev, devSystem: devSystem, agent: agent)
         }
 
@@ -216,13 +214,17 @@ extension VMSizing {
             return Array(Set(named + running)).sorted()
         }
 
-        private mutating func devSystem() -> VMLayout.System {
+        /// The system of the dev VM that exists or runs; nil when there is none and the default applies.
+        func resolvedDevSystem() -> VMLayout.System? {
             let dev = input.machines.first { VMLayout.effectiveRole($0).map { $0.role == .dev && !$0.copy } == true }
             if let system = dev?.guest.system {
                 return system
             }
-            let running = input.guests.filter(isDevCandidate).max { $0.size.memoryBytes < $1.size.memoryBytes }
-            if let system = running?.guest.system {
+            return input.guests.filter(isDevCandidate).max { $0.size.memoryBytes < $1.size.memoryBytes }?.guest.system
+        }
+
+        private mutating func devSystem() -> VMLayout.System {
+            if let system = resolvedDevSystem() {
                 return system
             }
             ledger.usedDefault("devSystem")
@@ -230,11 +232,11 @@ extension VMSizing {
         }
 
         func agentSystem() -> VMLayout.System? {
-            input.machines.compactMap { VMLayout.parse($0.name) }.first { $0.role == .agt && $0.copy == nil }?.system
+            agentMachine.flatMap { VMLayout.parse($0.name)?.system }
         }
 
         private func devReserve(_ budget: Budget) -> Size {
-            if devIsAccounted {
+            if !devPlanned {
                 return Size(vcpus: 0, memoryBytes: 0)
             }
             return input.options.devShare.map { share in
@@ -443,7 +445,7 @@ extension VMSizing.Planner {
     func shortfall(_ demands: [VMSizing.Demand]) -> VMSizing.Shortfall? {
         let ci = demands.filter(\.enabled)
         let agent = agentReserve
-        let dev = devIsAccounted ? VMSizing.Size(vcpus: 0, memoryBytes: 0) : VMSizing.devFloorSmall
+        let dev = devPlanned ? VMSizing.devFloorSmall : VMSizing.Size(vcpus: 0, memoryBytes: 0)
         let needMemory = dev.memoryGiB + agent.memoryGiB + (ci.map(\.floor.memoryGiB).min() ?? 0)
         let needCPU = dev.vcpus + agent.vcpus + (ci.map(\.floor.vcpus).min() ?? 0)
         let memoryShort = rawMemoryGiB < needMemory
@@ -463,13 +465,14 @@ extension VMSizing.Planner {
         return VMSizing.Shortfall(resource: resource, unit: unit, needed: needed, available: available, toFree: toFree, stop: stop, why: why)
     }
 
-    /// The smallest single running guest that frees enough, else the largest ones until they do. A protected VM is never one.
+    /// The smallest single running guest that frees enough, else the largest ones until they do. A protected, run or qa VM is never one.
     private func candidates(toFree: Int, memory: Bool) -> [VMSizing.Candidate] {
         let protected = Set(input.machines.filter(\.isProtected).flatMap { [$0.name, $0.guestName ?? $0.name] })
-        // Only a guest the proposal leaves alone frees anything when stopped, and never a protected or a run VM.
+        // Only a guest the proposal leaves alone frees anything when stopped, and never a protected VM, a run VM someone relies on
+        // or a qa VM an agent may hold.
         let stoppable = input.guests.filter { guest in
-            isFixed(guest) && !guest.isProtected && !protected.contains(guest.name)
-                && machine(of: guest).flatMap { VMLayout.effectiveRole($0)?.role } != .run
+            let role = machine(of: guest).flatMap { VMLayout.effectiveRole($0)?.role }
+            return isFixed(guest) && !guest.isProtected && !protected.contains(guest.name) && role != .run && role != .qa
         }
         let sized = stoppable.map { guest in
             VMSizing.Candidate(name: guest.name, amount: memory ? guest.size.memoryGiB : guest.size.vcpus)
@@ -502,17 +505,32 @@ extension VMSizing.Planner {
         protectedDev.map(isAccounted) ?? false
     }
 
+    /// The agent VM in the selected library: a machine in another library is counted, never planned, whatever its name.
     private var agentMachine: VMLayout.Machine? {
-        input.machines.first { VMLayout.parse($0.name).map { $0.role == .agt && $0.copy == nil } == true }
+        input.machines.first { $0.isManaged && VMLayout.parse($0.name).map { $0.role == .agt && $0.copy == nil } == true }
+    }
+
+    var agentRunsNow: Bool {
+        agentMachine.map { agent in input.guests.contains { machine(of: $0)?.name == agent.name } } ?? false
+    }
+
+    /// A dev VM is sized unless a protected one already runs, or it is on macOS and no seat is left for it.
+    var devPlanned: Bool {
+        !devIsAccounted && (resolvedDevSystem() != .mac || seatPlan.dev)
+    }
+
+    /// An agent VM is proposed when one exists, a protected one does not already run, and on macOS a seat is left for it.
+    var agentPlanned: Bool {
+        agentMachine != nil && !agentIsAccounted && (agentSystem() != .mac || seatPlan.agent)
     }
 
     var agentIsAccounted: Bool {
         agentMachine.map(isAccounted) ?? false
     }
 
-    /// What the agent VM takes from the budget: nothing when none exists or a protected one already runs among the fixed guests.
+    /// What the agent VM takes from the budget: nothing unless it is proposed.
     var agentReserve: VMSizing.Size {
-        agentMachine == nil || agentIsAccounted ? VMSizing.Size(vcpus: 0, memoryBytes: 0) : VMSizing.agentSize
+        agentPlanned ? VMSizing.agentSize : VMSizing.Size(vcpus: 0, memoryBytes: 0)
     }
 
     mutating func devSize(_ demands: [VMSizing.Demand], budget: VMSizing.Budget, reserve: VMSizing.Size, agent: VMSizing.Size) -> VMSizing.Size {
@@ -554,5 +572,37 @@ extension VMSizing.Planner {
         }
         ledger.usedDefault("devShareCap")
         return VMSizing.devSharePercentCap
+    }
+}
+
+extension VMSizing.Planner {
+    /// macOS seats CI and dev can share: what `seatPlan` leaves CI at night.
+    var macSeats: Int {
+        seatPlan.ciSeats
+    }
+
+    /// Who gets the macOS seats the fixed guests leave: a dev or agent VM that runs now keeps the seat it holds, then the agent
+    /// VM, then the dev VM. One that gets no seat is not proposed, since a third macOS guest would not start.
+    var seatPlan: VMSizing.SeatPlan {
+        var free = max(0, host.macOSGuestLimit - input.guests.filter { isFixed($0) && $0.guest == .darwin }.count)
+        let wantsAgent = agentSystem() == .mac && !agentIsAccounted
+        let wantsDev = resolvedDevSystem() == .mac && !devIsAccounted
+        var plan = VMSizing.SeatPlan()
+        for agent in devRunsNow && !agentRunsNow ? [false, true] : [true, false] where free > 0 && (agent ? wantsAgent : wantsDev) {
+            free -= 1
+            if agent {
+                plan.agent = true
+            } else {
+                plan.dev = true
+            }
+        }
+        // An unprotected dev VM holds its seat by day only: the night preset stops it and CI takes the seat.
+        plan.ciSeats = free + (plan.dev && protectedDev == nil ? 1 : 0)
+        return plan
+    }
+
+    /// An unprotected macOS dev guest runs now and so already holds a seat.
+    private var devRunsNow: Bool {
+        input.guests.contains { $0.guest == .darwin && isDevCandidate($0) }
     }
 }

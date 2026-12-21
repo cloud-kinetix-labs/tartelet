@@ -13,7 +13,7 @@ extension VMSizing.Planner {
         let linux = demands[1]
         let limit = macSeats
         let devOnMac = devSystem == .mac
-        let devHoldsSeatByDay = devOnMac && protectedDev == nil
+        let devHoldsSeatByDay = devOnMac && protectedDev == nil && devPlanned
         let seats = VMSizing.Seats(
             limit: limit, ciNight: min(mac.guests, limit), ciDay: devHoldsSeatByDay ? min(mac.guests, max(0, limit - 1)) : min(mac.guests, limit),
             devSystem: devSystem.rawValue
@@ -55,7 +55,7 @@ extension VMSizing.Planner {
 
     private func devMacName(_ existing: [String]) -> String {
         if let named = input.machines.first(where: { machine in
-            machine.guest == .darwin && VMLayout.parse(machine.name).map { $0.role == .dev && $0.copy == nil } == true
+            machine.isManaged && machine.guest == .darwin && VMLayout.parse(machine.name).map { $0.role == .dev && $0.copy == nil } == true
         }) {
             return named.name
         }
@@ -76,19 +76,22 @@ extension VMSizing.Planner {
         let devNote: String?
         if shortfall != nil {
             devNote = "Not proposed: there is too little \(shortfall?.resource ?? "memory") for a dev VM at its floor; see shortfall."
+        } else if devSystem == .mac, !devPlanned, !devIsAccounted {
+            devNote = Self.noSeatNote("the dev VM")
         } else if let protectedDev {
-            devNote = "\(protectedDev.name) is protected: it keeps its size and its macOS seat and no preset stops it."
+            let keeps = protectedDev.guest == .darwin ? "its size and its macOS seat" : "its size"
+            devNote = "\(protectedDev.name) is protected: it keeps \(keeps) and no preset stops it."
         } else {
             devNote = existing.count > 1 ? "\(existing.count) guests are in use as dev VMs; the minimal layout has one." : nil
         }
         var roles = [
             VMSizing.RolePlan(
-                role: "dev", system: devSystem.rawValue, count: shortfall == nil && !devIsAccounted ? 1 : 0, vcpus: dev.vcpus, memoryGiB: dev.memoryGiB,
+                role: "dev", system: devSystem.rawValue, count: shortfall == nil && devPlanned ? 1 : 0, vcpus: dev.vcpus, memoryGiB: dev.memoryGiB,
                 existing: existing, note: devNote
             )
         ]
         for demand in demands where demand.guests > 0 {
-            let templates = input.machines.compactMap { machine in
+            let templates = input.machines.filter(\.isManaged).compactMap { machine in
                 VMLayout.parse(machine.name).flatMap { $0.role == .ci && $0.copy == nil && $0.system == demand.system ? machine.name : nil }
             }
             roles.append(VMSizing.RolePlan(
@@ -97,14 +100,27 @@ extension VMSizing.Planner {
             ))
         }
         if let agent {
-            let names = input.machines.filter { VMLayout.parse($0.name)?.role == .agt }.map(\.name).sorted()
+            let names = input.machines.filter { $0.isManaged && VMLayout.parse($0.name)?.role == .agt }.map(\.name).sorted()
+            let note: String? = if agentIsAccounted {
+                "The agent VM is protected and runs, so its CPU, memory and seat are already held outside the proposal."
+            } else if !agentPlanned, shortfall == nil {
+                Self.noSeatNote("the agent VM")
+            } else {
+                nil
+            }
             roles.append(VMSizing.RolePlan(
-                role: "agt", system: agent.rawValue, count: shortfall == nil && !agentIsAccounted ? 1 : 0, vcpus: VMSizing.agentSize.vcpus,
+                role: "agt", system: agent.rawValue, count: shortfall == nil && agentPlanned ? 1 : 0, vcpus: VMSizing.agentSize.vcpus,
                 memoryGiB: VMSizing.agentSize.memoryGiB, existing: names,
-                note: agentIsAccounted ? "The agent VM is protected and runs, so its CPU, memory and seat are already held outside the proposal." : nil
+                note: note
             ))
         }
         return roles
+    }
+
+    /// Why a macOS guest that needs a seat is not proposed.
+    static func noSeatNote(_ guest: String) -> String {
+        "Not proposed: no macOS seat is left for \(guest). Apple allows two macOS guests at a time and the guests outside this proposal, "
+            + "and a dev or agent VM that already runs, hold them. Stop one, then size again."
     }
 
     private func presetPlans(seats: VMSizing.Seats, devName: String?, protectedDev: String?) -> [VMSizing.PresetPlan] {
@@ -132,7 +148,7 @@ extension VMSizing.Planner {
 
     private func autotuneLimits(demands: [VMSizing.Demand], budget: VMSizing.Budget, dev: Size) -> VMSizing.Limits {
         let agentUse = agentReserve
-        let floor = devIsAccounted ? Size(vcpus: 0, memoryBytes: 0) : devFloorForLimits(budget)
+        let floor = devPlanned ? devFloorForLimits(budget) : Size(vcpus: 0, memoryBytes: 0)
         let roomCPU = max(0, budget.vcpus - floor.vcpus - agentUse.vcpus)
         let roomMemory = max(0, budget.memoryGiB - floor.memoryGiB - agentUse.memoryGiB)
         let active = demands.filter { $0.guests > 0 }

@@ -43,6 +43,34 @@ final class CLIBinaryHarnessLayoutSizeTests: LayoutHarnessTestCase {
         XCTAssertEqual(after?.count, presets?.count, "no preset was saved")
     }
 
+    func testMachinesInAnotherLibraryAreNeverPlannedWhateverTheirNames() async throws {
+        let (rig, harness) = try await started()
+        let library = rig.world.selectedLibrary
+        let scratch = "/Users/runner/scratch/.tart"
+        rig.world.host.libraries[library, default: [:]]["dev-mac-02"] = .stopped
+        rig.world.host.libraries[scratch, default: [:]]["scratch-run"] = .running
+        rig.world.host.running.append(ManualMachineID(library: scratch, name: "scratch-run"))
+        for name in ["agt-mac-01", "ci-mac-01", "dev-mac-01"] {
+            rig.world.host.libraries[scratch, default: [:]][name] = .stopped
+        }
+        for name in ["dev-mac-02", "scratch-run", "agt-mac-01", "ci-mac-01", "dev-mac-01"] {
+            rig.world.host.specs[name] = GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30)
+        }
+        let listed = try await run(harness, ["vm", "list"])
+        XCTAssertEqual(listed.exit, 0, "vm list records the other library so the layout read can see it")
+
+        let reply = try await run(harness, ["layout", "size"])
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        let commands = (reply.result["commands"] as? [[String: Any]] ?? []).compactMap { $0["command"] as? String }
+        let roles = reply.result["roles"] as? [[String: Any]] ?? []
+        XCTAssertTrue(commands.contains("tartelet slots role add dev-mac-02"), "\(commands)")
+        for name in ["agt-mac-01", "ci-mac-01", "dev-mac-01"] {
+            XCTAssertFalse(commands.contains { $0.contains(name) }, "\(name): \(commands)")
+            XCTAssertFalse(roles.contains { ($0["existing"] as? [String] ?? []).contains(name) }, "\(name): \(roles)")
+        }
+        XCTAssertFalse(roles.contains { $0["role"] as? String == "agt" }, "\(roles)")
+    }
+
     func testTheHostKeepsCPUAndMemoryForTheStagesItRunsWhenTheProjectNeedsIt() async throws {
         let (_, harness) = try await started()
         let plain = try await run(harness, ["layout", "size"])
