@@ -14,10 +14,10 @@ public struct ControlHelp: Encodable, Equatable, Sendable {
 
     public init(argv: [String] = []) {
         text = ControlCommands.helpText(for: argv)
-        let matched = ControlCommands.match(argv)?.command
-        command = matched?.name
-        let listed = matched.map { [$0] } ?? ControlCommands.all
-        commands = listed.map { Command(name: $0.name, summary: $0.summary) }
+        if let (matched, _) = ControlCommands.match(argv), matched.name != "help" {
+            command = matched.name
+        }
+        commands = ControlCommands.all.map { Command(name: $0.name, summary: $0.summary) }
         exits = ControlExit.allCases.map { ControlExitDescription(code: $0.rawValue, meaning: $0.meaning) }
     }
 }

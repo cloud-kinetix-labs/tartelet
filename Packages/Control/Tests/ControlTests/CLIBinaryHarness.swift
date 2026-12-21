@@ -14,7 +14,8 @@ struct CLIBinaryHarness {
         var arguments: [String]
         var exit: Int32
         var stdout: Data
-        var stderr: String
+        var stderrData: Data
+        var stderr: String { String(bytes: stderrData, encoding: .utf8) ?? "" }
         var json: [String: Any]
 
         var lines: [[String: Any]] {
@@ -143,10 +144,9 @@ struct CLIBinaryHarness {
         group.wait()
 
         let stdout = stdoutBox.data
-        let stderr = String(bytes: stderrBox.data, encoding: .utf8) ?? ""
         let json = (try? JSONSerialization.jsonObject(with: stdout) as? [String: Any]) ?? [:]
         return Reply(
-            arguments: arguments, exit: process.terminationStatus, stdout: stdout, stderr: stderr, json: json
+            arguments: arguments, exit: process.terminationStatus, stdout: stdout, stderrData: stderrBox.data, json: json
         )
     }
 }

@@ -15,6 +15,7 @@
 # Needs no Tart guest. Later tickets reuse this script and CLIBinaryHarness.
 #
 # Usage: scripts/cli-harness.sh [derived-data-dir]
+# Set TARTELET_MAIN_CLI to the helper built from main for a byte comparison of both streams and the exit status.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

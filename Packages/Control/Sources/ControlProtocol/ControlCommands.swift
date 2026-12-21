@@ -367,7 +367,7 @@ public enum ControlCommands {
     }
 
     public static func helpText(for argv: [String] = []) -> String {
-        if let (command, _) = match(argv) {
+        if let (command, _) = match(argv), command.name != "help" {
             return (["Usage: tartelet \(command.usage)", "", command.summary] + [command.details].compactMap { $0 }
                 + command.flags.map { "  \($0.name)\($0.value.isEmpty ? "" : " " + $0.value)  \($0.summary)" }).joined(separator: "\n") + "\n"
         }

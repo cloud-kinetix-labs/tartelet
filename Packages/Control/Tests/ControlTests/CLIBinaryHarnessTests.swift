@@ -40,30 +40,49 @@ final class CLIBinaryHarnessTests: XCTestCase {
         return reply
     }
 
-    func testHelpShowsOnlyTheRequestedCommandOffline() async throws {
-        let harness = CLIBinaryHarness(binary: try CLIBinaryHarness.requireBinary(), socketPath: nil)
-        let general = try await run(harness, ["--help"])
-        for flag in ["--help", "-h"] {
-            let reply = try await run(harness, ["--version", flag])
-            XCTAssertEqual(reply.exit, 0, "--version \(flag)")
-            XCTAssertEqual(reply.stdout, general.stdout, "--version \(flag)")
+    func testHelpMatrixMatchesMainOffline() async throws {
+        let socket = testDirectory.appending(path: "missing.sock").path
+        let current = CLIBinaryHarness(binary: try CLIBinaryHarness.requireBinary(), socketPath: socket)
+        let main = ProcessInfo.processInfo.environment["TARTELET_MAIN_CLI"].map { path in
+            CLIBinaryHarness(binary: URL(fileURLWithPath: path), socketPath: socket)
         }
-
-        for command in ControlCommands.all {
-            let direct = try await run(harness, command.words + ["--help"])
-            let topic = try await run(harness, ["help"] + command.words)
-            XCTAssertEqual(topic.exit, 0, command.name)
-            XCTAssertEqual(topic.stdout, direct.stdout, command.name)
-            XCTAssertEqual(topic.result["command"] as? String, command.name)
-            let text = try XCTUnwrap(topic.result["text"] as? String)
-            XCTAssertTrue(text.hasPrefix("Usage: tartelet \(command.usage)\n"), command.name)
-            let listed = try XCTUnwrap(topic.result["commands"] as? [[String: Any]])
-            XCTAssertEqual(listed.count, 1, command.name)
-            XCTAssertEqual(listed.first?["name"] as? String, command.name)
-            if command.words.count > 1 {
-                let quoted = try await run(harness, ["help", command.name])
-                XCTAssertEqual(quoted.stdout, direct.stdout, command.name)
+        let cases = CLIHelpMatrix.cases()
+        var changed: [String] = []
+        for (arguments, expectation) in cases.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
+            let label = arguments.map { $0.contains(" ") ? "\"\($0)\"" : $0 }.joined(separator: " ")
+            let reply = try await current.run(arguments)
+            let baseline = try await main?.run(arguments)
+            if let baseline {
+                XCTAssertEqual(baseline.exit, expectation == .forwarded ? 69 : 0, "main: \(label)")
+                if reply.exit != baseline.exit || reply.stdout != baseline.stdout || reply.stderrData != baseline.stderrData {
+                    changed.append(label)
+                }
             }
+            if expectation == .usage {
+                XCTAssertEqual(reply.exit, 2, label)
+                XCTAssertEqual(reply.code, "usage", label)
+                XCTAssertNil(reply.json["result"], label)
+                continue
+            }
+            XCTAssertEqual(reply.exit, expectation == .forwarded ? 69 : 0, label)
+            if let baseline {
+                XCTAssertEqual(reply.stderrData, baseline.stderrData, label)
+                XCTAssertEqual(reply.stdout, baseline.stdout, label)
+            } else if expectation == .forwarded {
+                XCTAssertEqual(reply.code, "not-running", label)
+            } else if arguments == ["--version"] {
+                let version = try await current.run(["version"])
+                XCTAssertEqual(reply.stdout, version.stdout, label)
+                XCTAssertEqual(reply.stderrData, version.stderrData, label)
+            } else {
+                XCTAssertTrue(reply.stderrData.isEmpty, label)
+                XCTAssertEqual(reply.stdout, CLIHelpMatrix.mainHelp(arguments), label)
+                XCTAssertEqual((reply.result["commands"] as? [Any])?.count, ControlCommands.all.count, label)
+            }
+        }
+        print("Help matrix: \(cases.count) cases")
+        if main != nil {
+            print("Changed from main (\(changed.count)): \(changed.joined(separator: ", "))")
         }
     }
 
