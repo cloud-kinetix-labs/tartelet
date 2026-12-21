@@ -80,9 +80,13 @@ extension VMSizing {
             input.options.targetQueueP90Seconds ?? VMSizing.targetQueueP90Seconds
         }
 
-        /// The machine a running guest is, by its name or the guest name a launcher VM claims.
+        /// The machine a running guest is, by its name or the guest name a launcher VM claims. A guest another tool or another Tart
+        /// library runs is only ever a launcher VM; any other guest is a machine of the selected library. A machine of another
+        /// library with the same name is neither, so it never stands for a managed VM and a managed VM never stands for it.
         func machine(of guest: Guest) -> VMLayout.Machine? {
-            input.machines.first { $0.name == guest.name || $0.guestName == guest.name }
+            input.machines.first { machine in
+                (machine.name == guest.name || machine.guestName == guest.name) && (guest.foreign ? machine.isLauncher : machine.isManaged)
+            }
         }
 
         /// A guest the proposal does not size: another tool's or another library's, a protected VM, and a run or qa VM. Each keeps its
@@ -443,11 +447,14 @@ extension VMSizing.Planner {
     /// Nothing is proposed below a floor: when the budget cannot hold a dev VM at its floor beside one CI guest, it says which
     /// resource is short, by how much, and which guests would free it.
     func shortfall(_ demands: [VMSizing.Demand]) -> VMSizing.Shortfall? {
-        let ci = demands.filter(\.enabled)
+        let ci = demands.filter { $0.enabled && $0.cap > 0 }
         let agent = agentReserve
         let dev = devPlanned ? VMSizing.devFloorSmall : VMSizing.Size(vcpus: 0, memoryBytes: 0)
         let needMemory = dev.memoryGiB + agent.memoryGiB + (ci.map(\.floor.memoryGiB).min() ?? 0)
         let needCPU = dev.vcpus + agent.vcpus + (ci.map(\.floor.vcpus).min() ?? 0)
+        guard needMemory > 0 || needCPU > 0 else {
+            return nil
+        }
         let memoryShort = rawMemoryGiB < needMemory
         guard memoryShort || rawVCPUs < needCPU else {
             return nil
@@ -460,7 +467,12 @@ extension VMSizing.Planner {
         let stop = candidates(toFree: toFree, memory: memoryShort)
         let example = stop.isEmpty ? "" : " Stopping " + stop.map { "\($0.name) (\($0.amount) \(unit))" }.joined(separator: " and ") + " would do."
         let held = memoryShort ? "the guests outside this proposal and the memory ceiling leave \(max(0, available)) GiB" : "the CPU budget leaves \(max(0, available)) vCPUs"
-        let why = "\(memoryShort ? "Memory" : "CPU") is the limit: \(held), and a dev VM at its floor beside one CI guest needs "
+        var floorOf = [devPlanned ? "a dev VM at its floor" : nil, agent.vcpus > 0 ? "the agent VM" : nil, ci.isEmpty ? nil : "one CI guest at its floor"]
+            .compactMap { $0 }
+        if floorOf.isEmpty {
+            floorOf = ["the VMs proposed"]
+        }
+        let why = "\(memoryShort ? "Memory" : "CPU") is the limit: \(held), and \(floorOf.joined(separator: ", ")) need "
             + "\(needed) \(unit). No VM is proposed below a floor. Free at least \(toFree) \(unit), then size again.\(example)"
         return VMSizing.Shortfall(resource: resource, unit: unit, needed: needed, available: available, toFree: toFree, stop: stop, why: why)
     }

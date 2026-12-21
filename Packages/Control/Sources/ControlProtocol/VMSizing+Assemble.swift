@@ -119,7 +119,8 @@ extension VMSizing.Planner {
     /// Why a macOS guest that needs a seat is not proposed.
     static func noSeatNote(_ guest: String) -> String {
         "Not proposed: no macOS seat is left for \(guest). Apple allows two macOS guests at a time and the guests outside this proposal, "
-            + "and a dev or agent VM that already runs, hold them. Stop one, then size again."
+            + "a dev or agent VM that already runs, or the other of the two VMs proposed for the seats hold them. Stop a guest that runs, "
+            + "or give one of the two VMs up, then size again."
     }
 
     private func presetPlans(seats: VMSizing.Seats, devName: String?, protectedDev: String?) -> [VMSizing.PresetPlan] {
