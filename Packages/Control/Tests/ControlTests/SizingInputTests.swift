@@ -64,6 +64,19 @@ final class SizingInputTests: XCTestCase {
         XCTAssertEqual(byName["tools-vm"]?.guest, .other)
     }
 
+    func testAGuestWhoseNameIsProtectedInALibraryTheLayoutDoesNotListIsProtectedToo() throws {
+        let sizing = SizingInput.make(
+            reading: reading(guests: .known([running("/other-library/kept-vm", .linux, 4, 8)])), machines: [],
+            pools: SizingInput.Pools(counts: [:], maximums: [:], templates: [:]), history: nil, options: VMSizing.Options(),
+            isProtected: { $0 == "kept-vm" }
+        )
+        XCTAssertEqual(sizing.guests.first?.isProtected, true)
+        XCTAssertEqual(SizingInput.make(
+            reading: reading(guests: .known([running("/other-library/kept-vm", .linux, 4, 8)])), machines: [],
+            pools: SizingInput.Pools(counts: [:], maximums: [:], templates: [:]), history: nil, options: VMSizing.Options()
+        ).guests.first?.isProtected, false)
+    }
+
     func testPoolsAndTemplatesAreReadWithTheirSizes() throws {
         let sizing = input(reading(guests: .known([])))
         let mac = try XCTUnwrap(sizing.pools[.mac])
@@ -139,6 +152,23 @@ final class SizingInputTests: XCTestCase {
         XCTAssertNil(history.pools[.lnx], "no Linux job ran")
         XCTAssertEqual(history.busiestHoursUTC, [14, 15])
         XCTAssertEqual(history.windowDays, 3, accuracy: 0.01)
+    }
+
+    func testArrivalsAreBucketedByWhenAJobWasQueuedNotWhenItStarted() throws {
+        func job(_ id: Int, hour: Int, queue: Double) -> SnapshotJob {
+            DiagnoseSeed.snapshotJob(
+                DiagnoseSeed.Job(
+                    id: id, workflow: "ci", pool: .macOS, created: DiagnoseSeed.at(day: 1, hour: hour, minute: 0), queue: queue, duration: 600,
+                    cpu: [250], vcpus: 4, memory: 8 * gib, peakMemory: 6 * gib
+                ),
+                host: "Example Mac"
+            )
+        }
+        let slow = (0 ..< 12).map { job($0, hour: 13, queue: 7_200) }
+        let fast = (100 ..< 112).map { job($0, hour: 15, queue: 0) }
+        let pool = try XCTUnwrap(SizingHistory.make(snapshot(jobs: slow + fast), now: DiagnoseSeed.midnight)?.pools[.mac])
+        XCTAssertEqual(pool.peakArrivalsPerHour, 12, "twelve queued in hour 13 and twelve in hour 15; by start time all 24 would fall in hour 15")
+        XCTAssertEqual(SizingHistory.make(snapshot(jobs: slow + fast), now: DiagnoseSeed.midnight)?.busiestHoursUTC, [13, 15])
     }
 
     func testHostHoursBecomeMeanUtilizationAndIdleShare() throws {

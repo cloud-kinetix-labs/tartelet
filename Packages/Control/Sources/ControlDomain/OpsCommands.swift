@@ -16,6 +16,7 @@ struct OpsCommands<Store: SettingsStore> {
     let slots: SlotController?
     let eventLog: EventLog
     let logsDirectory: URL
+    let bundleTemporaryDirectory: URL
     let readCapacity: @Sendable ([RunnerPool: String]) async throws -> HostCapacityReading
     let sshCredentialsStores: [RunnerPool: VirtualMachineSSHCredentialsStore]
     let gitHubCredentialsStore: GitHubCredentialsStore
@@ -318,7 +319,7 @@ private extension OpsCommands {
 
     func writeBundle(to output: String?) async throws -> String {
         let destination = URL(fileURLWithPath: output ?? FileManager.default.currentDirectoryPath + "/tartelet-bundle.zip")
-        let scratch = FileManager.default.temporaryDirectory.appending(path: "tartelet-bundle-\(UUID().uuidString)")
+        let scratch = bundleTemporaryDirectory.appending(path: "tartelet-bundle-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
 
@@ -350,7 +351,7 @@ private extension OpsCommands {
             }
         }
 
-        let archive = FileManager.default.temporaryDirectory.appending(path: "tartelet-bundle-\(UUID().uuidString).zip")
+        let archive = bundleTemporaryDirectory.appending(path: "tartelet-bundle-\(UUID().uuidString).zip")
         defer { try? FileManager.default.removeItem(at: archive) }
         try zip(scratch, to: archive)
         do {

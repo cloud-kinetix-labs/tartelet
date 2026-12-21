@@ -157,7 +157,10 @@ private extension VMCommands {
         guard let named = invocation.strings["--as"]?.first else {
             return usage("vm copy needs --as NAME. Usage: tartelet \(invocation.command.usage)")
         }
-        let sourceSystem = manualMachines.machines.first { $0.id.name == source }?.spec?.os
+        var sourceSystem = manualMachines.machines.first { $0.id.name == source }?.spec?.os
+        if sourceSystem == nil {
+            sourceSystem = (try? await manualMachines.localImages(templates: [], roles: []))?.first { $0.name == source }?.spec.os
+        }
         try await manualMachines.createCopy(of: source, named: named, dryRun: dryRun)
         return await reply(CopyProjection(
             name: named, ownership: "persistentCopy", source: source, dryRun: dryRun, hints: layoutHints(for: named, os: sourceSystem)

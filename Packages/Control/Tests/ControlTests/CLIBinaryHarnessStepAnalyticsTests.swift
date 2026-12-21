@@ -229,7 +229,7 @@ final class CLIBinaryHarnessStepAnalyticsTests: XCTestCase {
 }
 
 private func zipArtifact(_ xml: String) throws -> Data {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "cli-junit-\(UUID().uuidString)")
+    let folder = testDirectory.appending(path: "cli-junit-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let file = folder.appending(path: "junit.xml")

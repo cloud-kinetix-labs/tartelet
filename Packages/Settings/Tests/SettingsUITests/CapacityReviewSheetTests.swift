@@ -2,6 +2,7 @@ import AppKit
 import GitHubDomain
 import HistoryDomain
 import SettingsData
+import SettingsTestSupport
 @testable import SettingsUI
 import SwiftUI
 import VirtualMachineDomain
@@ -18,7 +19,7 @@ final class CapacityReviewSheetTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        suiteName = "CapacityReviewSheetTests-\(UUID().uuidString)"
+        suiteName = TestWorkspace.suiteName("CapacityReviewSheetTests")
         defaults = UserDefaults(suiteName: suiteName)
     }
 
@@ -101,12 +102,17 @@ final class CapacityReviewSheetTests: XCTestCase {
         try snapshot(host, named: "review-allocation-light")
         try snapshot(render(sheet, size: NSSize(width: 600, height: 440), appearance: .darkAqua), named: "review-allocation-dark")
 
-        press(.escape, in: host)
+        try await press(.escape, in: host)
         XCTAssertEqual(allocation.phase, .advised(advice), "Escape cancels the review, not the sheet")
         await allocation.review()
         settle()
-        press(.return, in: host)
-        await waitUntil { allocation.phase == .saved(RunnerMix(macOS: 2, linux: 4)) }
+        try await press(.return, in: host)
+        let saved = AllocationReview.Phase.saved(RunnerMix(macOS: 2, linux: 4))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while allocation.phase != saved, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(allocation.phase, saved, allocation.problem ?? "Return did not save the reviewed mix")
         XCTAssertEqual(store[pool: .macOS, \.numberOfVirtualMachines], 2)
         XCTAssertEqual(store[pool: .linux, \.numberOfVirtualMachines], 4)
         XCTAssertTrue(used.isEmpty, "the estimate's own Use stays out of the history section")
@@ -123,26 +129,25 @@ private extension CapacityReviewSheetTests {
         }
     }
 
-    func press(_ key: Key, in view: NSView) {
-        let event = NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0,
+    func press(_ key: Key, in view: NSView) async throws {
+        let window = try XCTUnwrap(view.window)
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
             context: nil, characters: key.characters, charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: key.rawValue
-        )
-        if let event {
-            _ = view.window?.performKeyEquivalent(with: event)
+        ))
+        // SwiftUI registers the new default action after replacing the review buttons.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !window.performKeyEquivalent(with: event) {
+            guard ContinuousClock.now < deadline else {
+                return XCTFail("The review window did not accept \(key)")
+            }
+            try await Task.sleep(for: .milliseconds(20))
         }
         settle()
     }
 
     func settle() {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-    }
-
-    func waitUntil(_ condition: () -> Bool) async {
-        for _ in 0 ..< 50 where !condition() {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-            await Task.yield()
-        }
     }
 
     /// Lays the view out in a window and lets its tasks (history load, capacity read) settle.

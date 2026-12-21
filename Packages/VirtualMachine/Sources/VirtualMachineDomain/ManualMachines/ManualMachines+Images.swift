@@ -51,6 +51,26 @@ extension ManualMachines {
         return (images, staleReferences.sorted())
     }
 
+    /// The guest each running launcher VM really runs, by the VM's name: the one its saved guest name or its status line's
+    /// process claims. Read-only: it saves nothing and discovers nothing.
+    public func ownGuestNames() async -> [String: String] {
+        guard let launcherHost else {
+            return [:]
+        }
+        let timeout = statusTimeout
+        var processes: [ManualMachineID: Int32] = [:]
+        for launcher in launchers {
+            if let process = await Self.readState(of: launcher, host: launcherHost, timeout: timeout).processID {
+                processes[launcher.id] = process
+            }
+        }
+        let running = await host.runningGuests().other
+        let own = Self.claimGuests(running, by: launchers, processIDs: processes).own
+        return Dictionary(uniqueKeysWithValues: launchers.compactMap { launcher in
+            own[launcher.id]?.displayName.map { (launcher.name, $0) }
+        })
+    }
+
     private func listedImages(
         in library: String, context: ImageListContext
     ) async throws -> (images: [LocalImage], claimedSpecs: [String: GuestSpec]) {

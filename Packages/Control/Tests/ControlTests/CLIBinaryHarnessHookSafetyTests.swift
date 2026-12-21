@@ -59,7 +59,7 @@ final class CLIBinaryHarnessHookSafetyTests: HookHarnessTestCase {
     }
 
     func testHugeStoredValuesNeverBreakTheCacheSummary() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "hooks-huge-\(UUID().uuidString)")
+        let folder = testDirectory.appending(path: "hooks-huge-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let hooksFile = folder.appending(path: "hooks.json")
@@ -99,7 +99,7 @@ final class CLIBinaryHarnessHookSafetyTests: HookHarnessTestCase {
         try await seedJobs(rig, harness)
         _ = try await run(harness, ["settings", "set", "analytics.hooks.repositories", "example-org/app"])
 
-        let victim = FileManager.default.temporaryDirectory.appending(path: "hook-victim-\(UUID().uuidString)")
+        let victim = testDirectory.appending(path: "hook-victim-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: victim, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: victim) }
         try Data("not json".utf8).write(to: victim.appending(path: "junk.json"))
@@ -124,7 +124,7 @@ final class CLIBinaryHarnessHookSafetyTests: HookHarnessTestCase {
         try await seedJobs(rig, harness)
         _ = try await run(harness, ["settings", "set", "analytics.hooks.repositories", "example-org/app"])
 
-        let outside = FileManager.default.temporaryDirectory.appending(path: "hook-outside-\(UUID().uuidString).json")
+        let outside = testDirectory.appending(path: "hook-outside-\(UUID().uuidString).json")
         try inboxReport(key: "outside").write(to: outside)
         defer { try? FileManager.default.removeItem(at: outside) }
         let inbox = rig.world.hookInbox
@@ -190,7 +190,7 @@ final class CLIBinaryHarnessHookSafetyTests: HookHarnessTestCase {
     }
 
     func testReadOnlyAnalyticsNeverRewriteTheHookStore() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "hooks-readonly-\(UUID().uuidString)")
+        let folder = testDirectory.appending(path: "hooks-readonly-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let hooksFile = folder.appending(path: "hooks.json")
@@ -230,7 +230,7 @@ final class CLIBinaryHarnessHookSafetyTests: HookHarnessTestCase {
     }
 
     func testAFailedSaveIsReportedInsteadOfClaimedAsStored() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "hooks-unsaved-\(UUID().uuidString)")
+        let folder = testDirectory.appending(path: "hooks-unsaved-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer {
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)

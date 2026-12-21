@@ -326,8 +326,11 @@ struct ImagesProjection: Encodable {
     }
 
     var selectedLibrary: String
+    /// The local machines only, as before.
     var machines: [Machine]
     var staleReferences: [VMLayout.StaleReference]
+    /// Where work runs: the host first, then each machine, each saying `where`.
+    var places: [Machine]
 
     init(
         selectedLibrary: String, images: [LocalImage], staleReferences: [VMLayout.StaleReference],
@@ -339,7 +342,7 @@ struct ImagesProjection: Encodable {
             where: "host", name: host.name, library: nil, system: "darwin", cpus: host.cpus, memoryBytes: host.memoryBytes,
             state: "running", protected: false, use: "host"
         )
-        machines = [hostRow] + images.map { image in
+        machines = images.map { image in
             Machine(
                 where: "vm",
                 name: image.name,
@@ -352,6 +355,7 @@ struct ImagesProjection: Encodable {
                 use: image.use.rawValue
             )
         }
+        places = [hostRow] + machines
     }
 }
 

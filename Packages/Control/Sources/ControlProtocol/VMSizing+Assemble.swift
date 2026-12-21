@@ -13,17 +13,18 @@ extension VMSizing.Planner {
         let linux = demands[1]
         let limit = macSeats
         let devOnMac = devSystem == .mac
+        let devHoldsSeatByDay = devOnMac && protectedDev == nil
         let seats = VMSizing.Seats(
-            limit: limit, ciNight: min(mac.guests, limit), ciDay: devOnMac ? min(mac.guests, max(0, limit - 1)) : min(mac.guests, limit),
+            limit: limit, ciNight: min(mac.guests, limit), ciDay: devHoldsSeatByDay ? min(mac.guests, max(0, limit - 1)) : min(mac.guests, limit),
             devSystem: devSystem.rawValue
         )
         let existing = existingDevNames()
-        let devName = devOnMac ? devMacName(existing) : nil
+        let devName = devHoldsSeatByDay ? devMacName(existing) : nil
         let roles = rolePlans(demands: demands, dev: dev, devSystem: devSystem, agent: agent, existing: existing)
-        let presets = presetPlans(seats: seats, devName: devName)
+        let presets = presetPlans(seats: seats, devName: devName, protectedDev: devOnMac ? protectedDev?.name : nil)
         let limits = autotuneLimits(demands: demands, budget: budget, dev: dev)
         let proposedMemory = roles.reduce(0) { $0 + $1.count * $1.memoryGiB } + budget.fixedMemoryGiB
-        notes(reading: reading, existing: existing, devName: devName, devOnMac: devOnMac, proposedMemory: proposedMemory, seats: seats)
+        notes(reading: reading, existing: existing, devName: devName, devOnMac: devHoldsSeatByDay, proposedMemory: proposedMemory, seats: seats)
         let commands = shortfall != nil ? [] : commandSteps(
             demands: demands, presets: presets, devName: devName, devExists: devOnMac && deviceExists(devName), limits: limits, reading: reading
         )
@@ -58,10 +59,10 @@ extension VMSizing.Planner {
         }) {
             return named.name
         }
-        if let running = input.guests.first(where: { !$0.managed && !$0.foreign && $0.guest == .darwin }) {
+        if let running = input.guests.first(where: { isDevCandidate($0) && machine(of: $0) == nil && $0.guest == .darwin }) {
             return running.name
         }
-        if let manual = input.machines.first(where: { $0.guest == .darwin && ($0.use == .manualVM || $0.use == .slotsRole) }) {
+        if let manual = input.machines.first(where: { $0.guest == .darwin && VMLayout.effectiveRole($0).map { $0.role == .dev && !$0.copy } == true }) {
             return manual.name
         }
         var taken = Set(input.machines.map(\.name) + input.guests.map(\.name) + existing)
@@ -72,13 +73,18 @@ extension VMSizing.Planner {
     private func rolePlans(
         demands: [VMSizing.Demand], dev: Size, devSystem: VMLayout.System, agent: VMLayout.System?, existing: [String]
     ) -> [VMSizing.RolePlan] {
+        let devNote: String?
+        if shortfall != nil {
+            devNote = "Not proposed: there is too little \(shortfall?.resource ?? "memory") for a dev VM at its floor; see shortfall."
+        } else if let protectedDev {
+            devNote = "\(protectedDev.name) is protected: it keeps its size and its macOS seat and no preset stops it."
+        } else {
+            devNote = existing.count > 1 ? "\(existing.count) guests are in use as dev VMs; the minimal layout has one." : nil
+        }
         var roles = [
             VMSizing.RolePlan(
-                role: "dev", system: devSystem.rawValue, count: shortfall == nil ? 1 : 0, vcpus: dev.vcpus, memoryGiB: dev.memoryGiB,
-                existing: existing,
-                note: shortfall != nil
-                    ? "Not proposed: there is too little \(shortfall?.resource ?? "memory") for a dev VM at its floor; see shortfall."
-                    : existing.count > 1 ? "\(existing.count) guests are in use as dev VMs; the minimal layout has one." : nil
+                role: "dev", system: devSystem.rawValue, count: shortfall == nil && !devIsAccounted ? 1 : 0, vcpus: dev.vcpus, memoryGiB: dev.memoryGiB,
+                existing: existing, note: devNote
             )
         ]
         for demand in demands where demand.guests > 0 {
@@ -93,22 +99,22 @@ extension VMSizing.Planner {
         if let agent {
             let names = input.machines.filter { VMLayout.parse($0.name)?.role == .agt }.map(\.name).sorted()
             roles.append(VMSizing.RolePlan(
-                role: "agt", system: agent.rawValue, count: 1, vcpus: VMSizing.agentSize.vcpus, memoryGiB: VMSizing.agentSize.memoryGiB,
-                existing: names, note: nil
+                role: "agt", system: agent.rawValue, count: shortfall == nil && !agentIsAccounted ? 1 : 0, vcpus: VMSizing.agentSize.vcpus,
+                memoryGiB: VMSizing.agentSize.memoryGiB, existing: names,
+                note: agentIsAccounted ? "The agent VM is protected and runs, so its CPU, memory and seat are already held outside the proposal." : nil
             ))
         }
         return roles
     }
 
-    private func presetPlans(seats: VMSizing.Seats, devName: String?) -> [VMSizing.PresetPlan] {
+    private func presetPlans(seats: VMSizing.Seats, devName: String?, protectedDev: String?) -> [VMSizing.PresetPlan] {
         guard seats.ciNight > 0 else {
             return []
         }
         guard let devName else {
-            return [VMSizing.PresetPlan(
-                name: VMSizing.ciPresetName, pool: seats.ciNight, vms: [],
-                when: "Always: dev runs on Linux and takes no macOS seat, so CI keeps both."
-            )]
+            let when = protectedDev.map { "Always: \($0) is protected and keeps its macOS seat, so CI gets the rest." }
+                ?? "Always: dev runs on Linux and takes no macOS seat, so CI keeps both."
+            return [VMSizing.PresetPlan(name: VMSizing.ciPresetName, pool: seats.ciNight, vms: [], when: when)]
         }
         return [
             VMSizing.PresetPlan(
@@ -125,8 +131,8 @@ extension VMSizing.Planner {
     // MARK: Autotune limits
 
     private func autotuneLimits(demands: [VMSizing.Demand], budget: VMSizing.Budget, dev: Size) -> VMSizing.Limits {
-        let agentUse = agentSystem() == nil ? Size(vcpus: 0, memoryBytes: 0) : VMSizing.agentSize
-        let floor = devFloorForLimits(budget)
+        let agentUse = agentReserve
+        let floor = devIsAccounted ? Size(vcpus: 0, memoryBytes: 0) : devFloorForLimits(budget)
         let roomCPU = max(0, budget.vcpus - floor.vcpus - agentUse.vcpus)
         let roomMemory = max(0, budget.memoryGiB - floor.memoryGiB - agentUse.memoryGiB)
         let active = demands.filter { $0.guests > 0 }

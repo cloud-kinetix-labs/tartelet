@@ -57,13 +57,16 @@ public enum VMSizing {
         public var managed: Bool
         /// Another tool's guest, which Tartelet cannot resize and which keeps its resources whatever is proposed.
         public var foreign: Bool
+        /// A protected VM: never suggested to stop, and its resources and seat stay.
+        public var isProtected: Bool
 
-        public init(name: String, guest: VMLayout.Guest, size: Size, managed: Bool = false, foreign: Bool = false) {
+        public init(name: String, guest: VMLayout.Guest, size: Size, managed: Bool = false, foreign: Bool = false, isProtected: Bool = false) {
             self.name = name
             self.guest = guest
             self.size = size
             self.managed = managed
             self.foreign = foreign
+            self.isProtected = isProtected
         }
     }
 

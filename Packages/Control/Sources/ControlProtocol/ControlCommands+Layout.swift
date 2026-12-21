@@ -82,7 +82,7 @@ public extension ControlCommands {
                 + "places:[{where:host|vm, name, system, state, role?, status, suggestion?, cpus?, memoryBytes?}], "
                 + "conforming:[name], nonConforming:[{name, system, use, role?, suggestion?, assumedSystem?}], missing:[dev|ci], "
                 + "problems:[{machine, problem, fix?}], macOS:{seats, limit, overLimit, holders:[name]}, "
-                + "host?:{traits, evidence, stages:[{runsOn:host|vm, stage, reason, traits}], reserve?:{cpus, memoryGiB, reason}}}",
+                + "host?:{traits, evidence, notes:[text], stages:[{runsOn:host|vm, stage, reason, traits}], reserve?:{cpus, memoryGiB, reason}}}",
             errors: LayoutErrors.reads
         ),
         ControlCommand(
@@ -97,7 +97,7 @@ public extension ControlCommands {
                 + "`create` lists the dev VM or ci template the Mac would still lack, on macOS while a seat is free and on Linux after. "
                 + "`notes` flags a layout with several dev VMs, an over-limit macOS count, or a VM left without a suggested name.",
             result: "{dryRun, nothingToDo, staleReferences:[{name, library, fix}], "
-                + "places:[...as layout check], rows:[{machine, row, role, steps:[command]}], "
+                + "places:[...as layout check], rows:[{machine, row, role, steps:[command], byHand:[text]}], "
                 + "create:[{name, role, system}], problems:[{machine, problem, fix?}], macOS:{seats, limit, overLimit, holders:[name]}, notes:[text], "
                 + "host?:{as layout check}}",
             errors: LayoutErrors.reads

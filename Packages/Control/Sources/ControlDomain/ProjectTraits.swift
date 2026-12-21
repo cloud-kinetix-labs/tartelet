@@ -9,6 +9,12 @@ enum ProjectTraits {
         var traits: Set<VMLayout.Trait>
         /// `trait: path` for the first file that showed each trait.
         var evidence: [String]
+        /// What was not read: folders that could not be listed and a stop at the file limit. A trait in them is not shown.
+        var notes: [String] = []
+    }
+
+    private final class Unreadable {
+        var count = 0
     }
 
     struct ProjectUnreadable: Error {
@@ -16,6 +22,13 @@ enum ProjectTraits {
     }
 
     // The needles are split so that this file is not evidence for the traits it looks for.
+    /// Patterns, for a signal a plain string cannot say: a declared signing team (an ad hoc build, `CODE_SIGN_IDENTITY=-` with no
+    /// team, is not one). A repo that names a team signs its release with that team's certificate, held in a keychain.
+    private static let patterns: [(trait: VMLayout.Trait, expression: String)] = [
+        (.keychain, "DEVELOPMENT_" + "TEAM *= *[\"']?[A-Z0-9]{10}"),
+        (.keychain, "DEVELOPMENT_" + "TEAM: *[\"']?[A-Z0-9]{10}")
+    ]
+
     private static let signals: [(trait: VMLayout.Trait, needles: [String])] = [
         (.hypervisor, ["import " + "Virtualization", "import " + "Hypervisor", "VZVirtual" + "Machine", "security." + "virtualization", "vm." + "hypervisor", "tart " + "run", "tart " + "clone", "qemu-" + "system"]),
         (.usb, ["import " + "IOUSBHost", "device." + "usb", "idevice" + "id", "device" + "ctl"]),
@@ -39,12 +52,19 @@ enum ProjectTraits {
 
     static func read(at directory: String) throws -> Reading {
         var isDirectory: ObjCBool = false
+        let unreadable = Unreadable()
         guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue,
+              (try? FileManager.default.contentsOfDirectory(atPath: directory)) != nil,
               let walker = FileManager.default.enumerator(
-                  at: URL(fileURLWithPath: directory), includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]
+                  at: URL(fileURLWithPath: directory), includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [],
+                  errorHandler: { _, _ in
+                      unreadable.count += 1
+                      return true
+                  }
               ) else {
             throw ProjectUnreadable(path: directory)
         }
+        var truncated = false
         var found: [VMLayout.Trait: String] = [:]
         var visited = 0
         for case let url as URL in walker {
@@ -57,6 +77,7 @@ enum ProjectTraits {
             }
             visited += 1
             if visited > fileLimit {
+                truncated = true
                 break
             }
             guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true,
@@ -66,11 +87,21 @@ enum ProjectTraits {
             for signal in signals where found[signal.trait] == nil && signal.needles.contains(where: text.contains) {
                 found[signal.trait] = relative(url, to: directory)
             }
+            for pattern in patterns where found[pattern.trait] == nil && text.range(of: pattern.expression, options: .regularExpression) != nil {
+                found[pattern.trait] = relative(url, to: directory)
+            }
         }
-        let traits = Set(found.keys)
+        var notes: [String] = []
+        if unreadable.count > 0 { // swiftlint:disable:this empty_count
+            notes.append("\(unreadable.count) folder(s) could not be read, so a trait only they show is missing; add it with --needs.")
+        }
+        if truncated {
+            notes.append("Stopped after \(fileLimit) files, so a trait only later files show is missing; add it with --needs.")
+        }
         return Reading(
-            traits: traits,
-            evidence: VMLayout.Trait.allCases.compactMap { trait in found[trait].map { "\(trait.rawValue): \($0)" } }
+            traits: Set(found.keys),
+            evidence: VMLayout.Trait.allCases.compactMap { trait in found[trait].map { "\(trait.rawValue): \($0)" } },
+            notes: notes
         )
     }
 

@@ -52,7 +52,7 @@ class HookHarnessTestCase: XCTestCase {
         let binary = try CLIBinaryHarness.requireBinary()
         let world = World(historyDirectory: folder)
         world.configurePoolsReady()
-        let socket = "/tmp/tt-hk-\(UUID().uuidString.prefix(8)).sock"
+        let socket = "\(testDirectory.path)/tt-hk-\(UUID().uuidString.prefix(8)).sock"
         let server = ControlServer(
             socketPath: socket, logger: SilentLogger(),
             stream: { request, write in await world.service.stream(request, write: write) },

@@ -54,6 +54,7 @@ public final class ControlService<Store: SettingsStore> {
     public let eventLog: EventLog
     public let auditLog: AuditLog
     private let logsDirectory: URL
+    private let bundleTemporaryDirectory: URL
     let operations: OperationLog
     private let hooks: HookCommands
     let autotuneStore: AutotuneStore
@@ -91,6 +92,7 @@ public final class ControlService<Store: SettingsStore> {
         eventLog: EventLog? = nil,
         auditLog: AuditLog? = nil,
         logsDirectory: URL? = nil,
+        bundleTemporaryDirectory: URL = FileManager.default.temporaryDirectory,
         hooksDirectory: URL? = nil,
         autotuneDirectory: URL? = nil,
         hookTimeLimit: TimeInterval = TimeInterval(ControlCommands.hookTimeLimitSeconds),
@@ -123,6 +125,7 @@ public final class ControlService<Store: SettingsStore> {
         self.eventLog = eventLog ?? EventLog(directory: nil)
         self.auditLog = auditLog ?? AuditLog(directory: nil)
         self.logsDirectory = logsDirectory ?? FileManager.default.temporaryDirectory.appending(path: "tartelet-logs")
+        self.bundleTemporaryDirectory = bundleTemporaryDirectory
         operations = OperationLog(finishedRetention: ControlCommands.finishedTaskRetention)
         autotuneStore = AutotuneStore(directory: autotuneDirectory)
         self.now = now
@@ -215,9 +218,9 @@ public final class ControlService<Store: SettingsStore> {
         case ["images", "list"]:
             return await imagesList()
         case ["layout", "check"], ["layout", "plan"]:
-            return await layoutReply(invocation)
+            return await layoutReply(invocation, readOnly: request.readOnly)
         case ["layout", "size"]:
-            return await sizeReply(invocation)
+            return await sizeReply(invocation, readOnly: request.readOnly)
         case ["vm", "list"]:
             await manualMachines.refresh()
             return reply(ManualMachinesProjection(manualMachines))
@@ -962,7 +965,8 @@ extension ControlService {
     func ops() -> OpsCommands<Store> {
         OpsCommands(
             app: app, settingsStore: settingsStore, pools: pools, manualMachines: manualMachines, jobHistory: jobHistory,
-            slots: slots, eventLog: eventLog, logsDirectory: logsDirectory, readCapacity: readCapacity,
+            slots: slots, eventLog: eventLog, logsDirectory: logsDirectory,
+            bundleTemporaryDirectory: bundleTemporaryDirectory, readCapacity: readCapacity,
             sshCredentialsStores: sshCredentialsStores, gitHubCredentialsStore: gitHubCredentialsStore,
             maximumCounts: maximumCounts, operations: operations, status: { self.status() }, history: { HistoryProjection(self.jobHistory) },
             vmList: {

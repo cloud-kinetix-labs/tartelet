@@ -84,7 +84,10 @@ final class VMSizingProposalTests: XCTestCase {
         input.machines = [VMLayout.Machine(name: "dev", guest: .darwin, use: .unused)]
         input.staleReferences = [VMLayout.StaleReference(name: "dev-mac-01", library: "/Volumes/Lab")]
         let proposal = VMSizing.recommend(input)
-        XCTAssertEqual(proposal.presets.first { $0.name == "day" }?.vms, ["dev-mac-02"])
+        let named = proposal.presets.flatMap(\.vms)
+        XCTAssertEqual(proposal.presets.first { $0.name == "day" }?.vms, ["dev"], "an unused image named for dev is the dev VM, so no new name is made")
+        XCTAssertFalse(named.contains("dev-mac-01"), "a name whose library is offline is never proposed: \(named)")
+        XCTAssertEqual(proposal.staleReferences, input.staleReferences)
     }
 
     func testTheNextStepsAreTheValidateAndTuneLoop() {

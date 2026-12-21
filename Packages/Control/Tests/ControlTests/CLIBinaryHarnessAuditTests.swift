@@ -213,13 +213,13 @@ final class CLIBinaryHarnessAuditTests: XCTestCase {
 
     func testAuditRetentionBoundAndRestartSurvival() async throws {
         let binary = try CLIBinaryHarness.requireBinary()
-        let ops = FileManager.default.temporaryDirectory.appending(path: "audit-restart-\(UUID().uuidString)")
+        let ops = testDirectory.appending(path: "audit-restart-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: ops) }
 
         func serve(_ retention: Int) async throws -> ServedAudit {
             let world = World(opsFolder: ops, auditRetention: retention)
             world.configurePoolsReady()
-            let socket = "/tmp/tt-aud-\(UUID().uuidString.prefix(8)).sock"
+            let socket = "\(testDirectory.path)/tt-aud-\(UUID().uuidString.prefix(8)).sock"
             let server = ControlServer(
                 socketPath: socket, logger: SilentLogger(),
                 stream: { request, write in await world.service.stream(request, write: write) },
@@ -352,7 +352,7 @@ extension CLIBinaryHarnessAuditTests {
         let hooksRemove = try await run(harness, ["hooks", "remove", "poolStarted"])
         XCTAssertEqual(hooksRemove.exit, 0, hooksRemove.stdoutText)
 
-        let scratch = FileManager.default.temporaryDirectory.appending(path: "tt-aud-copy-\(UUID().uuidString.prefix(8)).txt")
+        let scratch = testDirectory.appending(path: "tt-aud-copy-\(UUID().uuidString.prefix(8)).txt")
         try Data("audit-copy\n".utf8).write(to: scratch)
         defer { try? FileManager.default.removeItem(at: scratch) }
         let copied = try await run(

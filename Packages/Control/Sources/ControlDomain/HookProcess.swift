@@ -22,13 +22,13 @@ enum HookProcess {
 
     private static func runSync(command: String, environment: [String: String], timeout: TimeInterval) -> Outcome {
         let started = Date()
-        let log = FileManager.default.temporaryDirectory.appending(path: "tartelet-hook-\(UUID().uuidString).log")
-        let logPath = log.path(percentEncoded: false)
-        FileManager.default.createFile(atPath: logPath, contents: nil, attributes: [.posixPermissions: 0o600])
-        defer { try? FileManager.default.removeItem(at: log) }
+        guard let log = tmpfile() else {
+            return Outcome(exit: 127, output: "The hook log could not be opened.", durationMs: elapsedMs(since: started), timedOut: false)
+        }
+        defer { fclose(log) }
 
         var pid: pid_t = 0
-        guard spawn(command: command, environment: environment, logPath: logPath, pid: &pid) else {
+        guard spawn(command: command, environment: environment, log: fileno(log), pid: &pid) else {
             return Outcome(exit: 127, output: "The hook command could not be started.", durationMs: elapsedMs(since: started), timedOut: false)
         }
 
@@ -55,13 +55,13 @@ enum HookProcess {
             }
             Thread.sleep(forTimeInterval: 0.02)
         }
-        let text = readOutput(log)
+        let text = readOutput(fileno(log))
         let exit: Int32 = timedOut ? 124 : exitCode(status)
         return Outcome(exit: exit, output: text, durationMs: elapsedMs(since: started), timedOut: timedOut)
     }
 
     /// Starts `/bin/sh -c` as its own process group, with a closed descriptor table besides the log.
-    private static func spawn(command: String, environment: [String: String], logPath: String, pid: inout pid_t) -> Bool {
+    private static func spawn(command: String, environment: [String: String], log: Int32, pid: inout pid_t) -> Bool {
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
         guard posix_spawn_file_actions_init(&actions) == 0, posix_spawnattr_init(&attributes) == 0 else {
@@ -72,7 +72,7 @@ enum HookProcess {
             posix_spawnattr_destroy(&attributes)
         }
         posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, logPath, O_WRONLY, 0)
+        posix_spawn_file_actions_adddup2(&actions, log, STDOUT_FILENO)
         posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO)
         posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
         posix_spawnattr_setpgroup(&attributes, 0)
@@ -115,14 +115,16 @@ enum HookProcess {
         return 1
     }
 
-    private static func readOutput(_ url: URL) -> String {
-        guard let handle = try? FileHandle(forReadingFrom: url) else {
+    private static func readOutput(_ descriptor: Int32) -> String {
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        do {
+            let end = try handle.seekToEnd()
+            try handle.seek(toOffset: end - min(end, UInt64(outputLimit)))
+            let data = try handle.read(upToCount: outputLimit) ?? Data()
+            return String(decoding: data, as: UTF8.self)
+        } catch {
             return ""
         }
-        defer { try? handle.close() }
-        let data = (try? handle.readToEnd()) ?? Data()
-        let clipped = data.count > outputLimit ? data.suffix(outputLimit) : data
-        return String(bytes: clipped, encoding: .utf8) ?? ""
     }
 
     private static func elapsedMs(since started: Date) -> Int {

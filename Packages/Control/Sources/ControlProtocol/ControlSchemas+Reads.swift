@@ -189,10 +189,11 @@ extension ControlSchemas {
     static let imagesList = ControlJSONSchema.object(
         [
             "selectedLibrary": .string(),
-            "machines": .array(image),
+            "machines": .array(image, description: "The local machines only."),
+            "places": .array(image, description: "Where work runs: the host first (use host), then each machine, each with `where`."),
             "staleReferences": staleReferences
         ],
-        required: ["selectedLibrary", "machines", "staleReferences"]
+        required: ["selectedLibrary", "machines", "places", "staleReferences"]
     )
 
     static let image = ControlJSONSchema.object(

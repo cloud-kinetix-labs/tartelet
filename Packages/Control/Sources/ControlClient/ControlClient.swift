@@ -12,6 +12,16 @@ public struct ControlClientResult: Equatable, Sendable {
 /// It never parses a command's flags, so a newer command can still talk to an older app. `vm exec` and `analytics report`
 /// carry standard input with the request, and `--host` runs the command on another Mac.
 public struct ControlClient: Sendable {
+    enum TopLevelFlag: String, CaseIterable {
+        case version = "--version"
+        case help = "--help"
+        case shortHelp = "-h"
+
+        static func isHelp(_ word: String) -> Bool {
+            word == help.rawValue || word == shortHelp.rawValue
+        }
+    }
+
     public struct Version: Encodable, Equatable, Sendable {
         public var version: String
         public var build: String
@@ -73,17 +83,23 @@ public struct ControlClient: Sendable {
     }
 
     /// Runs the command. On a terminal the listings that name where work runs print tables; `--json` keeps the JSON there and
-    /// `--text` prints the tables to a pipe.
-    public func run(_ argv: [String], terminal: Bool = isatty(STDOUT_FILENO) == 1) -> ControlClientResult {
+    /// `--text` prints the tables to a pipe. Help is never a table.
+    public func run(_ argv: [String], terminal: Bool = false) -> ControlClientResult {
         let own = argv.prefix(while: { $0 != "--" })
-        let wantsJSON = own.contains("--json")
-        let wantsText = own.contains("--text")
-        let command = argv.enumerated().filter { index, word in
+        var bare = argv.filter { $0 != "--json" && $0 != "--text" }
+        if let index = bare.firstIndex(of: "--host"), index + 1 < bare.count {
+            bare.removeSubrange(index ... index + 1)
+        }
+        let words = ControlCommands.match(bare)?.command.words
+        let asksForHelp = own.contains(where: TopLevelFlag.isHelp)
+        let tabled = !asksForHelp && (words.map { ControlText.supports($0) } ?? false)
+        let wantsJSON = tabled && own.contains("--json")
+        let wantsText = tabled && own.contains("--text")
+        let command = tabled ? argv.enumerated().filter { index, word in
             !((word == "--json" || word == "--text") && index < own.count)
-        }.map(\.element)
+        }.map(\.element) : argv
         let result = execute(command)
-        guard wantsText || (terminal && !wantsJSON), result.exit == 0,
-              let words = ControlCommands.match(command)?.command.words,
+        guard tabled, wantsText || (terminal && !wantsJSON), result.exit == 0, let words,
               let text = ControlText.render(words: words, stdout: result.stdout) else {
             return result
         }
@@ -91,18 +107,18 @@ public struct ControlClient: Sendable {
     }
 
     func execute(_ argv: [String]) -> ControlClientResult {
-        if argv.isEmpty || ["help", "--help", "-h"].contains(argv[0]) {
-            return help(for: Array(argv.dropFirst()))
+        if argv.isEmpty || argv[0] == "help" || TopLevelFlag.isHelp(argv[0]) {
+            return help(for: Array(argv.dropFirst()), exact: argv.first == "help")
         }
         // After `--` a `--help` is a command's own argument, as in `vm exec qa-1 -- git --help`.
         let own = Array(argv.prefix(while: { $0 != "--" }))
-        if own.contains("--help") || own.contains("-h") {
-            return help(for: own.filter { $0 != "--help" && $0 != "-h" })
+        if own.contains(where: TopLevelFlag.isHelp) {
+            return help(for: own.filter { !TopLevelFlag.isHelp($0) })
         }
         switch argv {
         case ["schema"]:
             return output(ControlJSON.line(ControlReply(app: nil, result: ControlCommands.Schema())))
-        case ["version"], ["--version"]:
+        case ["version"], [TopLevelFlag.version.rawValue]:
             return versions()
         case let words where words.starts(with: ["mcp", "serve"]):
             return failure(
@@ -129,8 +145,28 @@ public struct ControlClient: Sendable {
         }
     }
 
-    private func help(for argv: [String]) -> ControlClientResult {
-        output(ControlJSON.line(ControlReply(app: nil, result: ControlHelp(argv: argv))))
+    private func help(for argv: [String], exact: Bool = false) -> ControlClientResult {
+        // Validate quoted topics and flags without changing the tokens used to render help.
+        let words = argv.prefix { $0 != "--" }
+            .filter { TopLevelFlag(rawValue: $0) == nil }
+            .flatMap { $0.components(separatedBy: " ") }
+        guard Self.isHelpTopic(words, exact: exact) else {
+            return failure(.usage, code: "usage", message: "Unknown command. Run `tartelet help` for the list.")
+        }
+        return output(ControlJSON.line(ControlReply(app: nil, result: ControlHelp(argv: argv))))
+    }
+
+    private static func isHelpTopic(_ words: [String], exact: Bool) -> Bool {
+        if words.isEmpty || ControlCommands.all.contains(where: { $0.words.starts(with: words) }) {
+            return true
+        }
+        guard !exact, let (command, arguments) = ControlCommands.match(words) else {
+            return false
+        }
+        // A help flag can follow arguments. A bare word after a group must name a subcommand.
+        return arguments.first?.hasPrefix("-") == true || !ControlCommands.all.contains { other in
+            other.words.count > command.words.count && other.words.starts(with: command.words)
+        }
     }
 }
 
@@ -282,7 +318,7 @@ extension ControlClient {
     /// Host paths are resolved against this process's working directory, so a relative path names the caller's file
     /// rather than a file beside the app.
     func resolvedCopyFileArgv(_ argv: [String]) -> [String] {
-        if let index = argv.firstIndex(of: "--project"), index + 1 < argv.count,
+        if let index = argv.firstIndex(of: "--project"), index + 1 < argv.count, !argv[index + 1].hasPrefix("--"),
            ControlCommands.match(argv)?.command.words.first == "layout" {
             var resolved = argv
             resolved[index + 1] = Self.absoluteHostPath(argv[index + 1])

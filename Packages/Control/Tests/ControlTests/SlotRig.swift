@@ -62,7 +62,7 @@ final class SlotRig {
     var poolRunning = 0
     var outsideGuests = 0
 
-    init(socket: String = "/tmp/tt-slots-\(UUID().uuidString.prefix(8)).sock", retryAfter: TimeInterval = 60) async throws {
+    init(socket: String = "\(testDirectory.path)/tt-slots-\(UUID().uuidString.prefix(8)).sock", retryAfter: TimeInterval = 60) async throws {
         self.socket = socket
         world.slotRetryAfter = retryAfter
         let world = world

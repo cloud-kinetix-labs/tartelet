@@ -51,20 +51,20 @@ enum SizingHistory {
         )
     }
 
-    /// Jobs started in each hour that had any, so quiet nights do not water down the busy hours.
+    /// Jobs queued in each hour that had any (a saturated pool caps starts at its service rate, so starts understate arrivals), so quiet nights do not water down the busy hours.
     private static func arrivalsPerActiveHour(_ jobs: [SnapshotJob]) -> [Double] {
         var counts: [Int: Int] = [:]
         for job in jobs {
-            counts[Int((job.startedAt ?? job.createdAt).timeIntervalSince1970 / 3_600), default: 0] += 1
+            counts[Int(job.createdAt.timeIntervalSince1970 / 3_600), default: 0] += 1
         }
         return counts.values.map(Double.init)
     }
 
-    /// The UTC hours of day whose job starts reach three quarters of the busiest hour's, at most six of them.
+    /// The UTC hours of day whose job arrivals reach three quarters of the busiest hour's, at most six of them.
     private static func busiestHours(_ jobs: [SnapshotJob]) -> [Int] {
         var byHour: [Int: Int] = [:]
         for job in jobs {
-            byHour[Int((job.startedAt ?? job.createdAt).timeIntervalSince1970 / 3_600) % 24, default: 0] += 1
+            byHour[Int(job.createdAt.timeIntervalSince1970 / 3_600) % 24, default: 0] += 1
         }
         guard let top = byHour.values.max() else {
             return []

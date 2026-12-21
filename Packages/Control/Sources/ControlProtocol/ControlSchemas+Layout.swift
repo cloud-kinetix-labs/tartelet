@@ -58,6 +58,7 @@ extension ControlSchemas {
         [
             "traits": .array(.string(enum: VMLayout.Trait.allCases.map(\.rawValue))),
             "evidence": .array(.string(), description: "Where each trait was found, when it was read from a project."),
+            "notes": .array(.string(), description: "What could not be read from the project: a trait only that would show is missing."),
             "stages": .array(.object(
                 [
                     "runsOn": where_,
@@ -73,7 +74,7 @@ extension ControlSchemas {
                 description: "What the Mac keeps free for the stages that run on it. Absent when no stage needs the host."
             )
         ],
-        required: ["traits", "evidence", "stages"],
+        required: ["traits", "evidence", "notes", "stages"],
         description: "Per stage of the project, whether a VM can do it or the host must. Present with --needs or --project."
     )
 
@@ -117,9 +118,10 @@ extension ControlSchemas {
                     "machine": .string(),
                     "row": .string(),
                     "role": .string(enum: ["dev", "ci", "agt", "run", "qa"]),
-                    "steps": .array(.string())
+                    "steps": .array(.string()),
+                    "byHand": .array(.string(), description: "What a person does or decides; the plan never unprotects or removes a protected VM.")
                 ],
-                required: ["machine", "row", "role", "steps"]
+                required: ["machine", "row", "role", "steps", "byHand"]
             )),
             "create": .array(.object(
                 ["name": .string(), "role": .string(enum: ["dev", "ci"]), "system": .string(enum: ["mac", "lnx"])],

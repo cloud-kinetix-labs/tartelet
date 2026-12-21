@@ -260,14 +260,20 @@ final class CLIBinaryHarnessKeepAwakeTests: XCTestCase {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
+        let output: Data
         do {
             try process.run()
+            output = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
         } catch {
             XCTFail("pmset could not run: \(error)")
             return false
         }
-        let output = String(bytes: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return output.contains("PreventUserIdleSystemSleep") && output.contains("Tartelet keep-awake")
+        guard process.terminationStatus == 0 else {
+            XCTFail("pmset exited with status \(process.terminationStatus)")
+            return false
+        }
+        // Unrelated assertion names in pmset output can contain invalid UTF-8.
+        return output.contains("PreventUserIdleSystemSleep".utf8) && output.contains("Tartelet keep-awake".utf8)
     }
 }
