@@ -14,7 +14,7 @@ final class StandardInputSocketTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        path = "/tmp/tt-input-\(UUID().uuidString.prefix(8)).sock"
+        path = "\(testDirectory.path)/tt-input-\(UUID().uuidString.prefix(8)).sock"
     }
 
     override func tearDown() {

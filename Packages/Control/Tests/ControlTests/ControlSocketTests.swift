@@ -12,7 +12,7 @@ final class ControlSocketTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        path = "/tmp/tt-\(UUID().uuidString.prefix(8)).sock"
+        path = "\(testDirectory.path)/tt-\(UUID().uuidString.prefix(8)).sock"
     }
 
     override func tearDown() {
@@ -312,7 +312,7 @@ final class ControlSocketTests: XCTestCase {
     }
 
     func testTheCommandFindsTheSocketOfTheAppItShipsIn() async throws {
-        let app = FileManager.default.temporaryDirectory.appending(path: "ControlTests-\(UUID().uuidString)/Copy.app")
+        let app = testDirectory.appending(path: "ControlTests-\(UUID().uuidString)/Copy.app")
         defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
         try FileManager.default.createDirectory(at: app.appending(path: "Contents/Helpers"), withIntermediateDirectories: true)
         let info: [String: Any] = ["CFBundleIdentifier": "dk.shape.Tartelet.copy", "CFBundleShortVersionString": "0.13.0", "CFBundleVersion": "5"]

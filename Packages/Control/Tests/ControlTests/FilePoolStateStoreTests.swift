@@ -39,7 +39,7 @@ final class FilePoolStateStoreTests: XCTestCase {
     }
 
     private func makeRoot() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appending(path: "pool-state-\(UUID().uuidString)")
+        let url = testDirectory.appending(path: "pool-state-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         root = url
         return url

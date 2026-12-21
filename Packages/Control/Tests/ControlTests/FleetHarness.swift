@@ -97,7 +97,7 @@ enum FleetHarness {
     }
 
     static func configure(_ rig: SlotRig, entries: [FleetEntry], scratch: URL?) throws -> URL {
-        let folder = scratch ?? FileManager.default.temporaryDirectory.appending(path: "fleet-\(UUID().uuidString)")
+        let folder = scratch ?? testDirectory.appending(path: "fleet-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var listed: [String: [String: String]] = [:]
         for entry in entries {
@@ -130,7 +130,7 @@ enum FleetHarness {
         world.telemetry.record(HostTelemetrySample(
             date: hostSampleAt, host: host, utilizationPercent: 55, idlePercent: 45, queueDepth: 0, jobRunning: false
         ))
-        let socket = "/tmp/tt-fp-\(UUID().uuidString.prefix(8)).sock"
+        let socket = "\(testDirectory.path)/tt-fp-\(UUID().uuidString.prefix(8)).sock"
         let server = ControlServer(
             socketPath: socket, logger: SilentLogger(),
             stream: { request, write in await world.service.stream(request, write: write) },

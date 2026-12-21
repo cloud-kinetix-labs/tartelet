@@ -19,9 +19,9 @@ final class ExecHostTests: XCTestCase {
     private let asked = Mark()
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appending(path: "ControlTests-host-\(UUID().uuidString)")
+        folder = testDirectory.appending(path: "ControlTests-host-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        path = "/tmp/tt-host-\(UUID().uuidString.prefix(8)).sock"
+        path = "\(testDirectory.path)/tt-host-\(UUID().uuidString.prefix(8)).sock"
         let ssh = folder.appending(path: "ssh").path(percentEncoded: false)
         try Data(Self.ssh.utf8).write(to: URL(fileURLWithPath: ssh))
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ssh)

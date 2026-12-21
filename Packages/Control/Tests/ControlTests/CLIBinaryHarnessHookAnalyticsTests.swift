@@ -154,7 +154,7 @@ final class CLIBinaryHarnessHookAnalyticsTests: HookHarnessTestCase {
     }
 
     func testAnalyticsCacheRejectsABadSinceAndHooksSurviveARestart() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "hooks-restart-\(UUID().uuidString)")
+        let folder = testDirectory.appending(path: "hooks-restart-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
 

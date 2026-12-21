@@ -72,13 +72,13 @@ final class CLIBinaryHarnessHooksTests: XCTestCase {
 
     func testHooksTestRunsNowAndReportsExitCodeAndOutput() async throws {
         let (_, harness) = try await started()
-        let marker = FileManager.default.temporaryDirectory.appending(path: "hook-test-\(UUID().uuidString).txt")
+        let marker = testDirectory.appending(path: "hook-test-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: marker) }
 
         let unset = try await run(harness, ["hooks", "test", "poolStarted"])
         XCTAssertEqual(unset.exit, 1, unset.stdoutText)
 
-        let command = "printf 'hook-out\\n'; printf 'hook-err\\n' >&2; echo ran > '\(marker.path)'; exit 7"
+        let command = "/usr/bin/stat -f 'links=%l' /dev/fd/1; printf 'hook-out\\n'; printf 'hook-err\\n' >&2; echo ran > '\(marker.path)'; exit 7"
         let saved = try await run(harness, ["hooks", "set", "poolStarted", command])
         XCTAssertEqual(saved.exit, 0, saved.stdoutText)
 
@@ -87,6 +87,7 @@ final class CLIBinaryHarnessHooksTests: XCTestCase {
         XCTAssertEqual(tested.result["event"] as? String, "poolStarted")
         XCTAssertEqual(tested.result["exit"] as? Int, 7)
         let output = tested.result["output"] as? String ?? ""
+        XCTAssertTrue(output.contains("links=0"), "the hook log must have no directory entry")
         XCTAssertTrue(output.contains("hook-out"), output)
         XCTAssertTrue(output.contains("hook-err"), output)
         XCTAssertNotNil(tested.result["durationMs"] as? Int)
@@ -100,7 +101,7 @@ final class CLIBinaryHarnessHooksTests: XCTestCase {
 
     func testHookRunsOnPoolStartAndFailureDoesNotChangePoolBehaviour() async throws {
         let (rig, harness) = try await started()
-        let marker = FileManager.default.temporaryDirectory.appending(path: "hook-pool-\(UUID().uuidString).txt")
+        let marker = testDirectory.appending(path: "hook-pool-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: marker) }
 
         let command = "echo \"$TARTELET_HOOK_EVENT $TARTELET_HOOK_POOL\" > '\(marker.path)'; exit 9"
@@ -126,7 +127,7 @@ final class CLIBinaryHarnessHooksTests: XCTestCase {
             return last?["exit"] as? Int == 9
         }
 
-        let stoppedMarker = FileManager.default.temporaryDirectory.appending(path: "hook-pool-stop-\(UUID().uuidString).txt")
+        let stoppedMarker = testDirectory.appending(path: "hook-pool-stop-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: stoppedMarker) }
         let stopHook = try await run(harness, ["hooks", "set", "poolStopped", "echo poolStopped > '\(stoppedMarker.path)'; exit 8"])
         XCTAssertEqual(stopHook.exit, 0, stopHook.stdoutText)
@@ -143,10 +144,10 @@ final class CLIBinaryHarnessHooksTests: XCTestCase {
         let (_, harness) = try await started()
         var timed = harness
         timed.timeout = 60
-        let marker = FileManager.default.temporaryDirectory.appending(path: "hook-timeout-\(UUID().uuidString).txt")
+        let marker = testDirectory.appending(path: "hook-timeout-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: marker) }
 
-        let pidFile = FileManager.default.temporaryDirectory.appending(path: "hook-timeout-pid-\(UUID().uuidString).txt")
+        let pidFile = testDirectory.appending(path: "hook-timeout-pid-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: pidFile) }
         let command = "echo $$ > '\(pidFile.path)'; sleep 90; echo survived > '\(marker.path)'"
         let saved = try await run(timed, ["hooks", "set", "poolStopped", command])
@@ -191,7 +192,7 @@ final class CLIBinaryHarnessHooksTests: XCTestCase {
         rig.world.gitHub.privateKey = Data(planted.utf8)
         setenv("TARTELET_PLANTED_SECRET", planted, 1)
         defer { unsetenv("TARTELET_PLANTED_SECRET") }
-        let dump = FileManager.default.temporaryDirectory.appending(path: "hook-env-\(UUID().uuidString).txt")
+        let dump = testDirectory.appending(path: "hook-env-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: dump) }
 
         let command = "env > '\(dump.path)'; printf '%s\\n' \"$TARTELET_HOOK_EVENT\""
@@ -210,8 +211,8 @@ final class CLIBinaryHarnessHooksTests: XCTestCase {
 
     func testSlotsSettledAndBlockedHooksRunWithoutChangingSlots() async throws {
         let (rig, harness) = try await started()
-        let settled = FileManager.default.temporaryDirectory.appending(path: "hook-settled-\(UUID().uuidString).txt")
-        let blocked = FileManager.default.temporaryDirectory.appending(path: "hook-blocked-\(UUID().uuidString).txt")
+        let settled = testDirectory.appending(path: "hook-settled-\(UUID().uuidString).txt")
+        let blocked = testDirectory.appending(path: "hook-blocked-\(UUID().uuidString).txt")
         defer {
             try? FileManager.default.removeItem(at: settled)
             try? FileManager.default.removeItem(at: blocked)
@@ -247,7 +248,7 @@ final class CLIBinaryHarnessHooksTests: XCTestCase {
 
     func testRunnerFinishedHookRunsWhenAGuestExits() async throws {
         let (rig, harness) = try await started()
-        let marker = FileManager.default.temporaryDirectory.appending(path: "hook-runner-\(UUID().uuidString).txt")
+        let marker = testDirectory.appending(path: "hook-runner-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: marker) }
 
         let saved = try await run(harness, ["hooks", "set", "runnerFinished", "echo \"$TARTELET_HOOK_EVENT\" > '\(marker.path)'"])
