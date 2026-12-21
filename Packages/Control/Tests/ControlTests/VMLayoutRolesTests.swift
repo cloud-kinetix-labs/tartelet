@@ -160,6 +160,18 @@ final class VMLayoutRolesTests: XCTestCase {
         XCTAssertTrue(slotted?.byHand.contains { $0.contains("slots role remove svc2") } == true)
     }
 
+    func testAGuestNameWithSpacesIsOneShellWord() throws {
+        let plan = VMLayout.plan([
+            VMLayout.Machine(name: "svc1", guest: .other, use: .manualVM, isProtected: true, isLauncher: true, guestName: "Svc One"),
+            VMLayout.Machine(name: "desk 2", guest: .other, use: .manualVM, isLauncher: true, guestName: "it's")
+        ])
+        XCTAssertTrue(plan.rows.first { $0.machine == "svc1" }?.steps[0].contains("--guest-name 'Svc One' --os linux") == true, "\(plan.rows)")
+        XCTAssertEqual(plan.rows.first { $0.machine == "desk 2" }?.steps, [
+            "tartelet vm add dev-lnx-02 --launcher --guest-name 'it'\\''s' --os linux --start <START> --stop <STOP> --status <STATUS>",
+            "tartelet vm remove 'desk 2'"
+        ])
+    }
+
     func testALauncherGuestNameIsTheRunningGuestsOrAPlaceholderNeverAGuess() throws {
         let unknown = VMLayout.plan([VMLayout.Machine(name: "svc1", guest: .other, use: .manualVM, isProtected: true, isLauncher: true)])
         let row = try XCTUnwrap(unknown.rows.first)
