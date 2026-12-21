@@ -21,7 +21,7 @@ final class CLIBinaryHarnessLayoutTests: LayoutHarnessTestCase {
         let convention = try XCTUnwrap(reply.result["layout"] as? [String: Any])
         XCTAssertEqual(convention["name"] as? String, "<role>-<os>-<NN>")
         XCTAssertEqual(convention["macOSGuestLimit"] as? Int, 2)
-        XCTAssertEqual((convention["roles"] as? [[String: Any]])?.compactMap { $0["role"] as? String }, ["dev", "ci", "agt"])
+        XCTAssertEqual((convention["roles"] as? [[String: Any]])?.compactMap { $0["role"] as? String }, ["dev", "ci", "agt", "run", "qa"])
         try await assertMatchesResultSchema(offline, reply, command: ["help"])
     }
 
@@ -60,7 +60,7 @@ final class CLIBinaryHarnessLayoutTests: LayoutHarnessTestCase {
         XCTAssertEqual((check["errors"] as? [[String: Any]])?.compactMap { $0["code"] as? String }.contains("tartMissing"), true)
         let plan = try XCTUnwrap(commands.first { ($0["words"] as? [String]) == ["layout", "plan"] })
         XCTAssertEqual(plan["writes"] as? Bool, false, "a plan writes nothing, so a read-only caller may ask for one")
-        XCTAssertEqual((plan["flags"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, ["--dry-run"])
+        XCTAssertEqual((plan["flags"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, ["--dry-run", "--needs", "--project"])
     }
 
     func testLayoutCheckReportsThisMacAndExitsZeroWithFindings() async throws {
@@ -76,20 +76,26 @@ final class CLIBinaryHarnessLayoutTests: LayoutHarnessTestCase {
 
         XCTAssertEqual(reply.result["convention"] as? String, "<role>-<os>-<NN>")
         XCTAssertEqual(reply.result["follows"] as? Bool, false)
-        XCTAssertEqual(reply.result["missing"] as? [String], ["dev", "ci"])
+        XCTAssertEqual(reply.result["missing"] as? [String], [], "the pool templates are ci templates and lab-2 is a dev VM")
         let unnamed = try XCTUnwrap(reply.result["nonConforming"] as? [[String: Any]])
         XCTAssertEqual(
             unnamed.compactMap { $0["name"] as? String },
-            ["base", "ci-mac", "lab-2", "linux-1", "linux-template", "mac-template", "qa-1"],
-            "the runner clone is a per-job copy and is not judged"
+            ["ci-mac", "linux-1", "qa-1"],
+            "the runner clone is a per-job copy, the base image keeps its name, a pool template is named by a saved setting, "
+                + "and lab-2 is in a Tart library Tartelet does not manage"
         )
         let byName = Dictionary(uniqueKeysWithValues: unnamed.map { ($0["name"] as? String ?? "", $0) })
-        XCTAssertEqual(byName["mac-template"]?["suggestion"] as? String, "ci-mac-02")
-        XCTAssertEqual(byName["mac-template"]?["use"] as? String, "poolTemplate")
-        XCTAssertEqual(byName["mac-template"]?["system"] as? String, "darwin")
         XCTAssertEqual(byName["linux-1"]?["suggestion"] as? String, "dev-lnx-01")
         XCTAssertEqual(byName["qa-1"]?["system"] as? String, "other")
-        XCTAssertNil(byName["qa-1"]?["suggestion"], "a launcher VM's system is unknown, so no name is invented")
+        XCTAssertEqual(byName["qa-1"]?["suggestion"] as? String, "qa-lnx-01", "a launcher VM nobody declared is taken for Linux")
+        XCTAssertEqual(byName["qa-1"]?["assumedSystem"] as? Bool, true)
+        let places = try XCTUnwrap(reply.result["places"] as? [[String: Any]])
+        XCTAssertEqual(places.first?["where"] as? String, "host", "the host is the first row")
+        XCTAssertEqual(places.filter { $0["where"] as? String == "host" }.count, 1)
+        XCTAssertEqual(places.first { $0["name"] as? String == "base" }?["status"] as? String, "image")
+        XCTAssertEqual(places.first { $0["name"] as? String == "lab-2" }?["status"] as? String, "unmanaged")
+        XCTAssertNil(places.first { $0["name"] as? String == "lab-2" }?["suggestion"], "an unmanaged guest is never named")
+        XCTAssertEqual(places.first { $0["name"] as? String == "mac-template" }?["status"] as? String, "kept")
 
         let seats = try XCTUnwrap(reply.result["macOS"] as? [String: Any])
         XCTAssertEqual(seats["limit"] as? Int, 2)
@@ -139,15 +145,18 @@ final class CLIBinaryHarnessLayoutTests: LayoutHarnessTestCase {
         XCTAssertEqual(rig.world.host.libraries, libraries, "layout plan renames and creates nothing")
         try await assertMatchesResultSchema(harness, reply, command: ["layout", "plan"])
 
-        let renames = try XCTUnwrap(reply.result["renames"] as? [[String: Any]])
-        let byFrom = Dictionary(uniqueKeysWithValues: renames.map { ($0["from"] as? String ?? "", $0) })
-        XCTAssertEqual(byFrom["mac-template"]?["to"] as? String, "ci-mac-02")
-        XCTAssertTrue((byFrom["mac-template"]?["references"] as? String ?? "").contains("pool"))
-        XCTAssertEqual(byFrom["linux-1"]?["to"] as? String, "dev-lnx-01")
-        XCTAssertNil(byFrom["qa-1"], "no system is known for a launcher VM")
-        XCTAssertEqual((reply.result["create"] as? [[String: Any]])?.count, 0, "the renames already give the Mac a dev VM and a ci template")
+        XCTAssertNil(reply.result["renames"], "a machine keeps its name; a row points at it")
+        let rows = try XCTUnwrap(reply.result["rows"] as? [[String: Any]])
+        let byMachine = Dictionary(uniqueKeysWithValues: rows.map { ($0["machine"] as? String ?? "", $0) })
+        XCTAssertNil(byMachine["mac-template"], "a pool template is named by a saved setting and keeps its name")
+        XCTAssertNil(byMachine["base"], "a base image is never offered a name")
+        XCTAssertEqual(byMachine["linux-1"]?["row"] as? String, "dev-lnx-01")
+        let steps = try XCTUnwrap(byMachine["linux-1"]?["steps"] as? [String])
+        XCTAssertTrue(steps.first?.contains("--guest-name linux-1") == true, "\(steps)")
+        XCTAssertEqual(byMachine["qa-1"]?["row"] as? String, "qa-lnx-01")
+        XCTAssertEqual((reply.result["create"] as? [[String: Any]])?.count, 0, "the rows already give the Mac a dev VM and a ci template")
         let notes = try XCTUnwrap(reply.result["notes"] as? [String])
-        XCTAssertTrue(notes.contains { $0.contains("qa-1") }, "\(notes)")
+        XCTAssertTrue(notes.contains { $0.contains("qa-1") && $0.contains("not declared") }, "\(notes)")
     }
 
     func testLayoutPlanWithoutDryRunIsAUsageErrorBecauseThereIsNoWriteModeYet() async throws {

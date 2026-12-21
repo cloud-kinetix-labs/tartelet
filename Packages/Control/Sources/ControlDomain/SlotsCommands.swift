@@ -82,15 +82,15 @@ struct SlotsCommands {
     }
 
     /// Tags the role, then names the layout convention when the VM's name does not follow it. A role is a macOS VM, so a
-    /// conforming name is a `-mac-` one; the taken names are the roles already tagged.
+    /// conforming name is a `qa-mac-` one, and a run VM is told it is a poor fit; the taken names are the roles already tagged.
     private func addRole(_ invocation: ControlInvocation, dryRun: Bool, ifGeneration: Int?) async throws -> SlotRolesProjection {
         let name = invocation.arguments[0]
         let observation = try await controller.addRole(
             name, assumeMacOS: invocation.switches.contains("--macos"), dryRun: dryRun, ifGeneration: ifGeneration
         )
         let taken = await takenNames().union(observation.config.roles.map(\.name))
-        let hint = VMLayout.hint(for: name, system: .mac, taken: taken)
-        return SlotRolesProjection(observation, hints: hint.map { [$0] })
+        let hints = VMLayout.slotRoleHint(for: name, system: .mac, taken: taken)
+        return SlotRolesProjection(observation, hints: hints.isEmpty ? nil : hints)
     }
 
     private func reply(_ result: some Encodable) -> Data {
@@ -156,6 +156,8 @@ struct SlotsStatusProjection: Encodable {
     var plan: Plan?
     var settledGeneration: Int
     var actual: Actual
+    /// Where work runs: the host first, then each role VM.
+    var places: [VMLayout.Listed]
     var state: String
     var steps: [Step]
     var blocked: [Block]
@@ -199,6 +201,9 @@ struct SlotsStatusProjection: Encodable {
             hostMacOSGuests: inventory.hostMacOSGuests,
             outsidePlan: assessment?.outsidePlan
         )
+        places = [VMLayout.Listed.host(HostIdentity.current())] + actual.vms.map {
+            VMLayout.Listed(where: "vm", name: $0.name, system: "darwin", state: $0.state, detail: "slots role")
+        }
         state = assessment?.state.rawValue ?? SlotAssessment.State.settled.rawValue
         steps = assessment?.steps.map { Step(action: $0.action.rawValue, vm: $0.vm, ready: $0.ready, detail: $0.detail) } ?? []
         blocked = assessment?.blocked.map { Block(code: $0.code.rawValue, vm: $0.vm, message: $0.message) } ?? []

@@ -118,7 +118,8 @@ private extension VMCommands {
             statusCommand: status,
             cpuCount: invocation.counts["--cpus"] ?? 4,
             memoryBytes: UInt64(invocation.counts["--memory"] ?? 8) << 30,
-            guestName: invocation.strings["--guest-name"]?.first
+            guestName: invocation.strings["--guest-name"]?.first,
+            os: Self.launcherOS(invocation.strings["--os"]?.first)
         )
         if let existing = manualMachines.launcherNamed(name) {
             if existing == machine {
@@ -167,21 +168,23 @@ private extension VMCommands {
     func added(_ machine: ManualMachine, alreadyPresent: Bool, dryRun: Bool) async -> Data {
         await reply(AddProjection(
             machine: listed(machine), alreadyPresent: alreadyPresent, dryRun: dryRun,
-            hints: layoutHints(for: machine.id.name, os: machine.spec?.os)
+            hints: layoutHints(
+                for: machine.id.name, os: machine.spec?.os, role: machine.isProtected ? .run : nil, isLauncher: machine.id.isLauncher
+            )
         ))
     }
 
     /// A non-fatal hint when a new VM's name does not follow the layout convention; the name is never refused.
-    func layoutHints(for name: String, os: GuestOS?) async -> [String]? {
+    func layoutHints(for name: String, os: GuestOS?, role: VMLayout.Role? = nil, isLauncher: Bool = false) async -> [String]? {
         let system: VMLayout.System? = switch os {
         case .macOS?:
             .mac
         case .linux?:
             .lnx
         case .other?, nil:
-            nil
+            isLauncher ? .lnx : nil
         }
-        return VMLayout.hint(for: name, system: system, taken: await takenNames()).map { [$0] }
+        return VMLayout.hint(for: name, system: system, taken: await takenNames(), role: role).map { [$0] }
     }
 
     func remove(_ name: String, dryRun: Bool) async throws -> Data {
@@ -380,8 +383,20 @@ private extension VMCommands {
 
     static func launcherWouldChange(_ invocation: ControlInvocation) -> Bool {
         invocation.strings["--start"] != nil || invocation.strings["--stop"] != nil
-            || invocation.strings["--status"] != nil || invocation.strings["--guest-name"] != nil
+            || invocation.strings["--status"] != nil || invocation.strings["--guest-name"] != nil || invocation.strings["--os"] != nil
             || invocation.counts["--cpus"] != nil || invocation.counts["--memory"] != nil
+    }
+
+    /// `linux` or `macos` as `--os` takes them; anything else is not an OS.
+    static func launcherOS(_ text: String?) -> GuestOS? {
+        switch text?.lowercased() {
+        case "linux":
+            .linux
+        case "macos", "mac", "darwin":
+            .macOS
+        default:
+            nil
+        }
     }
 
     static func applyLauncherFlags(_ invocation: ControlInvocation, to machine: inout LauncherMachine) {
@@ -396,6 +411,9 @@ private extension VMCommands {
         }
         if let guest = invocation.strings["--guest-name"]?.first {
             machine.guestName = guest
+        }
+        if let os = invocation.strings["--os"]?.first {
+            machine.os = launcherOS(os)
         }
         if let cpus = invocation.counts["--cpus"] {
             machine.cpuCount = cpus
@@ -511,6 +529,7 @@ private struct LauncherProjection: Encodable {
     var stop: String
     var status: String
     var guestName: String?
+    var os: String?
     var cpus: Int
     var memoryGiB: Int
     var dryRun: Bool
@@ -521,6 +540,7 @@ private struct LauncherProjection: Encodable {
         stop = machine.stopCommand
         status = machine.statusCommand
         guestName = machine.guestName
+        os = machine.os?.rawValue
         cpus = machine.cpuCount
         memoryGiB = Int(machine.memoryBytes >> 30)
         self.dryRun = dryRun

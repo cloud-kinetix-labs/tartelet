@@ -102,7 +102,7 @@ final class CLIBinaryHarnessLayoutAgentTests: LayoutHarnessTestCase {
         try await seedOldNames(rig)
         let checked = try await Self.offMain { try mcp.call("layout_check") }
         XCTAssertTrue(checked.ok, checked.text)
-        XCTAssertEqual(checked.result["missing"] as? [String], ["dev", "ci"])
+        XCTAssertEqual(checked.result["missing"] as? [String], [])
         let planned = try await Self.offMain { try mcp.call("layout_plan", arguments: ["dryRun": true]) }
         XCTAssertTrue(planned.ok, planned.text)
         XCTAssertEqual(planned.result["dryRun"] as? Bool, true)

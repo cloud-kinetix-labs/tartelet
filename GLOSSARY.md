@@ -120,12 +120,12 @@ A Tart machine left off the manual list because a **Launcher VM** claims its nam
 _Avoid_: duplicate, alias
 
 **VM layout**:
-The recommended way to name and arrange a Mac's VMs: names of the form `<role>-<os>-<NN>`, one `dev-` VM, one `ci-` template and an `agt-` VM only when an agent must not see the operator's keys. `tartelet help layout` prints it, `tartelet layout check` compares a Mac with it, and `tartelet layout plan --dry-run` lists the steps to reach it. A name outside it is never refused.
+The recommended way to name and arrange a Mac's VMs: names of the form `<role>-<os>-<NN>`, one `dev-` VM, one `ci-` template and an `agt-` VM only when an agent must not see the operator's keys, plus a `run-` or `qa-` VM only when you need one. Work runs on the host (bare metal) or in a VM, and the layout says which stages need the host. `tartelet help layout` prints it, `tartelet layout check` compares a Mac with it, and `tartelet layout plan --dry-run` lists the steps to reach it. A name outside it is never refused.
 _Avoid_: naming policy, standard (when the advice is meant)
 _Not to be confused with_: a **Plan** of seats.
 
 **Layout role**:
-The `dev`, `ci` or `agt` in a VM's name under the **VM layout**: interactive work, a **Template** whose per-job copies run CI, or an autonomous agent kept away from the operator's keys.
+The `dev`, `ci`, `agt`, `run` or `qa` in a VM's name under the **VM layout**: interactive work, a **Template** whose per-job copies run CI, an autonomous agent kept away from the operator's keys, a long-lived machine you rely on staying up, or a persistent signed-in test guest that agents claim one at a time.
 _Not to be confused with_: a slots **Role**, a VM tagged so a **Plan** can give it a **Seat**. A VM can be both.
 
 **Protection**:

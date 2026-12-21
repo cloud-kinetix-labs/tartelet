@@ -1,3 +1,4 @@
+import ControlProtocol
 import Foundation
 import VirtualMachineDomain
 
@@ -64,6 +65,8 @@ struct StatusProjection: Encodable {
     /// Starts a login restore could not carry out, with the reasons a normal start would name.
     var restoreBlocked: [RestoreBlockProjection]
     var pools: [String: Pool]
+    /// Where work runs: the host first, then each pool's template as a VM.
+    var places: [VMLayout.Listed]
     var gitHub: GitHub
 }
 
@@ -166,9 +169,11 @@ struct CapacityProjection: Encodable {
     var externalGuestCount: Int?
     var usage: [Usage]
     var host: Host
+    /// Where work runs: the host first, then each guest running now.
+    var places: [VMLayout.Listed]
     var reservations: [Managed]
 
-    init(_ estimate: CapacityEstimate, templates names: [RunnerPool: String], isWhatIf: Bool) {
+    init(_ estimate: CapacityEstimate, templates names: [RunnerPool: String], isWhatIf: Bool, host place: VMLayout.HostPlace) {
         let reading = estimate.reading
         let snapshot = reading.snapshot
         counts = Self.keyed(estimate.counts)
@@ -219,6 +224,12 @@ struct CapacityProjection: Encodable {
                 }
             }
         )
+        places = [VMLayout.Listed.host(place)] + runningGuests.map { guest in
+            VMLayout.Listed(
+                where: "vm", name: guest.name ?? (guest.directory as NSString).lastPathComponent, system: guest.spec.os, state: "running",
+                cpus: guest.spec.cpus, memoryBytes: guest.spec.memoryBytes
+            )
+        }
         reservations = reading.committed.map { Managed(name: $0.name, spec: SpecProjection($0.spec)) }
     }
 
@@ -302,28 +313,37 @@ struct GuestCopyProjection: Encodable {
 
 struct ImagesProjection: Encodable {
     struct Machine: Encodable {
+        /// `host` for the Mac itself, `vm` for a Tart machine or a launcher VM.
+        var `where`: String
         var name: String
         var library: String?
         var system: String
         var cpus: Int
         var memoryBytes: UInt64
         var state: String
+        var protected: Bool
         var use: String
     }
 
     var selectedLibrary: String
     var machines: [Machine]
 
-    init(selectedLibrary: String, images: [LocalImage]) {
+    init(selectedLibrary: String, images: [LocalImage], host: VMLayout.HostPlace, isProtected: (String) -> Bool) {
         self.selectedLibrary = selectedLibrary
-        machines = images.map { image in
+        let hostRow = Machine(
+            where: "host", name: host.name, library: nil, system: "darwin", cpus: host.cpus, memoryBytes: host.memoryBytes,
+            state: "running", protected: false, use: "host"
+        )
+        machines = [hostRow] + images.map { image in
             Machine(
+                where: "vm",
                 name: image.name,
                 library: image.library,
                 system: image.spec.os.rawValue,
                 cpus: image.spec.cpuCount,
                 memoryBytes: image.spec.memoryBytes,
                 state: ManualMachinesProjection.state(image.state).0,
+                protected: isProtected(image.name),
                 use: image.use.rawValue
             )
         }
