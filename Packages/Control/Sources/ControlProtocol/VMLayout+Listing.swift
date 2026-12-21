@@ -11,7 +11,7 @@ public extension VMLayout {
             self.library = library
             if let reason {
                 fix = "Remount the library to see the VM again. \(reason)"
-            } else if name.hasPrefix("--") {
+            } else if name == "-h" || name.hasPrefix("--") {
                 fix = "Remount the library to see the VM again. The command line treats this name as an option."
             } else {
                 fix = "tartelet vm remove \(VMLayout.quoted(name))"

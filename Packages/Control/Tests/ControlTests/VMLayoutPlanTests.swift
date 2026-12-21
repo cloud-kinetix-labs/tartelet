@@ -42,6 +42,7 @@ final class VMLayoutPlanTests: XCTestCase {
         XCTAssertEqual(try ControlCommands.parse(["vm", "remove", "-dev"]).arguments, ["-dev"])
         XCTAssertThrowsError(try ControlCommands.parse(["vm", "remove", "--dev"]))
         XCTAssertFalse(VMLayout.StaleReference(name: "--dev", library: "/Volumes/Lab").fix.contains("vm remove"))
+        XCTAssertFalse(VMLayout.StaleReference(name: "-h", library: "/Volumes/Lab").fix.contains("vm remove"))
     }
 
     func testUnavailableVMNamesStayReservedWithoutFillingRolesOrSeats() {
