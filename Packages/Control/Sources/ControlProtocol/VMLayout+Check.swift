@@ -285,8 +285,9 @@ extension VMLayout {
     static func steps(for machine: Machine, row: String, system: System) -> (steps: [String], byHand: [String]) {
         let known = machine.guestName ?? (machine.isLauncher ? nil : machine.name)
         let os = system == .mac ? "macos" : "linux"
+        let old = quoted(machine.name)
         var steps = [
-            "tartelet vm add \(row) --launcher --guest-name \(known ?? "<GUEST NAME>") --os \(os) --start <START> --stop <STOP> --status <STATUS>"
+            "tartelet vm add \(row) --launcher --guest-name \(known.map(quoted) ?? "<GUEST NAME>") --os \(os) --start <START> --stop <STOP> --status <STATUS>"
         ]
         var byHand: [String] = []
         if known == nil {
@@ -298,27 +299,33 @@ extension VMLayout {
         let holdsRole = machine.use == .slotsRole
         if machine.isProtected {
             if holdsRole {
-                byHand.append("`\(machine.name)` is protected and holds a slot role: move the role to \(row) yourself, with `tartelet slots role remove \(machine.name)` and `tartelet slots role add \(row)`.")
+                byHand.append("`\(machine.name)` is protected and holds a slot role: move the role to \(row) yourself, with `tartelet slots role remove \(old)` and `tartelet slots role add \(row)`.")
             }
             steps.append("tartelet vm protect \(row) on")
             if machine.isLauncher {
                 byHand.append(
-                    "`\(machine.name)` stays protected and listed beside \(row). To retire the old row, run `tartelet vm protect \(machine.name) off` "
-                        + "and then `tartelet vm remove \(machine.name)` yourself; the plan never does either."
+                    "`\(machine.name)` stays protected and listed beside \(row). To retire the old row, run `tartelet vm protect \(old) off` "
+                        + "and then `tartelet vm remove \(old)` yourself; the plan never does either."
                 )
             }
             return (steps, byHand)
         }
         if holdsRole {
-            steps.append("tartelet slots role remove \(machine.name)")
+            steps.append("tartelet slots role remove \(old)")
         }
         if machine.isLauncher, machine.use == .manualVM || holdsRole {
-            steps.append("tartelet vm remove \(machine.name)")
+            steps.append("tartelet vm remove \(old)")
         }
         if holdsRole {
             steps.append("tartelet slots role add \(row)")
         }
         return (steps, byHand)
+    }
+
+    /// A name as one shell word: as it is when it is plain, else in single quotes, because a QEMU guest's name may hold spaces.
+    static func quoted(_ name: String) -> String {
+        let plain = !name.isEmpty && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-/".contains($0)) }
+        return plain ? name : "'" + name.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     /// The first machine of each name, preferring one Tartelet manages, so a same-named guest in a library it does not manage
