@@ -107,7 +107,9 @@ enum ControlSchemas {
         "hooks list": hooksList,
         "hooks set": hooksSet,
         "hooks remove": hooksRemove,
-        "hooks test": hooksTest
+        "hooks test": hooksTest,
+        "layout check": layoutCheck,
+        "layout plan": layoutPlan
     ]
 
     static let mcpServe = ControlJSONSchema.object(
@@ -131,6 +133,8 @@ enum ControlSchemas {
         [
             "text": .string(description: "The human-readable help text."),
             "command": .string(),
+            "topic": .string(description: "A help topic that is not a command: `layout`."),
+            "layout": layoutConvention,
             "commands": .array(.object(["name": .string(), "summary": .string()], required: ["name", "summary"])),
             "exits": .array(.object(["code": .integer(), "meaning": .string()], required: ["code", "meaning"]))
         ],
@@ -171,8 +175,9 @@ enum ControlSchemas {
                 ["code": .string(), "exit": .integer(), "when": .string()],
                 required: ["code", "exit", "when"]
             )),
-            "hookReport": .object([:], required: [], additional: .allowed(true), description: "JSON Schema of a cache or selective-execution hook report.")
+            "hookReport": .object([:], required: [], additional: .allowed(true), description: "JSON Schema of a cache or selective-execution hook report."),
+            "layout": layoutConvention
         ],
-        required: ["protocol", "envelope", "commands", "exits", "transportErrors", "hookReport"]
+        required: ["protocol", "envelope", "commands", "exits", "transportErrors", "hookReport", "layout"]
     )
 }

@@ -24,6 +24,7 @@ extension ControlSchemas {
             "plan": plan,
             "settledGeneration": .integer(minimum: 0),
             "actual": actual,
+            "places": .array(listingPlace, description: "Where work runs: the host first, then each slots role VM."),
             "state": .string(enum: ["settled", "pending", "blocked"]),
             "steps": .array(step),
             "blocked": .array(block),
@@ -32,7 +33,7 @@ extension ControlSchemas {
             "dryRun": .bool(),
             "id": .string(description: "The operation carrying this plan out, when a write started one.")
         ],
-        required: ["seats", "settledGeneration", "actual", "state", "steps", "blocked", "notes", "directory", "dryRun"]
+        required: ["seats", "settledGeneration", "actual", "places", "state", "steps", "blocked", "notes", "directory", "dryRun"]
     )
 
     static let plan = ControlJSONSchema.object(
@@ -103,7 +104,8 @@ extension ControlSchemas {
                 ],
                 required: ["name", "source", "state", "inPlan", "restart"]
             )),
-            "dryRun": .bool()
+            "dryRun": .bool(),
+            "hints": hints
         ],
         required: ["roles", "dryRun"]
     )

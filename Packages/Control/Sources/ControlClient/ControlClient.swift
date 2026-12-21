@@ -82,7 +82,31 @@ public struct ControlClient: Sendable {
         return .seconds(seconds)
     }
 
-    public func run(_ argv: [String]) -> ControlClientResult {
+    /// Runs the command. On a terminal the listings that name where work runs print tables; `--json` keeps the JSON there and
+    /// `--text` prints the tables to a pipe. Help is never a table.
+    public func run(_ argv: [String], terminal: Bool = false) -> ControlClientResult {
+        let own = argv.prefix(while: { $0 != "--" })
+        var bare = argv.filter { $0 != "--json" && $0 != "--text" }
+        if let index = bare.firstIndex(of: "--host"), index + 1 < bare.count {
+            bare.removeSubrange(index ... index + 1)
+        }
+        let words = ControlCommands.match(bare)?.command.words
+        let asksForHelp = own.contains(where: TopLevelFlag.isHelp)
+        let tabled = !asksForHelp && (words.map { ControlText.supports($0) } ?? false)
+        let wantsJSON = tabled && own.contains("--json")
+        let wantsText = tabled && own.contains("--text")
+        let command = tabled ? argv.enumerated().filter { index, word in
+            !((word == "--json" || word == "--text") && index < own.count)
+        }.map(\.element) : argv
+        let result = execute(command)
+        guard tabled, wantsText || (terminal && !wantsJSON), result.exit == 0, let words,
+              let text = ControlText.render(words: words, stdout: result.stdout) else {
+            return result
+        }
+        return ControlClientResult(exit: result.exit, stdout: text, stderr: result.stderr)
+    }
+
+    func execute(_ argv: [String]) -> ControlClientResult {
         if argv.isEmpty || argv[0] == "help" || TopLevelFlag.isHelp(argv[0]) {
             return help(for: Array(argv.dropFirst()), exact: argv.first == "help")
         }
@@ -294,6 +318,12 @@ extension ControlClient {
     /// Host paths are resolved against this process's working directory, so a relative path names the caller's file
     /// rather than a file beside the app.
     func resolvedCopyFileArgv(_ argv: [String]) -> [String] {
+        if let index = argv.firstIndex(of: "--project"), index + 1 < argv.count, !argv[index + 1].hasPrefix("--"),
+           ControlCommands.match(argv)?.command.words.first == "layout" {
+            var resolved = argv
+            resolved[index + 1] = Self.absoluteHostPath(argv[index + 1])
+            return resolved
+        }
         guard let invocation = try? ControlCommands.parse(argv), invocation.command.words == ["vm", "copy-file"] else {
             return argv
         }

@@ -125,8 +125,9 @@ public extension ControlCommands {
                 dryRun, ifGeneration
             ],
             summary: "Tag a macOS manual VM or launcher VM as a role, so a plan can give it a seat.",
-            details: "Starts and stops nothing.",
-            writes: true, result: "as `slots roles`",
+            details: "Starts and stops nothing. A name outside the VM layout convention (`tartelet help layout`) is tagged anyway, "
+                + "with a `hints` entry that suggests a conforming one.",
+            writes: true, result: "as `slots roles`, plus hints?:[text]",
             errors: [SlotErrors.notFound, SlotErrors.ambiguous, SlotErrors.reservedName, SlotErrors.notMacOS,
                      SlotErrors.notManaged, SlotErrors.planPending, SlotErrors.generationConflict, SlotErrors.planUnwritable,
                      SlotErrors.storeUnreadable]

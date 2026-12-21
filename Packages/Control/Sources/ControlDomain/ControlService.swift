@@ -21,7 +21,7 @@ import VirtualMachineDomain
 /// commands rewrite that file from the listed machines without discovering guests. A read-only caller never rewrites it.
 /// `vm list`, `vm exec`, `vm copy-file`, `vm ip`, `vm wait`, the VM writes and every slots command run the same discovery the Settings window runs, which can
 /// add running guests from other libraries to the saved list. `images list`, `events`, `logs export`, `hooks list` and
-/// `allocation check`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`,
+/// `allocation check`, `layout check`, `layout plan`, `analytics job`, `analytics host`, `analytics steps`, `analytics tests`, `analytics cache`,
 /// `analytics selective`, `analytics snapshot`, `audit` and `tasks` read and save nothing.
 /// `analytics report` stores one hook report in the analytics store.
 /// Every write, including a refused one, is recorded in the audit log.
@@ -30,7 +30,7 @@ public final class ControlService<Store: SettingsStore> {
     let app: ControlAppInfo
     let settingsStore: Store
     let pools: VirtualMachinePools
-    private let manualMachines: ManualMachines
+    let manualMachines: ManualMachines
     let jobHistory: JobHistory
     private let telemetry: ResourceTelemetry
     private let hookTelemetry: HookTelemetry
@@ -43,7 +43,7 @@ public final class ControlService<Store: SettingsStore> {
     let gitHubCredentialsStore: GitHubCredentialsStore
     private let sshProbe: GuestSSHProbe
     private let sshConfig: SSHConfigFiles?
-    private let slots: SlotController?
+    let slots: SlotController?
     private let keepAwake: KeepAwakeController?
     private let loginRestore: LoginRestoreController<Store>?
     private let applyLaunchAtLogin: (@MainActor (Bool) throws -> Void)?
@@ -217,6 +217,8 @@ public final class ControlService<Store: SettingsStore> {
             return await capacity(invocation.counts)
         case ["images", "list"]:
             return await imagesList()
+        case ["layout", "check"], ["layout", "plan"]:
+            return await layoutReply(invocation, readOnly: request.readOnly)
         case ["vm", "list"]:
             await manualMachines.refresh()
             return reply(ManualMachinesProjection(manualMachines))
@@ -238,7 +240,8 @@ public final class ControlService<Store: SettingsStore> {
             return await sshConfigReply(invocation)
         case ["vm", "add"], ["vm", "copy"], ["vm", "remove"], ["vm", "protect"], ["vm", "launcher"], ["vm", "prune"]:
             return await VMCommands(
-                manualMachines: manualMachines, settingsStore: settingsStore, pools: pools, slots: slots, app: app
+                manualMachines: manualMachines, settingsStore: settingsStore, pools: pools, slots: slots, app: app,
+                takenNames: { await self.layoutTakenNames() }
             ).handle(invocation)
         case ["history"]:
             jobHistory.refreshReport()
@@ -285,7 +288,8 @@ public final class ControlService<Store: SettingsStore> {
             guard let slots else {
                 return ControlJSON.failure(.usage, code: "usage", message: "This app does not keep slots", app: app)
             }
-            let reply = await SlotsCommands(controller: slots, app: app).handle(invocation)
+            let reply = await SlotsCommands(controller: slots, app: app, takenNames: { await self.layoutTakenNames() })
+                .handle(invocation)
             await emitSlots(invocation, reply: reply, controller: slots)
             return trackSlots(invocation, reply: reply)
         default:
@@ -627,6 +631,7 @@ private extension ControlService {
                     )
                 ))
             }),
+            places: statusPlaces(),
             gitHub: StatusProjection.GitHub(
                 scope: settingsStore.githubRunnerScope.rawValue,
                 organization: gitHubCredentialsStore.organizationName,
@@ -810,6 +815,16 @@ private extension ControlService {
 
     /// `images list`: local Tart machines Tartelet can already see. Discovery is left to `vm list`.
     func imagesList() async -> Data {
+        await withLocalImages { images in
+            reply(ImagesProjection(
+                selectedLibrary: ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library,
+                images: images, host: HostIdentity.current(), isProtected: { manualMachines.isProtected($0) }
+            ))
+        }
+    }
+
+    /// Reads the local images as `images list` does and answers with `answer`, or with the read's own refusal.
+    internal func withLocalImages(_ answer: ([LocalImage]) -> Data) async -> Data {
         let templates = Set(RunnerPool.allCases.compactMap { settingsStore[pool: $0, \.virtualMachine].templateName })
         let roles: [ManualMachineID]
         do {
@@ -820,11 +835,7 @@ private extension ControlService {
             return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
         }
         do {
-            let images = try await manualMachines.localImages(templates: templates, roles: roles)
-            return reply(ImagesProjection(
-                selectedLibrary: ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library,
-                images: images
-            ))
+            return answer(try await manualMachines.localImages(templates: templates, roles: roles))
         } catch ManualMachineError.tartMissing {
             return ControlJSON.failure(.refused, code: "tartMissing", message: "Tart could not be found", app: app)
         } catch let ManualMachineError.libraryUnavailable(library) {
@@ -851,7 +862,7 @@ private extension ControlService {
         do {
             let reading = try await readCapacity(templates)
             let estimate = CapacityEstimate(reading: reading, counts: counts, maximumCounts: maximumCounts)
-            return reply(CapacityProjection(estimate, templates: templates, isWhatIf: !flags.isEmpty))
+            return reply(CapacityProjection(estimate, templates: templates, isWhatIf: !flags.isEmpty, host: HostIdentity.current()))
         } catch {
             return ControlJSON.failure(.refused, code: "unavailable", message: error.localizedDescription, app: app)
         }

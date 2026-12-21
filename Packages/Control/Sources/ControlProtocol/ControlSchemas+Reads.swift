@@ -29,11 +29,12 @@ extension ControlSchemas {
                 description: "Pools or the slots plan a login restore could not carry out, with reasons."
             ),
             "pools": .dictionary(pool),
+            "places": .array(listingPlace, description: "Where work runs: the host first, then each pool's template as a VM."),
             "gitHub": gitHub
         ],
         required: [
             "selectedLibrary", "startPoolsAtLaunch", "launchAtLogin", "highestStartPressure", "cpuOvercommit", "keepAwakeHold",
-            "answeringProcess", "restoredPools", "restoredPlan", "restoreBlocked", "pools", "gitHub"
+            "answeringProcess", "restoredPools", "restoredPlan", "restoreBlocked", "pools", "places", "gitHub"
         ]
     )
 
@@ -90,10 +91,11 @@ extension ControlSchemas {
             "externalGuestCount": .integer(minimum: 0),
             "usage": .array(usage),
             "host": host,
+            "places": .array(listingPlace, description: "Where work runs: the host first, then each guest running now."),
             "reservations": .array(reservation)
         ],
         required: [
-            "counts", "whatIf", "maximum", "templates", "decision", "linuxFit", "conditions", "usage", "host", "reservations"
+            "counts", "whatIf", "maximum", "templates", "decision", "linuxFit", "conditions", "usage", "host", "places", "reservations"
         ]
     )
 
@@ -182,22 +184,25 @@ extension ControlSchemas {
     static let imagesList = ControlJSONSchema.object(
         [
             "selectedLibrary": .string(),
-            "machines": .array(image)
+            "machines": .array(image, description: "The local machines only."),
+            "places": .array(image, description: "Where work runs: the host first (use host), then each machine, each with `where`.")
         ],
-        required: ["selectedLibrary", "machines"]
+        required: ["selectedLibrary", "machines", "places"]
     )
 
     static let image = ControlJSONSchema.object(
         [
+            "where": where_,
             "name": .string(),
             "library": .string(),
             "system": .string(enum: ["darwin", "linux", "other"]),
             "cpus": .integer(minimum: 0),
             "memoryBytes": .integer(minimum: 0),
             "state": .string(),
-            "use": .string(enum: ["poolTemplate", "slotsRole", "manualVM", "runnerClone", "unused"])
+            "protected": .bool(),
+            "use": .string(enum: ["host", "poolTemplate", "slotsRole", "manualVM", "runnerClone", "unused"])
         ],
-        required: ["name", "system", "cpus", "memoryBytes", "state", "use"]
+        required: ["where", "name", "system", "cpus", "memoryBytes", "state", "protected", "use"]
     )
 
     static let vmList = ControlJSONSchema.object(

@@ -5,7 +5,8 @@ extension ControlSchemas {
         [
             "machine": machine,
             "alreadyPresent": .bool(),
-            "dryRun": .bool()
+            "dryRun": .bool(),
+            "hints": hints
         ],
         required: ["machine", "alreadyPresent", "dryRun"]
     )
@@ -15,7 +16,8 @@ extension ControlSchemas {
             "name": .string(),
             "ownership": .string(enum: ["persistentCopy"]),
             "source": .string(),
-            "dryRun": .bool()
+            "dryRun": .bool(),
+            "hints": hints
         ],
         required: ["name", "ownership", "source", "dryRun"]
     )
@@ -46,6 +48,7 @@ extension ControlSchemas {
             "stop": .string(),
             "status": .string(),
             "guestName": .string(),
+            "os": .string(description: "The OS the VM was stated to run.", enum: ["darwin", "linux"]),
             "cpus": .integer(minimum: 1),
             "memoryGiB": .integer(minimum: 1),
             "dryRun": .bool()

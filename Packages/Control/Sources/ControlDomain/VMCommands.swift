@@ -12,6 +12,8 @@ struct VMCommands<Store: SettingsStore> {
     let pools: VirtualMachinePools
     let slots: SlotController?
     let app: ControlAppInfo
+    /// Every machine name on this Mac, so a hint never suggests one that is taken.
+    var takenNames: () async -> Set<String> = { [] }
 
     func handle(_ invocation: ControlInvocation) async -> Data {
         guard !Task.isCancelled else {
@@ -68,7 +70,7 @@ private extension VMCommands {
         let library = invocation.strings["--library"]?.first ?? manualMachines.selectedLibrary()
         let id = ManualMachineID(library: library, name: name)
         if let existing = manualMachines.machines.first(where: { $0.id == id }) {
-            return reply(AddProjection(machine: listed(existing), alreadyPresent: true, dryRun: dryRun))
+            return await added(existing, alreadyPresent: true, dryRun: dryRun)
         }
         if manualMachines.machines.contains(where: { $0.id.name == name && $0.id != id }) {
             return failure(.refused, code: "duplicate", message: "A manual VM named \(name) is already on the list.")
@@ -91,13 +93,13 @@ private extension VMCommands {
                 spec: nil, isInSelectedLibrary: selected,
                 isProtected: manualMachines.isProtected(name)
             )
-            return reply(AddProjection(machine: listed(preview), alreadyPresent: false, dryRun: true))
+            return await added(preview, alreadyPresent: false, dryRun: true)
         }
         try await manualMachines.addReference(library: library, name: name)
         guard let machine = manualMachines.machine(id) ?? manualMachines.machines.first(where: { $0.id.name == name }) else {
             return failure(.internalError, code: "internal", message: "\(name) was added but is not on the list.")
         }
-        return reply(AddProjection(machine: listed(machine), alreadyPresent: false, dryRun: false))
+        return await added(machine, alreadyPresent: false, dryRun: false)
     }
 
     func addLauncher(_ name: String, _ invocation: ControlInvocation, dryRun: Bool) async throws -> Data {
@@ -116,7 +118,8 @@ private extension VMCommands {
             statusCommand: status,
             cpuCount: invocation.counts["--cpus"] ?? 4,
             memoryBytes: UInt64(invocation.counts["--memory"] ?? 8) << 30,
-            guestName: invocation.strings["--guest-name"]?.first
+            guestName: invocation.strings["--guest-name"]?.first,
+            os: Self.launcherOS(invocation.strings["--os"]?.first)
         )
         if let existing = manualMachines.launcherNamed(name) {
             if existing == machine {
@@ -124,7 +127,7 @@ private extension VMCommands {
                 guard let row = manualMachines.machine(existing.id) else {
                     return failure(.internalError, code: "internal", message: "\(name) is saved but is not on the list.")
                 }
-                return reply(AddProjection(machine: listed(row), alreadyPresent: true, dryRun: dryRun))
+                return await added(row, alreadyPresent: true, dryRun: dryRun)
             }
             return failure(.refused, code: "duplicate", message: "A launcher VM named \(name) is already on the list.")
         }
@@ -140,13 +143,13 @@ private extension VMCommands {
                 id: machine.id, ownership: .launcher, state: .stopped, spec: machine.spec,
                 isInSelectedLibrary: false, isProtected: manualMachines.isProtected(name)
             )
-            return reply(AddProjection(machine: listed(preview), alreadyPresent: false, dryRun: true))
+            return await added(preview, alreadyPresent: false, dryRun: true)
         }
         try await manualMachines.addLauncher(machine)
         guard let row = manualMachines.machine(machine.id) else {
             return failure(.internalError, code: "internal", message: "\(name) was added but is not on the list.")
         }
-        return reply(AddProjection(machine: listed(row), alreadyPresent: false, dryRun: false))
+        return await added(row, alreadyPresent: false, dryRun: false)
     }
 
     func copy(_ invocation: ControlInvocation, dryRun: Bool) async throws -> Data {
@@ -154,8 +157,37 @@ private extension VMCommands {
         guard let named = invocation.strings["--as"]?.first else {
             return usage("vm copy needs --as NAME. Usage: tartelet \(invocation.command.usage)")
         }
+        var sourceSystem = manualMachines.machines.first { $0.id.name == source }?.spec?.os
+        if sourceSystem == nil {
+            sourceSystem = (try? await manualMachines.localImages(templates: [], roles: []))?.first { $0.name == source }?.spec.os
+        }
         try await manualMachines.createCopy(of: source, named: named, dryRun: dryRun)
-        return reply(CopyProjection(name: named, ownership: "persistentCopy", source: source, dryRun: dryRun))
+        return await reply(CopyProjection(
+            name: named, ownership: "persistentCopy", source: source, dryRun: dryRun, hints: layoutHints(for: named, os: sourceSystem)
+        ))
+    }
+
+    /// The reply to an add, with a non-fatal hint when the name does not follow the layout convention.
+    func added(_ machine: ManualMachine, alreadyPresent: Bool, dryRun: Bool) async -> Data {
+        await reply(AddProjection(
+            machine: listed(machine), alreadyPresent: alreadyPresent, dryRun: dryRun,
+            hints: layoutHints(
+                for: machine.id.name, os: machine.spec?.os, role: machine.isProtected ? .run : nil, isLauncher: machine.id.isLauncher
+            )
+        ))
+    }
+
+    /// A non-fatal hint when a new VM's name does not follow the layout convention; the name is never refused.
+    func layoutHints(for name: String, os: GuestOS?, role: VMLayout.Role? = nil, isLauncher: Bool = false) async -> [String]? {
+        let system: VMLayout.System? = switch os {
+        case .macOS?:
+            .mac
+        case .linux?:
+            .lnx
+        case .other?, nil:
+            isLauncher ? .lnx : nil
+        }
+        return VMLayout.hint(for: name, system: system, taken: await takenNames(), role: role).map { [$0] }
     }
 
     func remove(_ name: String, dryRun: Bool) async throws -> Data {
@@ -354,8 +386,20 @@ private extension VMCommands {
 
     static func launcherWouldChange(_ invocation: ControlInvocation) -> Bool {
         invocation.strings["--start"] != nil || invocation.strings["--stop"] != nil
-            || invocation.strings["--status"] != nil || invocation.strings["--guest-name"] != nil
+            || invocation.strings["--status"] != nil || invocation.strings["--guest-name"] != nil || invocation.strings["--os"] != nil
             || invocation.counts["--cpus"] != nil || invocation.counts["--memory"] != nil
+    }
+
+    /// `linux` or `macos` as `--os` takes them; anything else is not an OS.
+    static func launcherOS(_ text: String?) -> GuestOS? {
+        switch text?.lowercased() {
+        case "linux":
+            .linux
+        case "macos", "mac", "darwin":
+            .macOS
+        default:
+            nil
+        }
     }
 
     static func applyLauncherFlags(_ invocation: ControlInvocation, to machine: inout LauncherMachine) {
@@ -370,6 +414,9 @@ private extension VMCommands {
         }
         if let guest = invocation.strings["--guest-name"]?.first {
             machine.guestName = guest
+        }
+        if let os = invocation.strings["--os"]?.first {
+            machine.os = launcherOS(os)
         }
         if let cpus = invocation.counts["--cpus"] {
             machine.cpuCount = cpus
@@ -415,6 +462,7 @@ private struct AddProjection: Encodable {
     var machine: ManualMachinesProjection.Machine
     var alreadyPresent: Bool
     var dryRun: Bool
+    var hints: [String]?
 }
 
 private struct CopyProjection: Encodable {
@@ -422,6 +470,7 @@ private struct CopyProjection: Encodable {
     var ownership: String
     var source: String
     var dryRun: Bool
+    var hints: [String]?
 }
 
 private struct RemoveProjection: Encodable {
@@ -483,6 +532,7 @@ private struct LauncherProjection: Encodable {
     var stop: String
     var status: String
     var guestName: String?
+    var os: String?
     var cpus: Int
     var memoryGiB: Int
     var dryRun: Bool
@@ -493,6 +543,7 @@ private struct LauncherProjection: Encodable {
         stop = machine.stopCommand
         status = machine.statusCommand
         guestName = machine.guestName
+        os = machine.os?.rawValue
         cpus = machine.cpuCount
         memoryGiB = Int(machine.memoryBytes >> 30)
         self.dryRun = dryRun

@@ -80,6 +80,7 @@ public extension ControlCommands {
                 ControlFlag("--stop", value: "COMMAND", summary: "Stop command of a launcher VM.", kind: .string),
                 ControlFlag("--status", value: "COMMAND", summary: "Status command of a launcher VM; its first word is running or stopped.", kind: .string),
                 ControlFlag("--guest-name", value: "NAME", summary: "Guest name a launcher VM claims, such as a QEMU -name.", kind: .string),
+                ControlFlag("--os", value: "OS", summary: "The OS a launcher VM runs, linux or macos. It reports other until stated.", kind: .string),
                 ControlFlag("--cpus", value: "N", summary: "CPUs a launcher VM uses; 4 when not given.", limits: 1 ... 128),
                 ControlFlag("--memory", value: "N", summary: "Memory of a launcher VM in GiB; 8 when not given.", limits: 1 ... 1_024),
                 dryRun
@@ -89,9 +90,10 @@ public extension ControlCommands {
                 + "A launcher VM is saved with its commands and is not started. "
                 + "Adding a VM that is already on the list with the same ownership succeeds and changes nothing. "
                 + "A name that is already on the list with a different ownership is refused as a duplicate. "
-                + "`--dry-run` reports the row that would be added and writes nothing.",
+                + "`--dry-run` reports the row that would be added and writes nothing. "
+                + "A name outside the VM layout convention (`tartelet help layout`) is added anyway, with a `hints` entry that suggests a conforming one.",
             writes: true,
-            result: "{machine:{name, library?, ownership, state, protected, ...}, alreadyPresent, dryRun}",
+            result: "{machine:{name, library?, ownership, state, protected, ...}, alreadyPresent, dryRun, hints?:[text]}",
             errors: VMErrors.writes
         ),
         ControlCommand(
@@ -103,9 +105,10 @@ public extension ControlCommands {
             ],
             summary: "Create a persistent copy of a stopped machine in the selected library.",
             details: "The same copy as the Settings window: the source is only read, and the copy is stopped. "
-                + "Repeating a copy whose name already exists is refused. `--dry-run` reports the copy that would be made.",
+                + "Repeating a copy whose name already exists is refused. `--dry-run` reports the copy that would be made. "
+                + "A name outside the VM layout convention (`tartelet help layout`) is used anyway, with a `hints` entry that suggests a conforming one.",
             writes: true,
-            result: "{name, ownership:persistentCopy, source, dryRun}",
+            result: "{name, ownership:persistentCopy, source, dryRun, hints?:[text]}",
             errors: VMErrors.writes
         ),
         ControlCommand(
@@ -143,6 +146,7 @@ public extension ControlCommands {
                 ControlFlag("--stop", value: "COMMAND", summary: "Replace the stop command.", kind: .string),
                 ControlFlag("--status", value: "COMMAND", summary: "Replace the status command.", kind: .string),
                 ControlFlag("--guest-name", value: "NAME", summary: "Replace the guest name; an empty value is not accepted.", kind: .string),
+                ControlFlag("--os", value: "OS", summary: "State the OS the VM runs, linux or macos.", kind: .string),
                 ControlFlag("--cpus", value: "N", summary: "Replace the CPU count.", limits: 1 ... 128),
                 ControlFlag("--memory", value: "N", summary: "Replace the memory in GiB.", limits: 1 ... 1_024),
                 dryRun
@@ -151,7 +155,7 @@ public extension ControlCommands {
             details: "With no set flags the saved commands are returned. `vm start` and `vm stop` then use the saved commands. "
                 + "`--dry-run` reports the commands that would be saved.",
             writes: true,
-            result: "{name, start, stop, status, guestName?, cpus, memoryGiB, dryRun}",
+            result: "{name, start, stop, status, guestName?, os?, cpus, memoryGiB, dryRun}",
             errors: VMErrors.writes
         ),
         ControlCommand(
