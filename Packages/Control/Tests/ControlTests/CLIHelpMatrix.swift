@@ -1,8 +1,63 @@
 @testable import ControlClient
 import ControlProtocol
 import Foundation
+import XCTest
 
-enum CLIHelpMatrix {
+extension CLIBinaryHarnessTests {
+    func testHelpMatrixMatchesMainOffline() async throws {
+        let socket = testDirectory.appending(path: "missing.sock").path
+        let current = CLIBinaryHarness(binary: try CLIBinaryHarness.requireBinary(), socketPath: socket)
+        let client = ControlClient(environment: [ControlSocket.environmentKey: socket], executableURL: current.binary)
+        let main = ProcessInfo.processInfo.environment["TARTELET_MAIN_CLI"].map { path in
+            CLIBinaryHarness(binary: URL(fileURLWithPath: path), socketPath: socket)
+        }
+        let cases = CLIHelpMatrix.cases()
+        var changed: [String] = []
+        for (arguments, expectation) in cases.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
+            let label = arguments.map { $0.contains(" ") ? "\"\($0)\"" : $0 }.joined(separator: " ")
+            let reply: CLIBinaryHarness.Reply
+            if main != nil || CLIHelpMatrix.signedCases.contains(arguments) {
+                reply = try await current.run(arguments)
+            } else {
+                reply = try CLIHelpMatrix.run(arguments, in: client)
+            }
+            let baseline = try await main?.run(arguments)
+            if let baseline {
+                XCTAssertEqual(baseline.exit, expectation == .forwarded ? 69 : 0, "main: \(label)")
+                if reply.exit != baseline.exit || reply.stdout != baseline.stdout || reply.stderrData != baseline.stderrData {
+                    changed.append(label)
+                }
+            }
+            if expectation == .usage {
+                XCTAssertEqual(reply.exit, 2, label)
+                XCTAssertEqual(reply.code, "usage", label)
+                XCTAssertNil(reply.json["result"], label)
+                continue
+            }
+            XCTAssertEqual(reply.exit, expectation == .forwarded ? 69 : 0, label)
+            if let baseline {
+                XCTAssertEqual(reply.stderrData, baseline.stderrData, label)
+                XCTAssertEqual(reply.stdout, baseline.stdout, label)
+            } else if expectation == .forwarded {
+                XCTAssertEqual(reply.code, "not-running", label)
+            } else if arguments == ["--version"] {
+                let version = try await current.run(["version"])
+                XCTAssertEqual(reply.stdout, version.stdout, label)
+                XCTAssertEqual(reply.stderrData, version.stderrData, label)
+            } else {
+                XCTAssertTrue(reply.stderrData.isEmpty, label)
+                XCTAssertEqual(reply.stdout, CLIHelpMatrix.mainHelp(arguments), label)
+                XCTAssertEqual((reply.result["commands"] as? [Any])?.count, ControlCommands.all.count, label)
+            }
+        }
+        print("Help matrix: \(cases.count) cases")
+        if main != nil {
+            print("Changed from main (\(changed.count)): \(changed.joined(separator: ", "))")
+        }
+    }
+}
+
+private enum CLIHelpMatrix {
     enum Expectation {
         case unchanged
         case usage
@@ -11,6 +66,22 @@ enum CLIHelpMatrix {
 
     private static let flags = ControlClient.TopLevelFlag.allCases.map(\.rawValue)
     private static let helpFlags = flags.filter(ControlClient.TopLevelFlag.isHelp)
+
+    // Launch each command and top-level flag in the signed app, then exercise
+    // permutations in process. A comparison with main launches both binaries for every case.
+    static let signedCases = Set(
+        ControlCommands.all.map { $0.words + ["--help"] }
+            + flags.flatMap { flag in [[flag], ["help", flag]] + helpFlags.map { [flag, $0] } }
+    )
+
+    static func run(_ arguments: [String], in client: ControlClient) throws -> CLIBinaryHarness.Reply {
+        let result = client.run(arguments)
+        let stdout = Data(result.stdout.utf8)
+        let json = try JSONSerialization.jsonObject(with: stdout) as? [String: Any] ?? [:]
+        return CLIBinaryHarness.Reply(
+            arguments: arguments, exit: result.exit, stdout: stdout, stderrData: Data(result.stderr.utf8), json: json
+        )
+    }
 
     static func cases() -> [[String]: Expectation] {
         var cases: [[String]: Expectation] = [[]: .unchanged]

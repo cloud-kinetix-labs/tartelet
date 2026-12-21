@@ -40,52 +40,6 @@ final class CLIBinaryHarnessTests: XCTestCase {
         return reply
     }
 
-    func testHelpMatrixMatchesMainOffline() async throws {
-        let socket = testDirectory.appending(path: "missing.sock").path
-        let current = CLIBinaryHarness(binary: try CLIBinaryHarness.requireBinary(), socketPath: socket)
-        let main = ProcessInfo.processInfo.environment["TARTELET_MAIN_CLI"].map { path in
-            CLIBinaryHarness(binary: URL(fileURLWithPath: path), socketPath: socket)
-        }
-        let cases = CLIHelpMatrix.cases()
-        var changed: [String] = []
-        for (arguments, expectation) in cases.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
-            let label = arguments.map { $0.contains(" ") ? "\"\($0)\"" : $0 }.joined(separator: " ")
-            let reply = try await current.run(arguments)
-            let baseline = try await main?.run(arguments)
-            if let baseline {
-                XCTAssertEqual(baseline.exit, expectation == .forwarded ? 69 : 0, "main: \(label)")
-                if reply.exit != baseline.exit || reply.stdout != baseline.stdout || reply.stderrData != baseline.stderrData {
-                    changed.append(label)
-                }
-            }
-            if expectation == .usage {
-                XCTAssertEqual(reply.exit, 2, label)
-                XCTAssertEqual(reply.code, "usage", label)
-                XCTAssertNil(reply.json["result"], label)
-                continue
-            }
-            XCTAssertEqual(reply.exit, expectation == .forwarded ? 69 : 0, label)
-            if let baseline {
-                XCTAssertEqual(reply.stderrData, baseline.stderrData, label)
-                XCTAssertEqual(reply.stdout, baseline.stdout, label)
-            } else if expectation == .forwarded {
-                XCTAssertEqual(reply.code, "not-running", label)
-            } else if arguments == ["--version"] {
-                let version = try await current.run(["version"])
-                XCTAssertEqual(reply.stdout, version.stdout, label)
-                XCTAssertEqual(reply.stderrData, version.stderrData, label)
-            } else {
-                XCTAssertTrue(reply.stderrData.isEmpty, label)
-                XCTAssertEqual(reply.stdout, CLIHelpMatrix.mainHelp(arguments), label)
-                XCTAssertEqual((reply.result["commands"] as? [Any])?.count, ControlCommands.all.count, label)
-            }
-        }
-        print("Help matrix: \(cases.count) cases")
-        if main != nil {
-            print("Changed from main (\(changed.count)): \(changed.joined(separator: ", "))")
-        }
-    }
-
     func testUnknownHelpTopicIsAUsageErrorOffline() async throws {
         let harness = CLIBinaryHarness(binary: try CLIBinaryHarness.requireBinary(), socketPath: nil)
         let unknown = [["bogus"], ["vm", "bogus"], ["--version", "bogus"]]
