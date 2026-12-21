@@ -113,8 +113,11 @@ private extension GitHubSettingsView {
         do {
             let data = try Data(contentsOf: fileURL)
             credentialsStore.setPrivateKey(data)
-            let didStorePrivateKey = credentialsStore.privateKey != nil
-            settingsStore.gitHubPrivateKeyName = didStorePrivateKey ? fileURL.lastPathComponent : nil
+            if credentialsStore.privateKey == data {
+                settingsStore.gitHubPrivateKeyName = fileURL.lastPathComponent
+            } else if credentialsStore.privateKey == nil {
+                settingsStore.gitHubPrivateKeyName = nil
+            }
             privateKeyName = settingsStore.gitHubPrivateKeyName ?? ""
         } catch {
             #if DEBUG
