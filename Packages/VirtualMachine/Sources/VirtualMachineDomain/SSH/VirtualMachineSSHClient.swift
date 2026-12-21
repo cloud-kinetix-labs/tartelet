@@ -29,6 +29,9 @@ public struct VirtualMachineSSHClient<SSHClientType: SSHClient> {
     private let ipAddressReader: VirtualMachineIPAddressReader
     private let credentialsStore: VirtualMachineSSHCredentialsStore
     private let connectionHandler: VirtualMachineSSHConnectionHandler
+    var timeout: Duration = .seconds(120)
+    var now: () -> ContinuousClock.Instant = { .now }
+    var sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     public init(
         logger: Logger,
@@ -45,13 +48,11 @@ public struct VirtualMachineSSHClient<SSHClientType: SSHClient> {
     }
 
     func connect(to virtualMachine: VirtualMachine) async throws -> SSHClientType.SSHConnectionType {
+        try Task.checkCancellation()
         let ipAddress = try await getIPAddress(of: virtualMachine)
-        let connection = try await connectToVirtualMachine(
-            named: virtualMachine.name,
-            on: ipAddress,
-            maximumAttempts: 3
-        )
+        let connection = try await connectToVirtualMachine(named: virtualMachine.name, on: ipAddress)
         do {
+            try Task.checkCancellation()
             try await connectionHandler.didConnect(to: virtualMachine, through: connection)
         } catch {
             try? await connection.close()
@@ -82,64 +83,77 @@ private extension VirtualMachineSSHClient {
         }
     }
 
-    private func connectToVirtualMachine(
-        named virtualMachineName: String,
-        on host: String,
-        attempt: Int = 1,
-        maximumAttempts: Int
-    ) async throws -> SSHClientType.SSHConnectionType {
-        do {
-            try Task.checkCancellation()
-            return try await connectToVirtualMachine(named: virtualMachineName, on: host)
-        } catch {
-            logger.error(
-                "Attempt \(attempt) out of \(maximumAttempts) to establish an SSH connection"
-                + " to the virtual machine named \(virtualMachineName) failed."
-            )
-            guard attempt < maximumAttempts else {
-                logger.error(
-                    "Last attempt to establish an SSH connection to"
-                    + " virtual machine named \(virtualMachineName) failed."
-                )
-                throw VirtualMachineSSHClientError.failedConnectingToVirtualMachineAfterRetries
-            }
-            try Task.checkCancellation()
-            try await Task.sleep(for: .seconds(2))
-            return try await connectToVirtualMachine(
-                named: virtualMachineName,
-                on: host,
-                attempt: attempt + 1,
-                maximumAttempts: maximumAttempts
-            )
-        }
-    }
-
-    private func connectToVirtualMachine(
-        named virtualMachineName: String,
-        on host: String
-    ) async throws -> SSHClientType.SSHConnectionType {
+    private func connectToVirtualMachine(named name: String, on host: String) async throws -> SSHClientType.SSHConnectionType {
+        try Task.checkCancellation()
         guard let username = credentialsStore.username else {
-            logger.error(
-                "Failed connecting to to \(virtualMachineName) on \(host)."
-                + " The SSH username is not set in Tartelet's settings."
-            )
             throw VirtualMachineSSHClientError.missingSSHUsername
         }
         guard let password = credentialsStore.password else {
-            logger.error(
-                "Failed connecting to to \(virtualMachineName) on \(host)."
-                + " The SSH password is not set in Tartelet's settings."
-            )
             throw VirtualMachineSSHClientError.missingSSHPassword
         }
-        do {
-            return try await client.connect(host: host, username: username, password: password)
-        } catch {
-            logger.error(
-                "Failed connecting to \(virtualMachineName) on \(host): "
-                + error.localizedDescription
-            )
-            throw error
+
+        let start = now()
+        let deadline = start + timeout
+        var attempts = 0
+        defer {
+            logger.info("SSH wait for \(name): elapsed \(now() - start), attempts \(attempts).")
         }
+        while now() < deadline {
+            try Task.checkCancellation()
+            attempts += 1
+            do {
+                return try await connect(host: host, username: username, password: password, deadline: deadline)
+            } catch {
+                try Task.checkCancellation()
+                if error is CancellationError || error is SSHAuthenticationError {
+                    throw error
+                }
+                logger.error("SSH attempt \(attempts) to \(name) on \(host) failed: \(error.localizedDescription)")
+                let remaining = deadline - now()
+                guard remaining > .zero else { break }
+                try await sleep(min(.seconds(2), remaining))
+            }
+        }
+        try Task.checkCancellation()
+        throw VirtualMachineSSHClientError.failedConnectingToVirtualMachineAfterRetries
+    }
+
+    // A pending SSH handshake may ignore cancellation. Don't wait for it to finish or leave a late connection open.
+    private func connect(
+        host: String,
+        username: String,
+        password: String,
+        deadline: ContinuousClock.Instant
+    ) async throws -> SSHClientType.SSHConnectionType {
+        let (results, continuation) = AsyncThrowingStream<SSHClientType.SSHConnectionType, Error>.makeStream()
+        let work = Task {
+            do {
+                try Task.checkCancellation()
+                let connection = try await client.connect(host: host, username: username, password: password)
+                if case .terminated = continuation.yield(connection) {
+                    try? await connection.close()
+                }
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        let timer = Task {
+            try await Task.sleep(until: deadline, clock: .continuous)
+            continuation.finish()
+        }
+        defer {
+            timer.cancel()
+            work.cancel()
+        }
+        var iterator = results.makeAsyncIterator()
+        guard let connection = try await iterator.next() else {
+            try Task.checkCancellation()
+            throw VirtualMachineSSHClientError.failedConnectingToVirtualMachineAfterRetries
+        }
+        guard now() < deadline else {
+            try? await connection.close()
+            throw VirtualMachineSSHClientError.failedConnectingToVirtualMachineAfterRetries
+        }
+        return connection
     }
 }

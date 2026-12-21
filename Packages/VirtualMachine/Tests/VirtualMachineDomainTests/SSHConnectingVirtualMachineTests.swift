@@ -4,6 +4,127 @@ import SSHDomain
 import XCTest
 
 final class SSHConnectingVirtualMachineTests: XCTestCase {
+    func testSSHConnectsWhenGuestAnswersOnFourthAttempt() async throws {
+        let connection = RecordingConnection()
+        let client = RetryingClient { attempt in
+            guard attempt >= 4 else { throw ConnectingClient.Refused() }
+            return connection
+        }
+        let clock = RetryClock()
+        let logger = FakeLogger()
+        let ssh = makeSSHClient(client, clock: clock, logger: logger)
+        let result = try await ssh.connect(to: RunsUntilCancelled())
+        XCTAssertTrue(result === connection)
+        XCTAssertEqual(clock.elapsed, .seconds(6))
+        XCTAssertTrue(logger.messages.contains { $0.contains("elapsed 6.0 seconds, attempts 4") })
+        let attempts = await client.attempts
+        XCTAssertEqual(attempts, 4)
+    }
+
+    func testSSHStopsAtTwoMinuteDeadline() async {
+        let client = RetryingClient { _ in throw ConnectingClient.Refused() }
+        let clock = RetryClock()
+        let ssh = makeSSHClient(client, clock: clock)
+        do {
+            _ = try await ssh.connect(to: RunsUntilCancelled())
+            XCTFail("Expected the connection to time out")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Failed establishing connection to virtual machine after retrying a number of times.")
+        }
+        let attempts = await client.attempts
+        XCTAssertEqual(attempts, 60)
+        XCTAssertEqual(clock.elapsed, .seconds(120))
+    }
+
+    func testSSHAttemptTimeCountsAgainstDeadline() async {
+        let clock = RetryClock()
+        let client = RetryingClient { _ in
+            clock.elapsed += .milliseconds(58_500)
+            throw ConnectingClient.Refused()
+        }
+        let ssh = makeSSHClient(client, clock: clock)
+        do {
+            _ = try await ssh.connect(to: RunsUntilCancelled())
+            XCTFail("Expected the connection to time out")
+        } catch {
+            XCTAssertEqual(clock.elapsed, .seconds(120))
+        }
+        let attempts = await client.attempts
+        XCTAssertEqual(attempts, 2)
+    }
+
+    func testSSHDeadlineInterruptsPendingHandshake() async {
+        let client = RetryingClient { _ in
+            try await Task.sleep(for: .seconds(5))
+            return RecordingConnection()
+        }
+        var ssh = makeSSHClient(client)
+        ssh.now = { .now }
+        ssh.timeout = .milliseconds(100)
+        let start = ContinuousClock.now
+        do {
+            _ = try await ssh.connect(to: RunsUntilCancelled())
+            XCTFail("Expected the connection to time out")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Failed establishing connection to virtual machine after retrying a number of times.")
+        }
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(3))
+    }
+
+    func testSSHCancellationReleasesCallerBeforeHandshakeFinishes() async {
+        let (pending, signal) = AsyncStream<CheckedContinuation<RecordingConnection, Never>>.makeStream()
+        let client = RetryingClient { _ in
+            await withCheckedContinuation { signal.yield($0) }
+        }
+        let ssh = makeSSHClient(client)
+        let cancelled = expectation(description: "Stopped waiting for the handshake")
+        let task = Task {
+            do {
+                _ = try await ssh.connect(to: RunsUntilCancelled())
+                XCTFail("Expected cancellation")
+            } catch is CancellationError {
+                cancelled.fulfill()
+            } catch {
+                XCTFail("Unexpected error: \(error)")
+            }
+        }
+        var iterator = pending.makeAsyncIterator()
+        let handshake = await iterator.next()
+        task.cancel()
+        await fulfillment(of: [cancelled], timeout: 2)
+        let closed = expectation(description: "Closed the late connection")
+        let connection = RecordingConnection()
+        connection.onClose = { closed.fulfill() }
+        handshake?.resume(returning: connection)
+        await fulfillment(of: [closed], timeout: 2)
+    }
+
+    func testSSHAuthenticationFailureIsNotRetried() async {
+        let client = RetryingClient { _ in throw SSHAuthenticationError() }
+        let ssh = makeSSHClient(client)
+        do {
+            _ = try await ssh.connect(to: RunsUntilCancelled())
+            XCTFail("Expected authentication failure")
+        } catch {
+            XCTAssertTrue(error is SSHAuthenticationError)
+        }
+        let attempts = await client.attempts
+        XCTAssertEqual(attempts, 1)
+    }
+
+    func testSSHCancellationStopsRetries() async {
+        let client = RetryingClient { _ in throw CancellationError() }
+        let ssh = makeSSHClient(client)
+        do {
+            _ = try await ssh.connect(to: RunsUntilCancelled())
+            XCTFail("Expected cancellation")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        let attempts = await client.attempts
+        XCTAssertEqual(attempts, 1)
+    }
+
     func testSetupFailureAfterConnectingIsNotReportedAsAFailedConnection() async {
         let logger = FakeLogger()
         let connection = RecordingConnection()
@@ -46,6 +167,24 @@ final class SSHConnectingVirtualMachineTests: XCTestCase {
 }
 
 private extension SSHConnectingVirtualMachineTests {
+    func makeSSHClient<Client: SSHClient>(
+        _ client: Client,
+        clock: RetryClock = RetryClock(),
+        logger: FakeLogger = FakeLogger(),
+        handler: VirtualMachineSSHConnectionHandler = SuccessfulHandler()
+    ) -> VirtualMachineSSHClient<Client> {
+        var ssh = VirtualMachineSSHClient(
+            logger: logger,
+            client: client,
+            ipAddressReader: FixedAddress(),
+            credentialsStore: FixedCredentials(),
+            connectionHandler: handler
+        )
+        ssh.now = { clock.start + clock.elapsed }
+        ssh.sleep = { clock.elapsed += $0 }
+        return ssh
+    }
+
     func makeVirtualMachine(
         logger: FakeLogger,
         client: ConnectingClient,
@@ -54,18 +193,18 @@ private extension SSHConnectingVirtualMachineTests {
         SSHConnectingVirtualMachine(
             logger: logger,
             virtualMachine: RunsUntilCancelled(),
-            sshClient: VirtualMachineSSHClient(
-                logger: logger,
-                client: client,
-                ipAddressReader: FixedAddress(),
-                credentialsStore: FixedCredentials(),
-                connectionHandler: handler
-            )
+            sshClient: makeSSHClient(client, logger: logger, handler: handler)
         )
     }
 }
 
+private final class RetryClock {
+    let start = ContinuousClock.now
+    var elapsed = Duration.zero
+}
+
 private final class RecordingConnection: SSHConnection, @unchecked Sendable {
+    var onClose: (() -> Void)?
     private let lock = NSLock()
     private var closed = false
 
@@ -81,7 +220,26 @@ private final class RecordingConnection: SSHConnection, @unchecked Sendable {
 
     func close() async throws {
         lock.withLock { closed = true }
+        onClose?()
     }
+}
+
+private actor RetryingClient: SSHClient {
+    private(set) var attempts = 0
+    private let connect: (Int) async throws -> RecordingConnection
+
+    init(_ connect: @escaping (Int) async throws -> RecordingConnection) {
+        self.connect = connect
+    }
+
+    func connect(host: String, username: String, password: String) async throws -> RecordingConnection {
+        attempts += 1
+        return try await connect(attempts)
+    }
+}
+
+private struct SuccessfulHandler: VirtualMachineSSHConnectionHandler {
+    func didConnect(to virtualMachine: VirtualMachine, through connection: SSHConnection) async throws {}
 }
 
 private struct ConnectingClient: SSHClient {

@@ -34,8 +34,8 @@ extension XCTestCase {
         return Connected(client: client, connection: connection, logger: logger)
     }
 
-    func startScriptPath(in fixture: GuestFixture) -> String {
-        fixture.homeURL.appending(path: ".tartelet/start-runner.sh").path(percentEncoded: false)
+    func startScriptPath(in fixture: GuestFixture) throws -> String {
+        try XCTUnwrap(fixture.record("script-path")?.trimmed)
     }
 }
 
