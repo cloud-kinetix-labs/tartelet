@@ -89,7 +89,7 @@ final class CLIBinaryHarnessLayoutSizeTests: LayoutHarnessTestCase {
         let commands = try XCTUnwrap(schema.result["commands"] as? [[String: Any]])
         let size = try XCTUnwrap(commands.first { ($0["words"] as? [String]) == ["layout", "size"] })
         XCTAssertEqual(size["writes"] as? Bool, false, "sizing proposes and never writes, so a read-only caller may ask")
-        XCTAssertEqual((size["flags"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, ["--dry-run", "--target-queue-p90", "--dev-share"])
+        XCTAssertEqual((size["flags"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, ["--dry-run", "--target-queue-p90", "--dev-share", "--needs", "--project"])
         XCTAssertNotNil(size["resultSchema"] as? [String: Any])
 
         let help = try await offline.run(["help", "layout"], socketPath: .some(nil))

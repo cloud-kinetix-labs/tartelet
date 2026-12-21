@@ -1,0 +1,96 @@
+import ControlProtocol
+import Foundation
+import SettingsDomain
+import VirtualMachineDomain
+
+/// What the layout commands and the listings that name where work runs read from the app's own objects.
+extension ControlService {
+    /// The host, then each pool's template as a VM: where a pool's jobs run.
+    func statusPlaces() -> [VMLayout.Listed] {
+        var places = [VMLayout.Listed.host(HostIdentity.current())]
+        for pool in RunnerPool.allCases {
+            guard let template = settingsStore[pool: pool, \.virtualMachine].templateName else {
+                continue
+            }
+            places.append(VMLayout.Listed(
+                where: "vm", name: template, system: pool == .macOS ? "darwin" : "linux",
+                state: pools.fleet(pool).isStarted ? "running" : "stopped", detail: "template of the \(pool.rawValue) pool"
+            ))
+        }
+        return places
+    }
+
+    /// Every machine name on this Mac a new VM's name must not collide with: the manual VM list and every local image.
+    func layoutTakenNames() async -> Set<String> {
+        var names = Set(manualMachines.machines.map(\.id.name))
+        let templates = Set(RunnerPool.allCases.compactMap { settingsStore[pool: $0, \.virtualMachine].templateName })
+        let roles = (try? slots?.taggedRoles()) ?? []
+        if let images = try? await manualMachines.localImages(templates: templates, roles: roles) {
+            names.formUnion(images.map(\.name))
+        }
+        return names
+    }
+
+    /// `layout check` and `layout plan`: the same machines `images list` reads, judged against the VM layout convention.
+    func layoutReply(_ invocation: ControlInvocation) async -> Data {
+        let host = HostIdentity.current()
+        let needs: VMLayout.HostNeeds?
+        switch hostNeeds(invocation, host: host) {
+        case let .success(found):
+            needs = found
+        case let .failure(refusal):
+            return refusal.data
+        }
+        return await withLocalImages { images in
+            let machines = layoutMachines(images)
+            return invocation.command.words == ["layout", "plan"]
+                ? json(VMLayout.plan(machines, host: host, needs: needs))
+                : json(VMLayout.check(machines, host: host, needs: needs))
+        }
+    }
+
+    struct Refusal: Error {
+        var data: Data
+    }
+
+    /// The stages that need the host, from `--needs` and `--project`; nil when neither was given.
+    func hostNeeds(_ invocation: ControlInvocation, host: VMLayout.HostPlace) -> Result<VMLayout.HostNeeds?, Refusal> {
+        var traits = ControlCommands.needsTraits(invocation) ?? []
+        var evidence: [String] = []
+        var asked = invocation.strings["--needs"] != nil
+        if let project = invocation.strings["--project"]?.first {
+            do {
+                let reading = try ProjectTraits.read(at: project)
+                traits.formUnion(reading.traits)
+                evidence = reading.evidence
+                asked = true
+            } catch {
+                return .failure(Refusal(data: ControlJSON.failure(
+                    .refused, code: "projectUnreadable", message: "\(project) is not a folder Tartelet can read.", app: app
+                )))
+            }
+        }
+        return .success(asked ? VMLayout.needs(traits: traits, evidence: evidence, host: host) : nil)
+    }
+
+    /// The machines `images list` reads, with what the layout also needs: protection, the pool a template serves, the library.
+    func layoutMachines(_ images: [LocalImage]) -> [VMLayout.Machine] {
+        let selected = ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library
+        var pools: [String: VMLayout.Pool] = [:]
+        for pool in RunnerPool.allCases {
+            if let name = settingsStore[pool: pool, \.virtualMachine].templateName, let layoutPool = VMLayout.Pool(rawValue: pool.rawValue) {
+                pools[name] = layoutPool
+            }
+        }
+        return images.map { image in
+            VMLayout.Machine(
+                image, selectedLibrary: selected, isProtected: manualMachines.isProtected(image.name),
+                pool: pools[image.name], guestName: manualMachines.launcherNamed(image.name)?.tartGuestName
+            )
+        }
+    }
+
+    private func json(_ result: some Encodable) -> Data {
+        ControlJSON.line(ControlReply(app: app, result: result))
+    }
+}

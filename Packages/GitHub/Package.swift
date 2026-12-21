@@ -16,6 +16,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../Keychain"),
+        .package(path: "../Logging"),
         .package(path: "../Networking"),
         .package(url: "https://github.com/Kitura/Swift-JWT", from: "4.0.0")
     ],
@@ -31,6 +32,8 @@ let package = Package(
         .testTarget(name: "GitHubDataTests", dependencies: [
             "GitHubData",
             "GitHubDomain",
+            .product(name: "Keychain", package: "Keychain"),
+            .product(name: "LoggingDomain", package: "Logging"),
             .product(name: "NetworkingDomain", package: "Networking")
         ])
     ]

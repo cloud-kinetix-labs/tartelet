@@ -13,8 +13,8 @@ struct SecretRedactor {
                 values.append(password)
             }
         }
-        if let key = gitHub.privateKey, let text = String(data: key, encoding: .utf8), !text.isEmpty {
-            values.append(text)
+        if let key = gitHub.privateKey, let text = String(data: key, encoding: .utf8) {
+            values += [text, text.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }
         }
         secrets = values.sorted { $0.count > $1.count }
     }

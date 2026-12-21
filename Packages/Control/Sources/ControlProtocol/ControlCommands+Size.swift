@@ -13,7 +13,7 @@ public extension ControlCommands {
     internal static let layoutSize: [ControlCommand] = [
         ControlCommand(
             ["layout", "size"],
-            flags: needsFlags + [
+            flags: [
                 ControlFlag.bool("--dry-run", summary: "Accepted so every layout command reads alike; sizing never writes, with or without it."),
                 ControlFlag(
                     "--target-queue-p90", value: "S", summary: "The 90th-percentile queue wait CI should stay under, in seconds. \(VMSizing.targetQueueP90Seconds) when not given.",
@@ -23,7 +23,7 @@ public extension ControlCommands {
                     "--dev-share", value: "F", summary: "The share of the usable CPU and memory dev takes, 0.1 to 0.8. CI is sized first and dev takes what is left up to a cap when not given.",
                     kind: .string
                 )
-            ],
+            ] + needsFlags,
             summary: "A starting split of this Mac between dev and CI: guests per role and their size, seat presets, pool counts and auto-tuning limits.",
             details: "Reads the host (CPUs, memory, the macOS guest limit, memory pressure, swap, `cpuOvercommit`), the pools and templates, "
                 + "the guests running now, and job history and host samples when there are any. It proposes guests per role, the macOS seat "

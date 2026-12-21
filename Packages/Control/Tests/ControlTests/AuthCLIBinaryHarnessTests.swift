@@ -2,7 +2,6 @@ import ControlData
 import ControlProtocol
 import Foundation
 import GitHubDomain
-import Security
 import SettingsDomain
 import VirtualMachineDomain
 import XCTest
@@ -101,7 +100,7 @@ final class AuthCLIBinaryHarnessTests: XCTestCase {
 
     func testAuthStatusReportsWhenAGitHubKeyAndAppIDCanSign() async throws {
         let (rig, harness) = try await started()
-        let pem = try makePrivateKey()
+        let pem = try PrivateKeyFixture.pem()
         rig.world.gitHub.appId = "424242"
         rig.world.gitHub.privateKey = pem
 
@@ -159,7 +158,7 @@ final class AuthCLIBinaryHarnessTests: XCTestCase {
 
     func testAuthSetStoresAPrivateKeyTheSettingsWindowWouldKeep() async throws {
         let (rig, harness) = try await started()
-        let pem = try makePrivateKey()
+        let pem = try PrivateKeyFixture.pem()
         let set = try await run(harness, ["auth", "set", "gitHub.privateKey", "--stdin"], stdin: pem)
         XCTAssertEqual(set.exit, 0)
         XCTAssertEqual(rig.world.gitHub.privateKey, pem)
@@ -355,23 +354,5 @@ final class AuthCLIBinaryHarnessTests: XCTestCase {
         try await check(["auth", "set", "linux.sshUsername"], command: "auth set")
         try await check(["auth", "clear", "linux.sshUsername"], command: "auth clear")
         try await check(["auth", "clear", "no-such-credential"], command: "auth clear")
-    }
-
-    /// A PEM the JWT signer accepts, generated here so the test does not carry a fixture key.
-    private func makePrivateKey() throws -> Data {
-        for _ in 1 ... 10 {
-            var error: Unmanaged<CFError>?
-            let attributes: [String: Any] = [kSecAttrKeyType as String: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits as String: 2_048]
-            guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &error),
-                  let der = SecKeyCopyExternalRepresentation(key, &error) as Data? else {
-                throw error!.takeRetainedValue() as Error
-            }
-            let body = der.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
-            let pem = Data("-----BEGIN RSA PRIVATE KEY-----\n\(body)\n-----END RSA PRIVATE KEY-----\n".utf8)
-            if (try? GitHubJWTTokenFactory.makeJWTToken(privateKey: pem, appID: "1")) != nil {
-                return pem
-            }
-        }
-        throw XCTSkip("Could not generate a signing key the JWT library accepts")
     }
 }
