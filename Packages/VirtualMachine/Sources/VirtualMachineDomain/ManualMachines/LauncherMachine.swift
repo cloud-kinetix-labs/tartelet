@@ -16,6 +16,8 @@ public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
     /// Without a match, a running VM whose status line names its process (`running (pid 4242)`) owns the one guest
     /// started under that process; see `LauncherStatus.processID`.
     public var guestName: String?
+    /// The OS the VM runs, when the operator declared it. A VM another tool runs reports `other` until then.
+    public var os: GuestOS?
 
     public init(
         name: String,
@@ -24,7 +26,8 @@ public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
         statusCommand: String,
         cpuCount: Int,
         memoryBytes: UInt64,
-        guestName: String? = nil
+        guestName: String? = nil,
+        os: GuestOS? = nil
     ) {
         self.name = name
         self.startCommand = startCommand
@@ -33,6 +36,7 @@ public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
         self.cpuCount = cpuCount
         self.memoryBytes = memoryBytes
         self.guestName = guestName
+        self.os = os
     }
 
     public var id: ManualMachineID {
@@ -47,7 +51,7 @@ public struct LauncherMachine: Codable, Hashable, Identifiable, Sendable {
     }
 
     public var spec: GuestSpec {
-        GuestSpec(os: .other, cpuCount: cpuCount, memoryBytes: memoryBytes)
+        GuestSpec(os: os ?? .other, cpuCount: cpuCount, memoryBytes: memoryBytes)
     }
 
     /// The reservation's slot, kept apart from runner slots and from a Tart machine of the same name.

@@ -13,7 +13,7 @@ enum SizingInput {
     }
 
     static func make(
-        reading: HostCapacityReading, images: [LocalImage], pools: Pools, history: VMSizing.History?, options: VMSizing.Options
+        reading: HostCapacityReading, machines: [VMLayout.Machine], pools: Pools, history: VMSizing.History?, options: VMSizing.Options
     ) -> VMSizing.Input {
         let snapshot = reading.snapshot
         let policy = reading.policy
@@ -39,7 +39,7 @@ enum SizingInput {
             )
         }
         return VMSizing.Input(
-            host: host, guests: guests, machines: images.map(VMLayout.Machine.init), pools: configured,
+            host: host, guests: guests, machines: machines, pools: configured,
             history: history, options: options, inventoryProblem: problem
         )
     }
@@ -49,6 +49,7 @@ enum SizingInput {
         let directory = (running.vmDirectory as NSString).lastPathComponent
         let name = running.displayName ?? directory
         let managed = committed.contains { snapshot.managedVirtualMachinesDirectory + "/" + $0.name == running.vmDirectory }
+        let inManagedLibrary = running.vmDirectory.hasPrefix(snapshot.managedVirtualMachinesDirectory + "/")
         let os: VMLayout.Guest = switch running.spec.os {
         case .macOS:
             .darwin
@@ -59,7 +60,7 @@ enum SizingInput {
         }
         return VMSizing.Guest(
             name: name, guest: os, size: VMSizing.Size(vcpus: running.spec.cpuCount, memoryBytes: running.spec.memoryBytes), managed: managed,
-            foreign: running.spec.os == .other || running.displayName != nil
+            foreign: running.spec.os == .other || running.displayName != nil || !inManagedLibrary
         )
     }
 

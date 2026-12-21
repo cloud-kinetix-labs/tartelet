@@ -48,6 +48,7 @@ extension ControlSchemas {
             "stop": .string(),
             "status": .string(),
             "guestName": .string(),
+            "os": .string(description: "The OS the VM was stated to run.", enum: ["darwin", "linux"]),
             "cpus": .integer(minimum: 1),
             "memoryGiB": .integer(minimum: 1),
             "dryRun": .bool()

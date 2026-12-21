@@ -13,7 +13,7 @@ public extension ControlCommands {
     internal static let layoutSize: [ControlCommand] = [
         ControlCommand(
             ["layout", "size"],
-            flags: [
+            flags: needsFlags + [
                 ControlFlag.bool("--dry-run", summary: "Accepted so every layout command reads alike; sizing never writes, with or without it."),
                 ControlFlag(
                     "--target-queue-p90", value: "S", summary: "The 90th-percentile queue wait CI should stay under, in seconds. \(VMSizing.targetQueueP90Seconds) when not given.",
@@ -31,12 +31,14 @@ public extension ControlCommands {
                 + "commands that would apply it, in `commands`, and the commands to validate and tune it, in `next`. With no history it says so and "
                 + "uses stated defaults, each reported with its reason in `defaults`; with history it sizes from the measured queue wait, job times "
                 + "and idle time, listed in `figures`. A pool needs \(VMSizing.minimumJobs) finished jobs to be sized from history. "
+                + "No VM is proposed below a floor: when a dev VM at its floor beside one CI guest does not fit, `shortfall` says which resource is short, by how much and which guests would free it. "
+                + "With `--needs` or `--project`, the CPU and memory the host's own stages need are kept off the budget first. "
                 + "Memory pressure never goes past warning: guests are held to \(VMSizing.memoryComfortPercent)% of physical memory, "
                 + "and an over-committed host is shed, never grown. `tartelet help layout` has the convention.",
-            result: "{dryRun, basis:defaults|history, targetQueueP90Seconds, host:{cpus, memoryGiB, macOSSeatLimit, cpuOvercommit, "
+            result: "{dryRun, basis:defaults|history, targetQueueP90Seconds, host:{where:host, cpus, memoryGiB, macOSSeatLimit, cpuOvercommit, "
                 + "memoryPressure, swapUsedGiB?, guestVCPUs, guestMemoryGiB, macOSGuests, overCommitted, reasons}, "
-                + "budget:{vcpus, memoryGiB, memoryCeilingGiB, fixedVCPUs, fixedMemoryGiB}, roles:[{role, system, count, vcpus, memoryGiB, "
-                + "existing, note?}], seats:{limit, ciNight, ciDay, devSystem}, presets:[{name, pool, vms, when}], pools:[{pool, count, "
+                + "budget:{vcpus, memoryGiB, memoryCeilingGiB, fixedVCPUs, fixedMemoryGiB, hostVCPUs, hostMemoryGiB}, shortfall?:{resource:memory|cpu, unit, needed, available, toFree, stop:[{name, amount}], why}, hostStages?:{as layout check host}, roles:[{where:vm, role, system, count, vcpus, memoryGiB, "
+                + "existing, note?}], seats:{limit, ciNight, ciDay, devSystem}, presets:[{name, pool, vms, when}], pools:[{where:vm, pool, count, "
                 + "currentCount, maximum, template?, vcpus, memoryGiB, basis}], autotune:{macOSCount?, linuxCount?, vcpus, memoryGiB}, "
                 + "defaults:[{name, value, reason}], figures:[{name, value}], commands:[{command, why}], next:[{command, why}], notes}",
             errors: LayoutErrors.reads

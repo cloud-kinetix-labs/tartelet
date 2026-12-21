@@ -24,12 +24,12 @@ extension VMSizing.Planner {
         let limits = autotuneLimits(demands: demands, budget: budget, dev: dev)
         let proposedMemory = roles.reduce(0) { $0 + $1.count * $1.memoryGiB } + budget.fixedMemoryGiB
         notes(reading: reading, existing: existing, devName: devName, devOnMac: devOnMac, proposedMemory: proposedMemory, seats: seats)
-        let commands = commandSteps(
+        let commands = shortfall != nil ? [] : commandSteps(
             demands: demands, presets: presets, devName: devName, devExists: devOnMac && deviceExists(devName), limits: limits, reading: reading
         )
         return VMSizing.Proposal(
             dryRun: false, basis: demands.contains { $0.basis == "history" } ? "history" : "defaults", targetQueueP90Seconds: target,
-            host: reading, budget: budget, roles: roles, seats: seats, presets: presets,
+            host: reading, budget: budget, shortfall: shortfall, hostStages: input.options.hostNeeds, roles: roles, seats: seats, presets: presets,
             pools: [poolPlan(mac, .mac), poolPlan(linux, .lnx)], autotune: limits, defaults: ledger.defaults, figures: ledger.figures,
             commands: commands, next: VMSizing.nextSteps, notes: ledger.notes
         )
@@ -73,8 +73,11 @@ extension VMSizing.Planner {
     ) -> [VMSizing.RolePlan] {
         var roles = [
             VMSizing.RolePlan(
-                role: "dev", system: devSystem.rawValue, count: 1, vcpus: dev.vcpus, memoryGiB: dev.memoryGiB, existing: existing,
-                note: existing.count > 1 ? "\(existing.count) guests are in use as dev VMs; the minimal layout has one." : nil
+                role: "dev", system: devSystem.rawValue, count: shortfall == nil ? 1 : 0, vcpus: dev.vcpus, memoryGiB: dev.memoryGiB,
+                existing: existing,
+                note: shortfall != nil
+                    ? "Not proposed: there is too little \(shortfall?.resource ?? "memory") for a dev VM at its floor; see shortfall."
+                    : existing.count > 1 ? "\(existing.count) guests are in use as dev VMs; the minimal layout has one." : nil
             )
         ]
         for demand in demands where demand.guests > 0 {
@@ -227,7 +230,7 @@ extension VMSizing.Planner {
     private mutating func notes(
         reading: VMSizing.HostReading, existing: [String], devName: String?, devOnMac: Bool, proposedMemory: Int, seats: VMSizing.Seats
     ) {
-        if reading.overCommitted {
+        if reading.overCommitted, shortfall == nil {
             ledger.note(
                 "This Mac is over-committed (\(reading.reasons.joined(separator: "; "))), so the proposal sheds: its guests total \(proposedMemory) GiB, "
                     + "down from the \(reading.guestMemoryGiB) GiB running now. Nothing is stopped by this command."

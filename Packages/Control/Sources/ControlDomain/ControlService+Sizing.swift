@@ -6,7 +6,14 @@ import VirtualMachineDomain
 extension ControlService {
     /// `layout size`: reads the host, the pools, the machines and the history, proposes, and changes nothing.
     func sizeReply(_ invocation: ControlInvocation) async -> Data {
-        await withLocalImages { images in
+        let needs: VMLayout.HostNeeds?
+        switch hostNeeds(invocation, host: HostIdentity.current()) {
+        case let .success(found):
+            needs = found
+        case let .failure(refusal):
+            return refusal.data
+        }
+        return await withLocalImages { images in
             var templates: [RunnerPool: String] = [:]
             for pool in RunnerPool.allCases {
                 templates[pool] = settingsStore[pool: pool, \.virtualMachine].templateName
@@ -19,10 +26,11 @@ extension ControlService {
             }
             let counts = Dictionary(uniqueKeysWithValues: RunnerPool.allCases.map { ($0, settingsStore[pool: $0, \.numberOfVirtualMachines]) })
             let options = VMSizing.Options(
-                targetQueueP90Seconds: invocation.counts["--target-queue-p90"], devShare: ControlCommands.devShare(invocation)
+                targetQueueP90Seconds: invocation.counts["--target-queue-p90"], devShare: ControlCommands.devShare(invocation),
+                hostNeeds: needs
             )
             let input = SizingInput.make(
-                reading: reading, images: images, pools: SizingInput.Pools(counts: counts, maximums: maximumCounts, templates: templates),
+                reading: reading, machines: layoutMachines(images), pools: SizingInput.Pools(counts: counts, maximums: maximumCounts, templates: templates),
                 history: SizingHistory.make(analyticsCommands().currentSnapshot(), now: now()), options: options
             )
             var proposal = VMSizing.recommend(input)

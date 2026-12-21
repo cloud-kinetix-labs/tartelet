@@ -1,0 +1,120 @@
+import ControlProtocol
+import Foundation
+import VirtualMachineDomain
+import XCTest
+
+/// The host as a place, the run role's findings, and the tables, through the shipped helper.
+@MainActor
+final class CLIBinaryHarnessLayoutHostTests: LayoutHarnessTestCase {
+    func testEveryListingNamesTheHostAsItsOwnRowBesideTheVMs() async throws {
+        let (rig, harness) = try await started()
+        try await seedOldNames(rig)
+
+        let images = try await run(harness, ["images", "list"])
+        let machines = try XCTUnwrap(images.result["machines"] as? [[String: Any]])
+        XCTAssertEqual(machines.first?["where"] as? String, "host", "the host is the first row: \(machines)")
+        XCTAssertEqual(machines.first?["use"] as? String, "host")
+        XCTAssertEqual(machines.filter { $0["where"] as? String == "host" }.count, 1)
+        XCTAssertTrue(machines.dropFirst().allSatisfy { $0["where"] as? String == "vm" })
+        XCTAssertNotNil(machines.first?["cpus"] as? Int)
+        try await assertMatchesResultSchema(harness, images, command: ["images", "list"])
+
+        for words in [["capacity"], ["status"], ["slots"]] {
+            let reply = try await run(harness, words)
+            let places = try XCTUnwrap(reply.result["places"] as? [[String: Any]], "\(words): \(reply.stdoutText)")
+            XCTAssertEqual(places.first?["where"] as? String, "host", "\(words)")
+            XCTAssertEqual(places.filter { $0["where"] as? String == "host" }.count, 1, "\(words)")
+            XCTAssertTrue(places.dropFirst().allSatisfy { $0["where"] as? String == "vm" }, "\(words)")
+            try await assertMatchesResultSchema(harness, reply, command: words)
+        }
+    }
+
+    func testLayoutCheckSaysWhichStagesNeedTheHost() async throws {
+        let (rig, harness) = try await started()
+        try await seedOldNames(rig)
+
+        let plain = try await run(harness, ["layout", "check"])
+        XCTAssertNil(plain.result["host"], "no traits, no stage verdicts")
+
+        let reply = try await run(harness, ["layout", "check", "--needs", "hypervisor,keychain"])
+        try await assertMatchesResultSchema(harness, reply, command: ["layout", "check"])
+        let needs = try XCTUnwrap(reply.result["host"] as? [String: Any])
+        XCTAssertEqual(needs["traits"] as? [String], ["hypervisor", "keychain"])
+        let stages = try XCTUnwrap(needs["stages"] as? [[String: Any]])
+        let runsOn = Dictionary(uniqueKeysWithValues: stages.map { ($0["stage"] as? String ?? "", $0["runsOn"] as? String ?? "") })
+        XCTAssertEqual(runsOn, ["build": "vm", "unit-tests": "vm", "ci": "vm", "e2e": "host", "release": "host"])
+        XCTAssertNotNil((needs["reserve"] as? [String: Any])?["cpus"] as? Int)
+
+        let plan = try await run(harness, ["layout", "plan", "--dry-run", "--needs", "usb"])
+        try await assertMatchesResultSchema(harness, plan, command: ["layout", "plan"])
+        XCTAssertEqual((plan.result["host"] as? [String: Any])?["traits"] as? [String], ["usb"])
+    }
+
+    func testLayoutCheckReadsTheTraitsFromAProjectFolder() async throws {
+        let (rig, harness) = try await started()
+        try await seedOldNames(rig)
+        let project = FileManager.default.temporaryDirectory.appending(path: "layout-project-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: project.appending(path: "App"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: project) }
+        try "<key>com.apple.security.virtualization</key>".write(
+            to: project.appending(path: "App/App.entitlements"), atomically: true, encoding: .utf8
+        )
+        try "xcrun notarytool submit app.zip".write(to: project.appending(path: "release.sh"), atomically: true, encoding: .utf8)
+
+        let reply = try await run(harness, ["layout", "check", "--project", project.path(percentEncoded: false)])
+        let needs = try XCTUnwrap(reply.result["host"] as? [String: Any], reply.stdoutText)
+        XCTAssertEqual(needs["traits"] as? [String], ["hypervisor", "keychain"])
+        XCTAssertEqual(needs["evidence"] as? [String], ["hypervisor: App/App.entitlements", "keychain: release.sh"])
+    }
+
+    func testAnUnknownTraitOrAMissingProjectIsRefused() async throws {
+        let (_, harness) = try await started()
+        let unknown = try await run(harness, ["layout", "check", "--needs", "hypervisor,wifi"])
+        XCTAssertEqual(unknown.exit, 2, unknown.stdoutText)
+        XCTAssertTrue((unknown.error?["message"] as? String ?? "").contains("wifi"))
+        let missing = try await run(harness, ["layout", "check", "--project", "/no/such/folder"])
+        XCTAssertEqual(missing.exit, 1, missing.stdoutText)
+        XCTAssertEqual(missing.code, "projectUnreadable")
+    }
+
+    func testARunVMThatIsNotProtectedIsAFindingWithTheFixAndProtectingItClearsIt() async throws {
+        let (rig, harness) = try await started()
+        let library = rig.world.selectedLibrary
+        rig.world.host.libraries[library, default: [:]]["run-lnx-01"] = .stopped
+        rig.world.host.specs["run-lnx-01"] = GuestSpec(os: .linux, cpuCount: 2, memoryBytes: 4 << 30)
+        try await rig.world.manualMachines.addReference(library: library, name: "run-lnx-01")
+
+        let before = try await run(harness, ["layout", "check"])
+        let problems = try XCTUnwrap(before.result["problems"] as? [[String: Any]])
+        XCTAssertEqual(problems.first?["machine"] as? String, "run-lnx-01", before.stdoutText)
+        XCTAssertEqual(problems.first?["fix"] as? String, "tartelet vm protect run-lnx-01 on")
+        XCTAssertFalse((before.result["missing"] as? [String] ?? []).contains("run"), "a run VM is never missing")
+
+        let protected = try await run(harness, ["vm", "protect", "run-lnx-01", "on"])
+        XCTAssertEqual(protected.exit, 0, protected.stdoutText)
+        let after = try await run(harness, ["layout", "check"])
+        XCTAssertEqual((after.result["problems"] as? [[String: Any]])?.count, 0, after.stdoutText)
+    }
+
+    func testTablesOnRequestAndJSONOtherwise() async throws {
+        let (rig, harness) = try await started()
+        try await seedOldNames(rig)
+
+        let piped = try await harness.run(["layout", "check"])
+        XCTAssertEqual(piped.json["ok"] as? Bool, true, "a pipe gets JSON: \(piped.stdoutText)")
+
+        let text = try await harness.run(["layout", "check", "--text", "--needs", "hypervisor"])
+        XCTAssertEqual(text.exit, 0)
+        let lines = text.stdoutText.split(separator: "\n").map(String.init)
+        XCTAssertTrue(lines.first?.hasPrefix("WHERE") == true, text.stdoutText)
+        XCTAssertTrue(lines.dropFirst().first?.hasPrefix("host") == true, "the host is the first row: \(text.stdoutText)")
+        XCTAssertTrue(text.stdoutText.contains("e2e") && text.stdoutText.contains("host"), text.stdoutText)
+
+        let json = try await harness.run(["layout", "check", "--json"])
+        XCTAssertEqual(json.json["ok"] as? Bool, true)
+
+        let images = try await harness.run(["images", "list", "--text"])
+        XCTAssertTrue(images.stdoutText.hasPrefix("WHERE"), images.stdoutText)
+        XCTAssertTrue(images.stdoutText.contains("mac-template"), images.stdoutText)
+    }
+}

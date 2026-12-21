@@ -39,7 +39,7 @@ final class SizingInputTests: XCTestCase {
 
     private func input(_ reading: HostCapacityReading, history: AnalyticsSnapshot? = nil) -> VMSizing.Input {
         SizingInput.make(
-            reading: reading, images: [LocalImage(name: "dev-mac-01", library: "/vms", spec: GuestSpec(os: .macOS, cpuCount: 6, memoryBytes: 32 * gib), state: .running, use: .manualVM)],
+            reading: reading, machines: [VMLayout.Machine(name: "dev-mac-01", guest: .darwin, use: .manualVM, isRunning: true)],
             pools: SizingInput.Pools(counts: [.macOS: 2, .linux: 0], maximums: [.macOS: 2, .linux: 6], templates: [.macOS: "mac-template"]),
             history: history.flatMap { SizingHistory.make($0, now: DiagnoseSeed.midnight) }, options: VMSizing.Options()
         )
@@ -59,6 +59,7 @@ final class SizingInputTests: XCTestCase {
         XCTAssertEqual(byName["dev-mac-01"]?.managed, false)
         XCTAssertEqual(byName["dev-mac-01"]?.foreign, false, "a Tart guest Tartelet does not run a pool on is a dev guest")
         XCTAssertEqual(byName["dev-lnx-01"]?.guest, .linux, "named by its directory, wherever its library is")
+        XCTAssertEqual(byName["dev-lnx-01"]?.foreign, true, "a guest in a library Tartelet does not manage is counted but never a role")
         XCTAssertEqual(byName["tools-vm"]?.foreign, true, "another tool's guest keeps its resources")
         XCTAssertEqual(byName["tools-vm"]?.guest, .other)
     }
@@ -82,7 +83,7 @@ final class SizingInputTests: XCTestCase {
         XCTAssertTrue(proposal.host.overCommitted)
         XCTAssertEqual(proposal.host.guestMemoryGiB, 74)
         XCTAssertEqual(proposal.budget.memoryCeilingGiB, 62)
-        XCTAssertEqual(proposal.budget.fixedMemoryGiB, 12, "the other tool's guest")
+        XCTAssertEqual(proposal.budget.fixedMemoryGiB, 26, "the other tool's guest and the guest in another library")
         XCTAssertLessThanOrEqual(VMSizingFixtures.proposedGuestMemoryGiB(proposal) + proposal.budget.fixedMemoryGiB, 62)
     }
 

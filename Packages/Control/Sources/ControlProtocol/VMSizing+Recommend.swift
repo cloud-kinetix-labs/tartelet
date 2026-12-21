@@ -56,6 +56,10 @@ extension VMSizing {
         let input: Input
         var ledger = Ledger()
         let gib: UInt64 = 1 << 30
+        /// The budget before it is held at zero: negative when the guests outside this proposal already hold more than the ceiling.
+        var rawVCPUs = 0
+        var rawMemoryGiB = 0
+        var shortfall: Shortfall?
 
         init(input: Input) {
             self.input = input
@@ -86,6 +90,16 @@ extension VMSizing {
             var demands = [poolDemand(.mac), poolDemand(.lnx)]
             let devSystem = devSystem()
             let agent = agentSystem()
+            if let short = shortfall(demands) {
+                shortfall = short
+                ledger.note(short.why)
+                for index in demands.indices {
+                    demands[index].guests = 0
+                }
+                return assemble(
+                    reading: reading, budget: budget, demands: demands, dev: Size(vcpus: 0, memoryBytes: 0), devSystem: devSystem, agent: agent
+                )
+            }
             let reserve = devReserve(budget)
             let agentUse = agent == nil ? Size(vcpus: 0, memoryBytes: 0) : VMSizing.agentSize
             let roomCPU = max(0, budget.vcpus - reserve.vcpus - agentUse.vcpus)
@@ -142,26 +156,38 @@ extension VMSizing {
             let foreign = input.guests.filter(\.foreign)
             let fixedCPU = foreign.reduce(0) { $0 + $1.size.vcpus }
             let fixedMemory = foreign.reduce(0) { $0 + Int(($1.size.memoryBytes + gib - 1) >> 30) }
+            let kept = input.options.hostNeeds?.reserve
+            if kept != nil {
+                ledger.note(
+                    "The host keeps \(kept?.cpus ?? 0) CPUs and \(kept?.memoryGiB ?? 0) GiB free for the stages that run on it, off the budget "
+                        + "before any guest: \(kept?.reason ?? "")"
+                )
+            }
             let cpuTotal = max(0, host.cpus * max(host.cpuOvercommit, 1) - host.cpuReserve)
             let ceilingGiB = Int(ceiling >> 30)
+            rawVCPUs = cpuTotal - fixedCPU - (kept?.cpus ?? 0)
+            rawMemoryGiB = ceilingGiB - fixedMemory - (kept?.memoryGiB ?? 0)
             return Budget(
-                vcpus: max(0, cpuTotal - fixedCPU), memoryGiB: max(0, ceilingGiB - fixedMemory), memoryCeilingGiB: ceilingGiB,
-                fixedVCPUs: fixedCPU, fixedMemoryGiB: fixedMemory
+                vcpus: max(0, rawVCPUs), memoryGiB: max(0, rawMemoryGiB), memoryCeilingGiB: ceilingGiB,
+                fixedVCPUs: fixedCPU, fixedMemoryGiB: fixedMemory, hostVCPUs: kept?.cpus ?? 0, hostMemoryGiB: kept?.memoryGiB ?? 0
             )
         }
 
         // MARK: Roles
 
+        /// Machines that play the dev role by the layout's own rules, and running guests nothing else accounts for. A guest from a
+        /// library Tartelet does not manage is neither: it is counted for seats and memory and never named as a role.
         func existingDevNames() -> [String] {
-            let named = input.machines.compactMap { machine in VMLayout.parse(machine.name).flatMap { $0.role == .dev ? machine.name : nil } }
-            let running = input.guests.filter { !$0.managed && !$0.foreign }.map(\.name)
+            let named = input.machines.filter { VMLayout.effectiveRole($0).map { $0.role == .dev && !$0.copy } == true }.map(\.name)
+            let known = Set(input.machines.map(\.name))
+            let running = input.guests.filter { !$0.managed && !$0.foreign && !known.contains($0.name) }.map(\.name)
             return Array(Set(named + running)).sorted()
         }
 
         private mutating func devSystem() -> VMLayout.System {
-            let conforming = input.machines.compactMap { VMLayout.parse($0.name) }.first { $0.role == .dev && $0.copy == nil }
-            if let conforming {
-                return conforming.system
+            let dev = input.machines.first { VMLayout.effectiveRole($0).map { $0.role == .dev && !$0.copy } == true }
+            if let system = dev?.guest.system {
+                return system
             }
             let running = input.guests.filter { !$0.managed && !$0.foreign }.max { $0.size.memoryBytes < $1.size.memoryBytes }
             if let system = running?.guest.system {
@@ -339,6 +365,13 @@ extension VMSizing {
                         + "GiB beside dev."
                 )
             }
+            let shortOnMemory = wanted.memory > memoryGiB
+            if shortOnMemory, demands.contains(where: { $0.guests < $0.wanted }) {
+                ledger.note(
+                    "Memory is the binding limit: \(memoryGiB) GiB are left for CI beside dev once the guests outside this proposal and the "
+                        + "memory ceiling are counted. More CPU would not add a guest."
+                )
+            }
             let shortOnCPU = wanted.cpu > cpu
             if shortOnCPU, demands.contains(where: { $0.guests < $0.wanted }) {
                 let raised = host.cpus * (max(host.cpuOvercommit, 1) + 1) - host.cpuReserve
@@ -407,5 +440,48 @@ extension VMSizing {
             ledger.usedDefault("devShareCap")
             return VMSizing.devSharePercentCap
         }
+    }
+}
+
+extension VMSizing.Planner {
+    /// Nothing is proposed below a floor: when the budget cannot hold a dev VM at its floor beside one CI guest, it says which
+    /// resource is short, by how much, and which guests would free it.
+    func shortfall(_ demands: [VMSizing.Demand]) -> VMSizing.Shortfall? {
+        let ci = demands.filter(\.enabled)
+        let needMemory = VMSizing.devFloorSmall.memoryGiB + (ci.map(\.floor.memoryGiB).min() ?? 0)
+        let needCPU = VMSizing.devFloorSmall.vcpus + (ci.map(\.floor.vcpus).min() ?? 0)
+        let memoryShort = rawMemoryGiB < needMemory
+        guard memoryShort || rawVCPUs < needCPU else {
+            return nil
+        }
+        let resource = memoryShort ? "memory" : "cpu"
+        let unit = memoryShort ? "GiB" : "vCPUs"
+        let needed = memoryShort ? needMemory : needCPU
+        let available = memoryShort ? rawMemoryGiB : rawVCPUs
+        let toFree = needed - available
+        let stop = candidates(toFree: toFree, memory: memoryShort)
+        let example = stop.isEmpty ? "" : " Stopping " + stop.map { "\($0.name) (\($0.amount) \(unit))" }.joined(separator: " and ") + " would do."
+        let held = memoryShort ? "the guests outside this proposal and the memory ceiling leave \(max(0, available)) GiB" : "the CPU budget leaves \(max(0, available)) vCPUs"
+        let why = "\(memoryShort ? "Memory" : "CPU") is the limit: \(held), and a dev VM at its floor beside one CI guest needs "
+            + "\(needed) \(unit). No VM is proposed below a floor. Free at least \(toFree) \(unit), then size again.\(example)"
+        return VMSizing.Shortfall(resource: resource, unit: unit, needed: needed, available: available, toFree: toFree, stop: stop, why: why)
+    }
+
+    /// The smallest single running guest that frees enough, else the largest ones until they do. A protected VM is never one.
+    private func candidates(toFree: Int, memory: Bool) -> [VMSizing.Candidate] {
+        let protected = Set(input.machines.filter(\.isProtected).flatMap { [$0.name, $0.guestName ?? $0.name] })
+        let sized = input.guests.filter { !protected.contains($0.name) }.map { guest in
+            VMSizing.Candidate(name: guest.name, amount: memory ? guest.size.memoryGiB : guest.size.vcpus)
+        }.sorted { $0.amount < $1.amount }
+        if let one = sized.first(where: { $0.amount >= toFree }) {
+            return [one]
+        }
+        var picked: [VMSizing.Candidate] = []
+        var freed = 0
+        for candidate in sized.reversed() where freed < toFree && picked.count < 3 {
+            picked.append(candidate)
+            freed += candidate.amount
+        }
+        return freed >= toFree ? picked : []
     }
 }

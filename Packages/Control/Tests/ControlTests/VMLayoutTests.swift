@@ -36,7 +36,7 @@ final class VMLayoutTests: XCTestCase {
         let hint = try XCTUnwrap(VMLayout.hint(for: "qa-1", system: .lnx, taken: []))
         XCTAssertTrue(hint.contains("qa-1"), hint)
         XCTAssertTrue(hint.contains("<role>-<os>-<NN>"), hint)
-        XCTAssertTrue(hint.contains("dev-lnx-01"), hint)
+        XCTAssertTrue(hint.contains("qa-lnx-01"), hint)
         XCTAssertTrue(hint.contains("tartelet help layout"), hint)
     }
 
@@ -59,12 +59,13 @@ final class VMLayoutTests: XCTestCase {
         XCTAssertTrue(report.conforming.isEmpty)
         XCTAssertEqual(
             report.nonConforming.map(\.name),
-            ["base", "ci-mac", "lab-2", "linux-1", "linux-template", "mac-template", "qa-1"],
-            "a runner clone is a per-job copy and is never judged"
+            ["ci-mac", "lab-2", "linux-1", "qa-1"],
+            "a runner clone is a per-job copy, a base image keeps its name and a pool template is named by a saved setting"
         )
-        let byName = Dictionary(uniqueKeysWithValues: report.nonConforming.map { ($0.name, $0) })
+        let byName = Dictionary(uniqueKeysWithValues: report.places.map { ($0.name, $0) })
         XCTAssertEqual(byName["mac-template"]?.system, "darwin")
-        XCTAssertEqual(byName["mac-template"]?.use, "poolTemplate")
+        XCTAssertEqual(byName["mac-template"]?.status, "kept")
+        XCTAssertEqual(byName["base"]?.status, "image")
     }
 
     func testCheckSuggestsAConformingNameFromTheRoleTheMachineHoldsAndItsSystem() {
@@ -73,10 +74,10 @@ final class VMLayoutTests: XCTestCase {
             suggestions[entry.name] = entry.suggestion
         }
         XCTAssertEqual(suggestions["ci-mac"], "ci-mac-01", "the name says ci")
-        XCTAssertEqual(suggestions["mac-template"], "ci-mac-02", "a pool template is a ci template")
-        XCTAssertEqual(suggestions["linux-template"], "ci-lnx-01")
-        XCTAssertNil(suggestions["base"], "an image nothing uses and whose name says nothing has no role to suggest")
-        XCTAssertEqual(suggestions["lab-2"], "dev-mac-01", "a VM in use with no other sign is a dev VM")
+        XCTAssertNil(suggestions["mac-template"], "a pool template keeps its machine name: a saved setting and its copies carry it")
+        XCTAssertNil(suggestions["linux-template"])
+        XCTAssertNil(suggestions["base"], "a base image is an image: never offered a name")
+        XCTAssertEqual(suggestions["lab-2"], "dev-mac-02", "a VM in use with no other sign is a dev VM, and keeps its own number")
         XCTAssertEqual(suggestions["linux-1"], "dev-lnx-01")
         XCTAssertNil(suggestions["qa-1"], "a launcher VM has no known system, so no name is invented")
     }
@@ -84,7 +85,7 @@ final class VMLayoutTests: XCTestCase {
     func testTheSameNameInTwoLibrariesIsJudgedOnce() {
         let layout = [machine("lab-2", .darwin, .manualVM), machine("lab-2", .darwin, .unused), machine("dev-mac-01", .darwin, .manualVM)]
         XCTAssertEqual(VMLayout.check(layout).nonConforming.map(\.name), ["lab-2"])
-        XCTAssertEqual(VMLayout.plan(layout).renames.map(\.from), ["lab-2"])
+        XCTAssertEqual(VMLayout.plan(layout).rows.map(\.machine), ["lab-2"])
     }
 
     func testCheckNumbersRunPastNamesAlreadyOnTheMac() {
@@ -95,7 +96,7 @@ final class VMLayoutTests: XCTestCase {
     }
 
     func testCheckReportsTheRolesTheMacLacks() {
-        XCTAssertEqual(VMLayout.check(oldLayout).missing, ["dev", "ci"])
+        XCTAssertEqual(VMLayout.check(oldLayout).missing, [], "the old layout's templates are ci templates and lab-2 is a dev VM")
         XCTAssertEqual(VMLayout.check([machine("dev-mac-01", .darwin, .manualVM)]).missing, ["ci"])
         XCTAssertEqual(VMLayout.check([machine("ci-lnx-01", .linux, .poolTemplate)]).missing, ["dev"])
         XCTAssertEqual(VMLayout.check([]).missing, ["dev", "ci"])
@@ -157,7 +158,7 @@ final class VMLayoutTests: XCTestCase {
 
     func testOldNamesStillCountTowardTheMacOSLimit() {
         let seats = VMLayout.check(oldLayout).macOS
-        XCTAssertEqual(seats.holders, ["ci-mac", "lab-2", "mac-template"])
+        XCTAssertEqual(seats.holders, ["ci-mac", "lab-2", "mac-template"], "a base image holds no seat")
         XCTAssertTrue(seats.overLimit)
     }
 
@@ -169,7 +170,7 @@ final class VMLayoutTests: XCTestCase {
     func testTheConventionNamesEveryRoleAndSystemAndTheLimit() {
         let convention = VMLayout.convention
         XCTAssertEqual(convention.name, "<role>-<os>-<NN>")
-        XCTAssertEqual(convention.roles.map(\.role), ["dev", "ci", "agt"])
+        XCTAssertEqual(convention.roles.map(\.role), ["dev", "ci", "agt", "run", "qa"])
         XCTAssertEqual(convention.systems.map(\.code), ["mac", "lnx"])
         XCTAssertEqual(convention.macOSGuestLimit, 2)
         XCTAssertFalse(convention.minimalLayout.isEmpty)
@@ -184,7 +185,7 @@ final class VMLayoutTests: XCTestCase {
 
     func testTheMCPInstructionsAreAFewLinesThatCarryTheConvention() {
         let lines = VMLayout.mcpInstructions.split(separator: "\n")
-        XCTAssertLessThanOrEqual(lines.count, 6)
+        XCTAssertLessThanOrEqual(lines.count, 8)
         XCTAssertTrue(VMLayout.mcpInstructions.contains("<role>-<os>-<NN>"))
         XCTAssertTrue(VMLayout.mcpInstructions.contains("layout check"))
     }

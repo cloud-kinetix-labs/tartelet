@@ -43,6 +43,25 @@ final class CLIBinaryHarnessLayoutSizeTests: LayoutHarnessTestCase {
         XCTAssertEqual(after?.count, presets?.count, "no preset was saved")
     }
 
+    func testTheHostKeepsCPUAndMemoryForTheStagesItRunsWhenTheProjectNeedsIt() async throws {
+        let (_, harness) = try await started()
+        let plain = try await run(harness, ["layout", "size"])
+        let reply = try await run(harness, ["layout", "size", "--needs", "hypervisor"])
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        try await assertMatchesResultSchema(harness, reply, command: ["layout", "size"])
+        XCTAssertEqual((reply.result["host"] as? [String: Any])?["where"] as? String, "host")
+        let stages = try XCTUnwrap(reply.result["hostStages"] as? [String: Any])
+        XCTAssertEqual(stages["traits"] as? [String], ["hypervisor"])
+        let budget = try XCTUnwrap(reply.result["budget"] as? [String: Any])
+        let before = try XCTUnwrap(plain.result["budget"] as? [String: Any])
+        XCTAssertGreaterThan(budget["hostVCPUs"] as? Int ?? 0, 0, "the host keeps CPU for its own stages")
+        XCTAssertEqual(
+            (budget["vcpus"] as? Int ?? 0) + (budget["hostVCPUs"] as? Int ?? 0), before["vcpus"] as? Int,
+            "taken off the budget before any guest"
+        )
+        XCTAssertNil(plain.result["hostStages"], "without --needs or --project there are no host stages")
+    }
+
     func testTheFlagsChangeTheProposalAndAreChecked() async throws {
         let (_, harness) = try await started()
         let target = try await run(harness, ["layout", "size", "--target-queue-p90", "30", "--dry-run"])

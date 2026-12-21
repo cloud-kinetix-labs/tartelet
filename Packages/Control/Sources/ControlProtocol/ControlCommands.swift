@@ -336,23 +336,6 @@ public enum ControlCommands {
         return invocation
     }
 
-    private static func checkLayoutFlags(_ invocation: ControlInvocation) throws {
-        let command = invocation.command
-        if command.words == ["layout", "plan"], !invocation.switches.contains("--dry-run") {
-            throw ControlUsageError(
-                message: "layout plan has no write mode yet; pass --dry-run to see the plan. Usage: tartelet layout plan --dry-run"
-            )
-        }
-        if command.words == ["layout", "size"], let raw = invocation.strings["--dev-share"]?.first {
-            guard let share = Double(raw), devShareRange.contains(share) else {
-                throw ControlUsageError(
-                    message: "--dev-share needs a number from \(devShareRange.lowerBound) to \(devShareRange.upperBound), such as 0.35. "
-                        + "Usage: tartelet \(command.usage)"
-                )
-            }
-        }
-    }
-
     private static func positionalValues(
         for command: ControlCommand, remaining: inout ArraySlice<String>
     ) throws -> [String] {
@@ -434,8 +417,11 @@ public enum ControlCommands {
             "hooks set saves a host command for a documented event; each run lasts at most \(hookTimeLimitSeconds) seconds.",
             "mcp serve speaks the Model Context Protocol on stdin and stdout; each tool is one control command.",
             "Streaming commands stay CLI-only in `schema` and are not MCP tools.",
-            "VMs are named \(VMLayout.pattern) (role dev, ci or agt; os mac or lnx). `tartelet help layout` has the recommended layout, "
+            "VMs are named \(VMLayout.pattern) (role dev, ci, agt, run or qa; os mac or lnx). `tartelet help layout` has the recommended layout, "
                 + "`layout check` reads this Mac's, and `layout plan --dry-run` shows the steps. Names are never refused.",
+            "Where work runs is the host or a VM: images list, status, capacity, slots and layout rows say `where`, and `layout check --needs` says which stages need the host.",
+            "On a terminal, images list, status, capacity, slots and the layout commands print tables; --json prints the JSON and --text forces the tables. "
+                + "A pipe gets JSON.",
             "",
             "A read can wait on macOS: status reads the Keychain, and capacity, vm list and images list run tart against each Tart library,",
             "which can raise a Files & Folders prompt. While such a prompt waits on a locked screen, the command ends with 75."

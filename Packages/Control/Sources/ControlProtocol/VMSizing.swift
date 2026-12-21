@@ -132,10 +132,13 @@ public enum VMSizing {
     public struct Options: Equatable, Sendable {
         public var targetQueueP90Seconds: Int?
         public var devShare: Double?
+        /// The stages of the project that run on the host, when it was given; the Mac keeps their CPU and memory free.
+        public var hostNeeds: VMLayout.HostNeeds?
 
-        public init(targetQueueP90Seconds: Int? = nil, devShare: Double? = nil) {
+        public init(targetQueueP90Seconds: Int? = nil, devShare: Double? = nil, hostNeeds: VMLayout.HostNeeds? = nil) {
             self.targetQueueP90Seconds = targetQueueP90Seconds
             self.devShare = devShare
+            self.hostNeeds = hostNeeds
         }
     }
 

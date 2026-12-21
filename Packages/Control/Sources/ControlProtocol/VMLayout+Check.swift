@@ -8,26 +8,68 @@ public extension VMLayout {
         public var holders: [String]
     }
 
+    /// The Mac itself: the fifth place work can run, with no VM between it and the hardware.
+    struct HostPlace: Equatable, Sendable {
+        public var name: String
+        public var cpus: Int
+        public var memoryBytes: UInt64
+
+        public init(name: String, cpus: Int, memoryBytes: UInt64) {
+            self.name = name
+            self.cpus = cpus
+            self.memoryBytes = memoryBytes
+        }
+    }
+
+    /// One row of the machines listing: the host first, then each VM, each saying where it runs.
+    struct Place: Encodable, Equatable, Sendable {
+        /// `host` for the Mac itself and `vm` for a guest.
+        public var `where`: String
+        public var name: String
+        public var system: String
+        public var state: String
+        public var role: String?
+        /// `host`, `conforming`, `row`, `kept`, `image`, `unmanaged`, `unnamed`.
+        public var status: String
+        public var suggestion: String?
+        public var cpus: Int?
+        public var memoryBytes: UInt64?
+    }
+
     struct Unconforming: Encodable, Equatable, Sendable {
         public var name: String
         public var system: String
         public var use: String
+        public var role: String?
+        /// A conforming name for a row that points at this machine; absent when its system or role is not known.
         public var suggestion: String?
+        /// Set when the system was taken for Linux because nobody declared a launcher VM's OS.
+        public var assumedSystem: Bool?
+    }
+
+    struct Problem: Encodable, Equatable, Sendable {
+        public var machine: String
+        public var problem: String
+        public var fix: String?
     }
 
     struct Report: Encodable, Equatable, Sendable {
         public var convention: String
         public var follows: Bool
+        public var places: [Place]
         public var conforming: [String]
         public var nonConforming: [Unconforming]
         public var missing: [String]
+        public var problems: [Problem]
         public var macOS: Seats
+        public var host: HostNeeds?
     }
 
-    struct Rename: Encodable, Equatable, Sendable {
-        public var from: String
-        public var to: String
-        public var references: String?
+    struct Row: Encodable, Equatable, Sendable {
+        public var machine: String
+        public var row: String
+        public var role: String
+        public var steps: [String]
     }
 
     struct Creation: Encodable, Equatable, Sendable {
@@ -39,154 +81,207 @@ public extension VMLayout {
     struct Plan: Encodable, Equatable, Sendable {
         public var dryRun: Bool
         public var nothingToDo: Bool
-        public var renames: [Rename]
+        public var places: [Place]
+        public var rows: [Row]
         public var create: [Creation]
+        public var problems: [Problem]
         public var macOS: Seats
         public var notes: [String]
+        public var host: HostNeeds?
     }
 
     /// This Mac's machines against the convention. A runner clone is a per-job copy and is never judged.
-    static func check(_ machines: [Machine]) -> Report {
+    static func check(_ machines: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil) -> Report {
         let machines = distinct(machines)
         let judged = machines.filter { $0.use != .runnerClone }.sorted { $0.name < $1.name }
         var taken = Set(machines.map(\.name))
         var conforming: [String] = []
         var nonConforming: [Unconforming] = []
+        var places: [Place] = host.map { [hostPlace($0)] } ?? []
         for machine in judged {
-            if parse(machine.name) != nil {
+            var suggestion: String?
+            var status = "unnamed"
+            let placement = place(machine)
+            switch placement {
+            case .named:
                 conforming.append(machine.name)
+                status = "conforming"
+            case let .row(role, system, assumed):
+                if let system {
+                    suggestion = nextName(role: role, system: system, taken: &taken, preferring: machine.name)
+                }
+                nonConforming.append(Unconforming(
+                    name: machine.name, system: machine.guest.rawValue, use: machine.use.rawValue, role: role.rawValue,
+                    suggestion: suggestion, assumedSystem: assumed ? true : nil
+                ))
+                status = "row"
+            case .unnamed:
+                nonConforming.append(Unconforming(name: machine.name, system: machine.guest.rawValue, use: machine.use.rawValue))
+            case .kept:
+                status = "kept"
+            case .image:
+                status = "image"
+            case .foreign:
+                status = "unmanaged"
+            case .clone:
                 continue
             }
-            var suggestion: String?
-            if let system = machine.guest.system, let role = role(named: machine.name, use: machine.use) {
-                suggestion = nextName(role: role, system: system, taken: &taken)
-            }
-            nonConforming.append(Unconforming(
-                name: machine.name, system: machine.guest.rawValue, use: machine.use.rawValue, suggestion: suggestion
-            ))
+            places.append(vmPlace(machine, status: status, suggestion: suggestion))
         }
-        let missing = missingRoles(in: judged)
+        let problems = problems(judged)
         let seats = macOSSeats(judged)
+        let missing = missingRoles(in: judged)
         return Report(
             convention: pattern,
-            follows: nonConforming.isEmpty && missing.isEmpty && !seats.overLimit,
-            conforming: conforming,
-            nonConforming: nonConforming,
-            missing: missing,
-            macOS: seats
+            follows: nonConforming.isEmpty && missing.isEmpty && !seats.overLimit && problems.isEmpty,
+            places: places, conforming: conforming, nonConforming: nonConforming, missing: missing, problems: problems,
+            macOS: seats, host: needs
         )
     }
 
-    /// The renames and new VMs that would reach the minimal layout. It describes steps and changes nothing.
-    static func plan(_ machines: [Machine]) -> Plan {
+    /// The rows and new VMs that would reach the minimal layout. It describes steps and changes nothing. A machine keeps its
+    /// own name: a row takes the conventional name and points at the machine with `--guest-name`.
+    static func plan(_ machines: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil) -> Plan {
         let machines = distinct(machines)
-        let report = check(machines)
-        var renames: [Rename] = []
+        let report = check(machines, host: host, needs: needs)
+        var rows: [Row] = []
         for entry in report.nonConforming {
-            if let suggestion = entry.suggestion {
-                renames.append(Rename(from: entry.name, to: suggestion, references: references(of: entry.use)))
+            if let suggestion = entry.suggestion, let role = entry.role, let machine = machines.first(where: { $0.name == entry.name }) {
+                rows.append(Row(machine: entry.name, row: suggestion, role: role, steps: steps(for: machine, row: suggestion)))
             }
         }
-        let renamed = Dictionary(uniqueKeysWithValues: renames.map { ($0.from, $0.to) })
-        var projected = machines.map { Machine(name: renamed[$0.name] ?? $0.name, guest: $0.guest, use: $0.use) }
-        var taken = Set(projected.map(\.name))
+        var projected = machines.filter { $0.use != .runnerClone }
+        for row in rows {
+            guard let index = projected.firstIndex(where: { $0.name == row.machine }) else {
+                continue
+            }
+            var named = projected[index]
+            named.name = row.row
+            named.use = .manualVM
+            projected[index] = named
+        }
+        var taken = Set(machines.map(\.name)).union(rows.map(\.row))
         var creations: [Creation] = []
-        for role in [Role.dev, Role.ci] where missingRoles(in: projected.filter { $0.use != .runnerClone }).contains(role.rawValue) {
+        for role in [Role.dev, Role.ci] where missingRoles(in: projected).contains(role.rawValue) {
             let system: System = macOSSeats(projected).seats < macOSGuestLimit ? .mac : .lnx
             let name = nextName(role: role, system: system, taken: &taken)
             projected.append(Machine(name: name, guest: system == .mac ? .darwin : .linux, use: .unused))
             creations.append(Creation(name: name, role: role.rawValue, system: system.rawValue))
         }
-        let seats = macOSSeats(projected.filter { $0.use != .runnerClone })
-        let unnamed = report.nonConforming.filter { $0.suggestion == nil }.map(\.name)
-        let notes = planNotes(projected: projected, seats: seats, unnamed: unnamed)
+        let seats = macOSSeats(projected)
+        let notes = planNotes(machines: machines, projected: projected, seats: seats, report: report)
         return Plan(
-            dryRun: true, nothingToDo: renames.isEmpty && creations.isEmpty && notes.isEmpty,
-            renames: renames, create: creations, macOS: seats, notes: notes
+            dryRun: true, nothingToDo: rows.isEmpty && creations.isEmpty && notes.isEmpty && report.problems.isEmpty,
+            places: report.places, rows: rows, create: creations, problems: report.problems, macOS: seats, notes: notes, host: needs
         )
     }
 }
 
-private extension VMLayout {
+extension VMLayout {
+    static func hostPlace(_ host: HostPlace) -> Place {
+        Place(
+            where: "host", name: host.name, system: Guest.darwin.rawValue, state: "running", role: nil, status: "host",
+            suggestion: nil, cpus: host.cpus, memoryBytes: host.memoryBytes
+        )
+    }
+
+    static func vmPlace(_ machine: Machine, status: String, suggestion: String?) -> Place {
+        let role: Role? = switch place(machine) {
+        case let .named(name):
+            name.role
+        case let .kept(role, _), let .row(role, _, _):
+            role
+        case .clone, .foreign, .image, .unnamed:
+            nil
+        }
+        return Place(
+            where: "vm", name: machine.name, system: machine.guest.rawValue, state: machine.isRunning ? "running" : "stopped",
+            role: role?.rawValue, status: status, suggestion: suggestion, cpus: nil, memoryBytes: nil
+        )
+    }
+
+    /// Only dev and ci can be missing: a run VM, a qa VM and an agt VM are there only when someone needs one.
     static func missingRoles(in machines: [Machine]) -> [String] {
-        let names = machines.compactMap { parse($0.name) }
+        let roles = machines.compactMap(effectiveRole)
         var missing: [String] = []
-        if !names.contains(where: { $0.role == .dev }) {
+        if !roles.contains(where: { $0.role == .dev && !$0.copy }) {
             missing.append(Role.dev.rawValue)
         }
-        if !names.contains(where: { $0.role == .ci && $0.copy == nil }) {
+        if !roles.contains(where: { $0.role == .ci && !$0.copy }) {
             missing.append(Role.ci.rawValue)
         }
         return missing
     }
 
-    /// macOS VMs the layout expects to run: dev and agt VMs, each ci template, and any other macOS VM that is in use.
+    /// macOS VMs the layout expects to run: dev, agt and run VMs, each ci template, a qa VM while it runs, and any other macOS
+    /// VM that is in use.
     static func macOSSeats(_ machines: [Machine]) -> Seats {
-        let holders = machines.filter { $0.guest == .darwin && holdsSeat($0) }.map(\.name).sorted()
+        let holders = machines.filter(holdsSeat).map(\.name).sorted()
         return Seats(seats: holders.count, limit: macOSGuestLimit, overLimit: holders.count > macOSGuestLimit, holders: holders)
     }
 
-    static func holdsSeat(_ machine: Machine) -> Bool {
-        if let name = parse(machine.name) {
-            return name.copy == nil
+    /// What is wrong with a machine regardless of its name: a run VM that is not protected or holds a slot role, and a pool
+    /// template that is the wrong system for its pool.
+    static func problems(_ machines: [Machine]) -> [Problem] {
+        var problems: [Problem] = []
+        for machine in machines {
+            if case let .image(reason) = place(machine), machine.use == .poolTemplate {
+                problems.append(Problem(machine: machine.name, problem: "A pool template of the wrong system: \(reason).", fix: templateFix(machine, in: machines)))
+            }
+            guard case let .named(name) = place(machine), name.role == .run else {
+                continue
+            }
+            if !machine.isProtected {
+                problems.append(Problem(
+                    machine: machine.name, problem: "A run VM is a machine you rely on staying up, and it is not protected.",
+                    fix: "tartelet vm protect \(machine.name) on"
+                ))
+            }
+            if machine.use == .slotsRole {
+                problems.append(Problem(
+                    machine: machine.name, problem: "A run VM holds a slot role, so a preset can stop it or hand its seat over.",
+                    fix: "tartelet slots role remove \(machine.name)"
+                ))
+            }
         }
-        return machine.use != .unused && machine.use != .runnerClone
+        return problems
     }
 
-    static func references(of use: String) -> String? {
-        switch Use(rawValue: use) {
-        case .poolTemplate:
-            "A saved pool setting names it as a template; point the setting at the new name."
-        case .slotsRole:
-            "The slots plan and role list name it; tag the renamed VM as a role and update the plan."
-        case .manualVM:
-            "The manual VM list names it; add the renamed VM and remove the old row."
-        case .runnerClone, .unused, nil:
-            nil
+    private static func templateFix(_ machine: Machine, in machines: [Machine]) -> String {
+        guard let pool = machine.pool else {
+            return "tartelet settings set <pool>.template NAME"
         }
+        let candidates = machines.filter { $0.guest == pool.guest && $0.isManaged && $0.use != .runnerClone && $0.name != machine.name }
+        let named = candidates.count == 1 ? candidates[0].name : "NAME"
+        return "tartelet settings set \(pool.rawValue).template \(named)"
+    }
+
+    static func steps(for machine: Machine, row: String) -> [String] {
+        let guest = machine.guestName ?? machine.name
+        var steps = ["tartelet vm add \(row) --launcher --guest-name \(guest) --start <START> --stop <STOP> --status <STATUS>"]
+        if machine.use == .manualVM || machine.use == .slotsRole {
+            if machine.isProtected {
+                steps.append("tartelet vm protect \(machine.name) off")
+            }
+            if machine.use == .slotsRole {
+                steps.append("tartelet slots role remove \(machine.name)")
+            }
+            if machine.isLauncher {
+                steps.append("tartelet vm remove \(machine.name)")
+            }
+        }
+        if machine.isProtected {
+            steps.append("tartelet vm protect \(row) on")
+        }
+        if machine.use == .slotsRole {
+            steps.append("tartelet slots role add \(row)")
+        }
+        return steps
     }
 
     /// The first machine of each name, so one name in two Tart libraries is judged once.
     static func distinct(_ machines: [Machine]) -> [Machine] {
         var seen = Set<String>()
         return machines.filter { seen.insert($0.name).inserted }
-    }
-
-    static func planNotes(projected: [Machine], seats: Seats, unnamed: [String]) -> [String] {
-        var templates: [(name: String, parsed: Name)] = []
-        for machine in projected where machine.use != .runnerClone {
-            if let parsed = parse(machine.name), parsed.copy == nil {
-                templates.append((machine.name, parsed))
-            }
-        }
-        var notes: [String] = []
-        let devs = templates.filter { $0.parsed.role == .dev }.map(\.name)
-        if devs.count > 1 {
-            notes.append(
-                "The minimal layout has one dev VM; this Mac would have \(devs.count) (\(devs.joined(separator: ", "))). "
-                    + "Keep one and retire or repurpose the rest."
-            )
-        }
-        for system in System.allCases {
-            let cis = templates.filter { $0.parsed.role == .ci && $0.parsed.system == system }.map(\.name)
-            if cis.count > 1 {
-                notes.append(
-                    "The minimal layout has one \(system.rawValue) ci template; this Mac would have \(cis.count) (\(cis.joined(separator: ", ")))."
-                )
-            }
-        }
-        if seats.overLimit {
-            notes.append(
-                "macOS: \(seats.seats) VMs expect a seat (\(seats.holders.joined(separator: ", "))), "
-                    + "and a Mac runs \(macOSGuestLimit) macOS guests at most. Move the extra ones to Linux or retire them."
-            )
-        }
-        if !unnamed.isEmpty {
-            notes.append(
-                "No name is suggested for \(unnamed.joined(separator: ", ")): its system is not known, or nothing uses it and its "
-                    + "name says nothing about a role. Rename it by hand if it should follow the convention."
-            )
-        }
-        return notes
     }
 }

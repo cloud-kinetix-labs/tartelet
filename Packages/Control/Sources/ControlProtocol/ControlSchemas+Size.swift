@@ -12,6 +12,7 @@ extension ControlSchemas {
             "targetQueueP90Seconds": .integer(minimum: 1),
             "host": .object(
                 [
+                    "where": where_,
                     "cpus": .integer(minimum: 0),
                     "memoryGiB": .integer(minimum: 0),
                     "macOSSeatLimit": .integer(minimum: 0),
@@ -25,8 +26,8 @@ extension ControlSchemas {
                     "reasons": .array(.string())
                 ],
                 required: [
-                    "cpus", "memoryGiB", "macOSSeatLimit", "cpuOvercommit", "memoryPressure", "guestVCPUs", "guestMemoryGiB", "macOSGuests",
-                    "overCommitted", "reasons"
+                    "where", "cpus", "memoryGiB", "macOSSeatLimit", "cpuOvercommit", "memoryPressure", "guestVCPUs", "guestMemoryGiB",
+                    "macOSGuests", "overCommitted", "reasons"
                 ]
             ),
             "budget": .object(
@@ -35,12 +36,29 @@ extension ControlSchemas {
                     "memoryGiB": .integer(minimum: 0),
                     "memoryCeilingGiB": .integer(minimum: 0),
                     "fixedVCPUs": .integer(minimum: 0),
-                    "fixedMemoryGiB": .integer(minimum: 0)
+                    "fixedMemoryGiB": .integer(minimum: 0),
+                    "hostVCPUs": .integer(description: "Kept free on the host for the stages that run on it.", minimum: 0),
+                    "hostMemoryGiB": .integer(description: "Kept free on the host for the stages that run on it.", minimum: 0)
                 ],
-                required: ["vcpus", "memoryGiB", "memoryCeilingGiB", "fixedVCPUs", "fixedMemoryGiB"]
+                required: ["vcpus", "memoryGiB", "memoryCeilingGiB", "fixedVCPUs", "fixedMemoryGiB", "hostVCPUs", "hostMemoryGiB"]
             ),
+            "shortfall": .object(
+                [
+                    "resource": .string(enum: ["memory", "cpu"]),
+                    "unit": .string(enum: ["GiB", "vCPUs"]),
+                    "needed": .integer(minimum: 0),
+                    "available": .integer(description: "Negative when the guests outside this proposal already hold more than the ceiling."),
+                    "toFree": .integer(minimum: 0),
+                    "stop": .array(.object(["name": .string(), "amount": .integer(minimum: 0)], required: ["name", "amount"])),
+                    "why": .string()
+                ],
+                required: ["resource", "unit", "needed", "available", "toFree", "stop", "why"],
+                description: "Present when a dev VM at its floor beside one CI guest does not fit: nothing is proposed below a floor."
+            ),
+            "hostStages": layoutHostNeeds,
             "roles": .array(.object(
                 [
+                    "where": where_,
                     "role": .string(enum: ["dev", "ci", "agt"]),
                     "system": .string(enum: ["mac", "lnx"]),
                     "count": .integer(minimum: 0),
@@ -49,7 +67,7 @@ extension ControlSchemas {
                     "existing": .array(.string()),
                     "note": .string()
                 ],
-                required: ["role", "system", "count", "vcpus", "memoryGiB", "existing"]
+                required: ["where", "role", "system", "count", "vcpus", "memoryGiB", "existing"]
             )),
             "seats": .object(
                 [
@@ -66,6 +84,7 @@ extension ControlSchemas {
             )),
             "pools": .array(.object(
                 [
+                    "where": where_,
                     "pool": .string(enum: ["macOS", "linux"]),
                     "count": .integer(minimum: 0),
                     "currentCount": .integer(minimum: 0),
@@ -75,7 +94,7 @@ extension ControlSchemas {
                     "memoryGiB": .integer(minimum: 0),
                     "basis": .string(enum: ["defaults", "history"])
                 ],
-                required: ["pool", "count", "currentCount", "maximum", "vcpus", "memoryGiB", "basis"]
+                required: ["where", "pool", "count", "currentCount", "maximum", "vcpus", "memoryGiB", "basis"]
             )),
             "autotune": .object(
                 [

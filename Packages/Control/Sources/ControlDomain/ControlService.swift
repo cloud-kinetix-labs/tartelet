@@ -630,6 +630,7 @@ private extension ControlService {
                     )
                 ))
             }),
+            places: statusPlaces(),
             gitHub: StatusProjection.GitHub(
                 scope: settingsStore.githubRunnerScope.rawValue,
                 organization: gitHubCredentialsStore.organizationName,
@@ -639,6 +640,21 @@ private extension ControlService {
                 privateKey: Secret(isSet: gitHubCredentialsStore.privateKey != nil)
             )
         )
+    }
+
+    /// The host, then each pool's template as a VM: where a pool's jobs run.
+    private func statusPlaces() -> [VMLayout.Listed] {
+        var places = [VMLayout.Listed.host(HostIdentity.current())]
+        for pool in RunnerPool.allCases {
+            guard let template = settingsStore[pool: pool, \.virtualMachine].templateName else {
+                continue
+            }
+            places.append(VMLayout.Listed(
+                where: "vm", name: template, system: pool == .macOS ? "darwin" : "linux",
+                state: pools.fleet(pool).isStarted ? "running" : "stopped", detail: "template of the \(pool.rawValue) pool"
+            ))
+        }
+        return places
     }
 
     /// `vm start` and `vm stop`: the same calls as the Settings window's buttons, so the same checks, the same
@@ -816,7 +832,7 @@ private extension ControlService {
         await withLocalImages { images in
             reply(ImagesProjection(
                 selectedLibrary: ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library,
-                images: images
+                images: images, host: HostIdentity.current(), isProtected: { manualMachines.isProtected($0) }
             ))
         }
     }
@@ -834,9 +850,60 @@ private extension ControlService {
 
     /// `layout check` and `layout plan`: the same machines `images list` reads, judged against the VM layout convention.
     func layoutReply(_ invocation: ControlInvocation) async -> Data {
-        await withLocalImages { images in
-            let machines = images.map(VMLayout.Machine.init)
-            return invocation.command.words == ["layout", "plan"] ? reply(VMLayout.plan(machines)) : reply(VMLayout.check(machines))
+        let host = HostIdentity.current()
+        let needs: VMLayout.HostNeeds?
+        switch hostNeeds(invocation, host: host) {
+        case let .success(found):
+            needs = found
+        case let .failure(refusal):
+            return refusal.data
+        }
+        return await withLocalImages { images in
+            let machines = layoutMachines(images)
+            return invocation.command.words == ["layout", "plan"]
+                ? reply(VMLayout.plan(machines, host: host, needs: needs))
+                : reply(VMLayout.check(machines, host: host, needs: needs))
+        }
+    }
+
+    internal struct Refusal: Error {
+        var data: Data
+    }
+
+    /// The stages that need the host, from `--needs` and `--project`; nil when neither was given.
+    internal func hostNeeds(_ invocation: ControlInvocation, host: VMLayout.HostPlace) -> Result<VMLayout.HostNeeds?, Refusal> {
+        var traits = ControlCommands.needsTraits(invocation) ?? []
+        var evidence: [String] = []
+        var asked = invocation.strings["--needs"] != nil
+        if let project = invocation.strings["--project"]?.first {
+            do {
+                let reading = try ProjectTraits.read(at: project)
+                traits.formUnion(reading.traits)
+                evidence = reading.evidence
+                asked = true
+            } catch {
+                return .failure(Refusal(data: ControlJSON.failure(
+                    .refused, code: "projectUnreadable", message: "\(project) is not a folder Tartelet can read.", app: app
+                )))
+            }
+        }
+        return .success(asked ? VMLayout.needs(traits: traits, evidence: evidence, host: host) : nil)
+    }
+
+    /// The machines `images list` reads, with what the layout also needs: protection, the pool a template serves, the library.
+    internal func layoutMachines(_ images: [LocalImage]) -> [VMLayout.Machine] {
+        let selected = ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library
+        var pools: [String: VMLayout.Pool] = [:]
+        for pool in RunnerPool.allCases {
+            if let name = settingsStore[pool: pool, \.virtualMachine].templateName, let layoutPool = VMLayout.Pool(rawValue: pool.rawValue) {
+                pools[name] = layoutPool
+            }
+        }
+        return images.map { image in
+            VMLayout.Machine(
+                image, selectedLibrary: selected, isProtected: manualMachines.isProtected(image.name),
+                pool: pools[image.name], guestName: manualMachines.launcherNamed(image.name)?.tartGuestName
+            )
         }
     }
 
@@ -879,7 +946,7 @@ private extension ControlService {
         do {
             let reading = try await readCapacity(templates)
             let estimate = CapacityEstimate(reading: reading, counts: counts, maximumCounts: maximumCounts)
-            return reply(CapacityProjection(estimate, templates: templates, isWhatIf: !flags.isEmpty))
+            return reply(CapacityProjection(estimate, templates: templates, isWhatIf: !flags.isEmpty, host: HostIdentity.current()))
         } catch {
             return ControlJSON.failure(.refused, code: "unavailable", message: error.localizedDescription, app: app)
         }

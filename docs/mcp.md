@@ -12,7 +12,7 @@ A tool call runs the matching command: `schema`, `version`, and `help` are answe
 
 ## Server instructions
 
-The server's instructions are what a client reads on connecting. Besides saying that each tool is one control command, they carry the VM layout convention in a few lines: name VMs `<role>-<os>-<NN>`, keep one `dev-` VM, one `ci-` template and an `agt-` VM only when an agent must not see the operator's keys, remember that a Mac runs two macOS guests at most, and call `layout_check` and `layout_plan` before creating, copying or renaming a VM. A name is never refused; `vm_add`, `vm_copy` and `slots_role_add` return a `hints` entry for one outside the convention. See [Recommended VM layout](layout.md).
+The server's instructions are what a client reads on connecting. Besides saying that each tool is one control command, they carry the VM layout convention in a few lines: name VMs `<role>-<os>-<NN>`, keep one `dev-` VM, one `ci-` template and an `agt-` VM only when an agent must not see the operator's keys, add a `run-` or `qa-` VM only when you need one, remember that a Mac runs two macOS guests at most, and call `layout_check` and `layout_plan` before creating, copying or renaming a VM. A name is never refused; `vm_add`, `vm_copy` and `slots_role_add` return a `hints` entry for one outside the convention. See [Recommended VM layout](layout.md).
 
 ## Annotations
 
