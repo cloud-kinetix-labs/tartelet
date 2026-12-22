@@ -381,12 +381,12 @@ The GitHub image name PR jobs use by default. It carries the pinned Xcode beside
 _Avoid_: macos-latest, GitHub runner (when this image is meant)
 
 **local-pool**:
-The self-hosted CI runner labels `self-hosted`, `local-pool`, and `macos`. A same-repository pull request labeled `ci:local` sends lint and package tests there. A fork's pull request stays on **xcode-27**.
+The self-hosted CI runner labels `self-hosted`, `local-pool`, and `macos`. A same-repository pull request labeled `ci:local` sends SwiftLint, PackageTests and SignedAppBuild there. A fork's pull request stays on **xcode-27**.
 _Avoid_: pool (alone), on-prem CI
 _Not to be confused with_: a **Runner Pool** or the **External Pool**.
 
 **ci:local**:
-The pull request label that routes eligible lint and test jobs to **local-pool**. The label takes effect on the next push, or after close and reopen.
+The label that routes all three CI jobs on a same-repository pull request to **local-pool**. After changing the label, push a commit or close and reopen the pull request to start a new run.
 _Avoid_: self-hosted (as the label name)
 
 **Slots check**:

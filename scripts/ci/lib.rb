@@ -94,7 +94,6 @@ module CI
       return if pool_jobs.empty?
 
       raise Error, "#{path}: pool.jobs needs pool.labels and runs_on" if pool_labels.empty? || runs_on.nil?
-      raise Error, "#{path}: SignedAppBuild must never run on the pool" if pool_jobs.include?('SignedAppBuild')
     end
   end
 
@@ -303,7 +302,9 @@ module CI
         dest = File.join(tools_dir, "#{tool.name}-#{tool.pinned}")
         stamp = File.join(dest, '.sha256')
         sha = tool.install.fetch('sha256')
-        next dest if File.file?(stamp) && File.read(stamp).strip == sha
+        bin = File.join(dest, tool.install.fetch('bin_dir', ''))
+        executable = File.join(bin, tool.name)
+        next bin if File.file?(stamp) && File.read(stamp).strip == sha && File.executable?(executable)
 
         FileUtils.rm_rf(dest)
         FileUtils.mkdir_p(dest)
@@ -315,8 +316,10 @@ module CI
 
         system('unzip', '-q', '-o', archive, '-d', dest) || raise(Error, "#{tool.name}: unzip failed")
         File.delete(archive)
+        raise Error, "#{tool.name}: missing executable at #{executable}" unless File.executable?(executable)
+
         File.write(stamp, sha)
-        dest
+        bin
       end
     end
 

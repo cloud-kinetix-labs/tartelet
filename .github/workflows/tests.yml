@@ -1,5 +1,5 @@
 # Runs list steps from scripts/ci/steps.yml; `scripts/ci/run --parity` fails when this file and the list drift.
-# Label a PR `ci:local` to run its lint and test jobs on the self-hosted pool (never for a fork's PR). Label events
+# Label a same-repository PR `ci:local` to run lint, package tests and the signed build on the pool. Label events
 # start no run, so no all-skipped run can replace a result: the label takes effect on the next push, or close and reopen
 # the PR. `parity` fails on a job `if:`, a label trigger, or a `runs-on` that differs from the list.
 name: Tests
@@ -28,16 +28,16 @@ jobs:
       - name: Run the slots check
         run: scripts/ci/run --only slots-check
   SignedAppBuild:
-    runs-on: xcode-27
+    runs-on: >-
+      ${{ fromJSON(github.event_name == 'pull_request' &&
+      contains(github.event.pull_request.labels.*.name, 'ci:local') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      '["self-hosted","local-pool","macos"]' || '"xcode-27"') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           submodules: recursive
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Install Fish
-        run: brew install fish
       - name: Build, sign and verify the app and its embedded command
         run: scripts/ci/run --only signed-app-build
       - name: Run the CLI binary harness

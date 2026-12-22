@@ -75,7 +75,6 @@ enum CLICompletionDriver {
     static func fishOffers(
         harness: CLIBinaryHarness, line: String, socketPath: String? = nil
     ) async throws -> [String] {
-        let fish = try requireFish()
         let scriptURL = try await writeScript(harness, shell: "fish", socketPath: socketPath)
         defer { try? FileManager.default.removeItem(at: scriptURL) }
         let driver = """
@@ -83,25 +82,10 @@ enum CLICompletionDriver {
         complete -C \(quote(line))
         """
         let offered = try await offers(
-            executable: fish, arguments: ["--no-config", "-c", driver],
+            executable: "/usr/bin/env", arguments: ["fish", "--no-config", "-c", driver],
             harness: harness, socketPath: socketPath, label: "fish"
         )
         return offered.map { $0.split(separator: "\t", maxSplits: 1).first.map(String.init) ?? $0 }
-    }
-
-    private static func requireFish() throws -> String {
-        let candidates = [
-            "/opt/homebrew/bin/fish",
-            "/usr/local/bin/fish",
-            "/usr/bin/fish"
-        ]
-        if let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
-            return found
-        }
-        XCTFail("fish is required to drive the generated fish completion script")
-        throw NSError(domain: "CLICompletionDriver", code: 1, userInfo: [
-            NSLocalizedDescriptionKey: "fish is required to drive the generated fish completion script"
-        ])
     }
 
     private static func writeScript(
