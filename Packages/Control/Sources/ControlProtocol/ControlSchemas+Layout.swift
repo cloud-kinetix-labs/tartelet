@@ -80,6 +80,7 @@ extension ControlSchemas {
 
     static let layoutCheck = ControlJSONSchema.object(
         [
+            "staleReferences": staleReferences,
             "convention": .string(),
             "follows": .bool(description: "True when no name, role, problem or macOS count is a finding."),
             "places": .array(layoutPlace),
@@ -103,11 +104,12 @@ extension ControlSchemas {
             "macOS": layoutSeats,
             "host": layoutHostNeeds
         ],
-        required: ["convention", "follows", "places", "conforming", "nonConforming", "missing", "problems", "macOS"]
+        required: ["staleReferences", "convention", "follows", "places", "conforming", "nonConforming", "missing", "problems", "macOS"]
     )
 
     static let layoutPlan = ControlJSONSchema.object(
         [
+            "staleReferences": staleReferences,
             "dryRun": .bool(),
             "nothingToDo": .bool(),
             "places": .array(layoutPlace),
@@ -130,7 +132,7 @@ extension ControlSchemas {
             "notes": .array(.string()),
             "host": layoutHostNeeds
         ],
-        required: ["dryRun", "nothingToDo", "places", "rows", "create", "problems", "macOS", "notes"]
+        required: ["staleReferences", "dryRun", "nothingToDo", "places", "rows", "create", "problems", "macOS", "notes"]
     )
 
     static let layoutConvention = ControlJSONSchema.object(

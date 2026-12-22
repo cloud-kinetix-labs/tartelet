@@ -13,7 +13,11 @@
 "settings.virtual_machine.tart_home.footer" = "Folder to find virtual machine images in. This will be passed as the TART_HOME environment variable when Tartelet invokes Tart.";
 "settings.virtual_machine" = "Virtual Machine";
 "settings.virtual_machine.unknown" = "Unknown";
-"settings.virtual_machine.no_virtual_machines_available" = "Use the Tart CLI to create a virtual machine.";
+"settings.virtual_machine.library_unavailable" = "Can’t read the Tart library.";
+"settings.virtual_machine.no_virtual_machines_available" = "No %@ templates available";
+"settings.virtual_machine.template_mismatch" = "Doesn’t match the %@ pool.";
+"settings.virtual_machine.unreadable_system" = "1 VM hidden (unreadable OS).";
+"settings.virtual_machine.unreadable_systems" = "%d VMs hidden (unreadable OS).";
 "settings.virtual_machine.count" = "Number of Machines";
 "settings.virtual_machine.count.zero" = "None";
 "settings.virtual_machine.count.one" = "One";

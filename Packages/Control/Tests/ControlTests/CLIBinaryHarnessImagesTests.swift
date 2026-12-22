@@ -17,6 +17,38 @@ final class CLIBinaryHarnessImagesTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testImagesListSeparatesOfflineReferencesFromUnreadableGuests() async throws {
+        let (rig, harness) = try await started()
+        try await prepareWorld(rig)
+        try await seedInventory(rig)
+        let host = rig.world.host
+        host.libraries[SlotRig.lab] = nil
+        host.running.removeAll { $0.library == SlotRig.lab }
+        host.unreadableSpecs.insert(ManualMachineID(library: rig.world.selectedLibrary, name: "linux-template"))
+
+        let reply = try await run(harness, ["images", "list", "--json"])
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        try await assertMatchesResultSchema(harness, reply)
+        for field in ["machines", "places"] {
+            let rows = try XCTUnwrap(reply.result[field] as? [[String: Any]])
+            XCTAssertFalse(rows.contains { $0["name"] as? String == "lab-2" })
+            let unreadable = rows.filter { $0["system"] as? String == "unreadable" }
+            XCTAssertEqual(unreadable.compactMap { $0["name"] as? String }, ["linux-template"])
+            XCTAssertNil(unreadable.first?["cpus"])
+            XCTAssertNil(unreadable.first?["memoryBytes"])
+            XCTAssertTrue(rows.contains { $0["name"] as? String == "mac-template" && $0["system"] as? String == "darwin" })
+        }
+        let stale = try XCTUnwrap(reply.result["staleReferences"] as? [[String: String]])
+        XCTAssertEqual(stale, [["name": "lab-2", "library": SlotRig.lab, "fix": "tartelet vm remove lab-2"]])
+
+        let table = try await harness.run(["images", "list", "--text"])
+        XCTAssertEqual(table.exit, 0)
+        let lines = table.stdoutText.split(separator: "\n")
+        XCTAssertTrue(lines.contains { $0.contains("linux-template") && $0.contains("unreadable") })
+        XCTAssertTrue(lines.contains { $0.contains("mac-template") && $0.contains("darwin") })
+        XCTAssertTrue(lines.contains { $0.contains(SlotRig.lab) && $0.contains("tartelet vm remove lab-2") })
+    }
+
     func testImagesListMarksUnreadableGuestAndKeepsItsNeighbors() async throws {
         let (rig, harness) = try await started()
         try await prepareWorld(rig)

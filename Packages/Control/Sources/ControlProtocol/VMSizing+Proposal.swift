@@ -124,5 +124,6 @@ public extension VMSizing {
         public var commands: [Step]
         public var next: [Step]
         public var notes: [String]
+        public var staleReferences: [VMLayout.StaleReference]
     }
 }

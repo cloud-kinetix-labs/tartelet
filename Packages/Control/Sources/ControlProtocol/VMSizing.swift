@@ -150,6 +150,7 @@ public enum VMSizing {
         public var guests: [Guest]
         /// The machines on this Mac, as `layout check` reads them: which dev, ci and agt VMs already exist.
         public var machines: [VMLayout.Machine]
+        public var staleReferences: [VMLayout.StaleReference] = []
         public var pools: [VMLayout.System: Pool]
         public var history: History?
         public var options: Options

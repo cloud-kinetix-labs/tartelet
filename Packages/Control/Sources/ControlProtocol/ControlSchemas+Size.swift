@@ -8,6 +8,7 @@ extension ControlSchemas {
     static let layoutSize = ControlJSONSchema.object(
         [
             "dryRun": .bool(),
+            "staleReferences": staleReferences,
             "basis": .string(enum: ["defaults", "history"]),
             "targetQueueP90Seconds": .integer(minimum: 1),
             "host": .object(
@@ -115,7 +116,7 @@ extension ControlSchemas {
         ],
         required: [
             "dryRun", "basis", "targetQueueP90Seconds", "host", "budget", "roles", "seats", "presets", "pools", "autotune", "defaults",
-            "figures", "commands", "next", "notes"
+            "figures", "commands", "next", "notes", "staleReferences"
         ]
     )
 }

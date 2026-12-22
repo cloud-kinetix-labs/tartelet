@@ -1,9 +1,45 @@
 import Foundation
 
+public struct RunnerTemplates {
+    let bySystem: [GuestOS: [String]]
+
+    public var unreadableOSCount: Int {
+        bySystem[.other]?.count ?? 0
+    }
+
+    public func names(for pool: RunnerPool) -> [String] {
+        bySystem[pool.guestOS] ?? []
+    }
+}
+
 extension ManualMachines {
+    public func runnerTemplates(named names: [String]) async -> RunnerTemplates {
+        let library = selectedLibrary()
+        let copies = copyNamesInSelectedLibrary
+        var bySystem: [GuestOS: [String]] = [:]
+        for name in names where !copies.contains(name) {
+            if Task.isCancelled {
+                break
+            }
+            let system = await templateOS(of: ManualMachineID(library: library, name: name))
+            bySystem[system, default: []].append(name)
+        }
+        return RunnerTemplates(bySystem: bySystem)
+    }
+
+    public func templateOS(of id: ManualMachineID) async -> GuestOS {
+        (try? await host.spec(of: id).os) ?? .other
+    }
+
     /// Local Tart machines in the selected library and in libraries already saved on the manual list.
     /// Read-only: it does not discover guests, save references, or change Tart.
     public func localImages(templates: Set<String>, roles: [ManualMachineID]) async throws -> [LocalImage] {
+        try await imageInventory(templates: templates, roles: roles).images
+    }
+
+    public func imageInventory(
+        templates: Set<String>, roles: [ManualMachineID]
+    ) async throws -> (images: [LocalImage], staleReferences: [ManualMachineID]) {
         let context = ImageListContext(
             selected: ManualMachineID.standardized(selectedLibrary()),
             templates: templates,
@@ -14,11 +50,21 @@ extension ManualMachines {
         let libraries = librariesInUse().filter { $0 != ManualMachineID.launcherLibrary }.sorted()
         var claimedSpecs: [String: GuestSpec?] = [:]
         var images: [LocalImage] = []
+        var staleReferences: [ManualMachineID] = []
 
         for library in libraries {
-            let listed = try await listedImages(in: library, context: context)
-            images += listed.images
-            claimedSpecs.merge(listed.claimedSpecs) { _, new in new }
+            do {
+                let listed = try await listedImages(in: library, context: context)
+                images += listed.images
+                claimedSpecs.merge(listed.claimedSpecs) { _, new in new }
+            } catch ManualMachineError.libraryUnavailable where library != context.selected {
+                let saved = context.saved.keys.filter { $0.library == library }
+                guard !saved.isEmpty else {
+                    throw ManualMachineError.libraryUnavailable(library)
+                }
+                // A launcher hides its external guest. Removing that name would forget the launcher.
+                staleReferences += saved.filter { context.saved[$0] != .external || !context.claimed.contains($0.name) }
+            }
         }
 
         for launcher in launchers {
@@ -31,7 +77,8 @@ extension ManualMachines {
             ))
         }
 
-        return images.sorted { ($0.name, $0.library ?? "") < ($1.name, $1.library ?? "") }
+        images.sort { ($0.name, $0.library ?? "") < ($1.name, $1.library ?? "") }
+        return (images, staleReferences.sorted())
     }
 
     /// The guest each running launcher VM really runs, by the VM's name: the one its saved guest name or its status line's

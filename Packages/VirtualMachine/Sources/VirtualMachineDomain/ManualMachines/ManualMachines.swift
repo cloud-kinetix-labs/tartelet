@@ -182,6 +182,16 @@ public final class ManualMachines {
         machines.first { $0.id == id }
     }
 
+    /// The saved rows a name can refer to, even before discovery or while their libraries are offline.
+    public func listedReferences(named name: String) -> [ManualMachineReference] {
+        let claimed = launchers.contains { $0.tartGuestName == name }
+        var matches = savedReferences.filter { $0.id.name == name && ($0.ownership != .external || !claimed) }
+        if let launcher = launcherNamed(name) {
+            matches.append(ManualMachineReference(id: launcher.id, ownership: .launcher))
+        }
+        return matches
+    }
+
     /// Re-reads the state of machines already on the list. It does not discover guests.
     /// When `savingGone` is false, a machine Tart no longer has stays on the saved list.
     public func refreshListed(savingGone: Bool = true) async {

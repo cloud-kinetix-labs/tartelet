@@ -241,10 +241,7 @@ public final class ControlService<Store: SettingsStore> {
         case ["ssh-config"]:
             return await sshConfigReply(invocation)
         case ["vm", "add"], ["vm", "copy"], ["vm", "remove"], ["vm", "protect"], ["vm", "launcher"], ["vm", "prune"]:
-            return await VMCommands(
-                manualMachines: manualMachines, settingsStore: settingsStore, pools: pools, slots: slots, app: app,
-                takenNames: { await self.layoutTakenNames() }
-            ).handle(invocation)
+            return await vmCommands().handle(invocation)
         case ["history"]:
             jobHistory.refreshReport()
             return reply(HistoryProjection(jobHistory))
@@ -267,7 +264,7 @@ public final class ControlService<Store: SettingsStore> {
         case ["analytics", "report"]:
             return await analyticsCommands().handle(invocation, input: request.standardInput)
         case ["settings", "get"], ["settings", "set"]:
-            return settingsReply(invocation)
+            return await checkedSettingsReply(invocation)
         case ["auth", "status"], ["auth", "set"], ["auth", "clear"]:
             return AuthCommands(
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
@@ -296,6 +293,12 @@ public final class ControlService<Store: SettingsStore> {
             return trackSlots(invocation, reply: reply)
         default:
             return ControlJSON.failure(.usage, code: "usage", message: "\(command.name) is not answered by this app", app: app)
+        }
+    }
+
+    private func vmCommands() -> VMCommands<Store> {
+        VMCommands(manualMachines: manualMachines, settingsStore: settingsStore, pools: pools, slots: slots, app: app) {
+            await self.layoutTakenNames()
         }
     }
 
@@ -817,16 +820,18 @@ private extension ControlService {
 
     /// `images list`: local Tart machines Tartelet can already see. Discovery is left to `vm list`.
     func imagesList() async -> Data {
-        await withLocalImages(allowUnreadable: true) { images in
+        await withLocalImages(allowUnreadable: true) { images, staleReferences in
             reply(ImagesProjection(
                 selectedLibrary: ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library,
-                images: images, host: HostIdentity.current(), isProtected: { manualMachines.isProtected($0) }
-            ))
+                images: images, staleReferences: staleReferences, host: HostIdentity.current()
+            ) { manualMachines.isProtected($0) })
         }
     }
 
     /// Reads the local images as `images list` does and answers with `answer`, or with the read's own refusal.
-    internal func withLocalImages(allowUnreadable: Bool = false, _ answer: ([LocalImage]) async -> Data) async -> Data {
+    internal func withLocalImages(
+        allowUnreadable: Bool = false, _ answer: ([LocalImage], [VMLayout.StaleReference]) async -> Data
+    ) async -> Data {
         let templates = Set(RunnerPool.allCases.compactMap { settingsStore[pool: $0, \.virtualMachine].templateName })
         let roles: [ManualMachineID]
         do {
@@ -837,11 +842,12 @@ private extension ControlService {
             return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
         }
         do {
-            let images = try await manualMachines.localImages(templates: templates, roles: roles)
-            if !allowUnreadable, let image = images.first(where: { $0.spec == nil }) {
+            let inventory = try await manualMachines.imageInventory(templates: templates, roles: roles)
+            if !allowUnreadable, let image = inventory.images.first(where: { $0.spec == nil }) {
                 throw ManualMachineError.unavailable("Tart could not describe \(image.name)")
             }
-            return await answer(images)
+            let stale = vmCommands().staleReferences(inventory.staleReferences)
+            return await answer(inventory.images, stale)
         } catch ManualMachineError.tartMissing {
             return ControlJSON.failure(.refused, code: "tartMissing", message: "Tart could not be found", app: app)
         } catch let ManualMachineError.libraryUnavailable(library) {
@@ -930,11 +936,24 @@ extension ConfigurationState {
 }
 
 extension ControlService {
-    func settingsReply(_ invocation: ControlInvocation) -> Data {
-        let reply = SettingsCommands(
+    private var settingsCommands: SettingsCommands<Store> {
+        SettingsCommands(
             store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
             isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
-        ).handle(invocation)
+        )
+    }
+
+    private func checkedSettingsReply(_ invocation: ControlInvocation) async -> Data {
+        if invocation.command.words == ["settings", "set"],
+           RunnerPool.allCases.contains(where: { invocation.arguments.contains("\($0.rawValue).template") }),
+           let refusal = await settingsCommands.templateRefusal(invocation.arguments, machines: manualMachines) {
+            return refusal
+        }
+        return settingsReply(invocation)
+    }
+
+    func settingsReply(_ invocation: ControlInvocation) -> Data {
+        let reply = settingsCommands.handle(invocation)
         if invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
            let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
            (object["result"] as? [String: Any])?["changed"] as? Bool == true {

@@ -22,6 +22,42 @@ final class PoolCommandScenarioTests: XCTestCase {
         return rig
     }
 
+    func testTemplateSetChecksTheGuestOSBeforeSavingAnySetting() async throws {
+        let rig = try await started()
+        let world = rig.world
+        world.host.libraries[world.selectedLibrary] = ["mac-base": .stopped, "linux-base": .stopped]
+        world.host.specs["mac-base"] = GuestSpec(os: .linux, cpuCount: 2, memoryBytes: 4 * gib)
+        world.host.specs["linux-base"] = GuestSpec(os: .macOS, cpuCount: 3, memoryBytes: 4 * gib)
+
+        let refused = try await rig.run("settings", "set", "cpuOvercommit", "2", "macOS.template", "mac-base")
+        XCTAssertEqual(refused.exit, 1)
+        XCTAssertEqual(refused.code, "refused")
+        XCTAssertTrue(refused.message.contains("Linux"))
+        XCTAssertTrue(refused.message.contains("macOS.template"))
+        XCTAssertTrue(refused.message.contains("tartelet images list"))
+        XCTAssertEqual(world.settings.cpuOvercommit, 1)
+
+        let dry = try await rig.run("settings", "set", "linux.template", "linux-base", "--dry-run")
+        XCTAssertEqual(dry.code, "refused")
+        let saved = try await rig.run("settings", "set", "linux.template", "mac-base", "macOS.template", "linux-base")
+        XCTAssertEqual(saved.exit, 0, saved.message)
+        let cleared = try await rig.run("settings", "set", "macOS.template", "unknown")
+        XCTAssertEqual(cleared.exit, 0, cleared.message)
+    }
+
+    func testTemplateSetReadsTheProposedLibraryEvenWhenItFollowsTheName() async throws {
+        let rig = try await started()
+        let folder = FileManager.default.temporaryDirectory.path(percentEncoded: false)
+        rig.world.host.unreadableSpecs = [ManualMachineID(library: folder, name: "base")]
+        let refused = try await rig.run("settings", "set", "macOS.template", "base", "tartHome", folder)
+        XCTAssertEqual(refused.code, "refused")
+        XCTAssertTrue(refused.message.contains("could not read the OS"))
+        XCTAssertNil(rig.world.settings.tartHomeFolderURL)
+
+        let saved = try await rig.run("settings", "set", "macOS.template", "base")
+        XCTAssertEqual(saved.exit, 0, saved.message)
+    }
+
     func testStartStopAndDrainChangeThePoolAndStatusReportsIt() async throws {
         let rig = try await started()
         rig.world.configurePoolsReady()
