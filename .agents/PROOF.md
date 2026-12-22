@@ -104,7 +104,7 @@ swift --version
 | `0` | Tier 1 only. Defer Tart guests, live SSH into a guest, live 2-seat handoffs, live UI, Developer ID, notarization, and the real Keychain access group. |
 | `1` | Tier 1 first, then Tier 2 for claims that remain. |
 
-Pinned CI toolchain (`scripts/ci/steps.yml`): Xcode 27.2 (`27B52`), Apple Swift 6.4.2, SwiftLint 0.65.1. `scripts/ci/run` installs pinned SwiftLint when a selected step needs it. XcodeGen is required for `signed-app-build` and is not pinned.
+Pinned CI toolchain (`scripts/ci/steps.yml`): Xcode 27.2 (`27B52`), Apple Swift 6.4.2, SwiftLint 0.65.1. `scripts/ci/run` downloads and verifies the pinned SwiftLint, XcodeGen and Fish releases when a selected step needs them.
 
 ## 3. Tier 1: Cloud macOS PR proofing (default — `kern.hv_support = 0`)
 

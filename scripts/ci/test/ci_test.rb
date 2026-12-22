@@ -241,6 +241,42 @@ class RunnerTest < CITestCase
     [code, out.string]
   end
 
+  def test_signed_build_tools_are_pinned_downloads
+    configured = CI::List.load(File.expand_path("../../../#{CI::LIST_PATH}", __dir__))
+    %w[xcodegen fish].each do |name|
+      tool = configured.tool(name)
+      assert_match(/\A\d+\.\d+\.\d+\z/, tool.pinned, name)
+      assert_includes tool.install.fetch('url'), "/#{tool.pinned}/"
+      assert_match(/\A[0-9a-f]{64}\z/, tool.install.fetch('sha256'), name)
+    end
+  end
+
+  def test_nested_tool_is_verified_and_on_path_for_fresh_and_cached_runs
+    previous_temp = ENV['RUNNER_TEMP']
+    ENV['RUNNER_TEMP'] = @root
+    bin = 'bundle/bin'
+    FileUtils.mkdir_p(File.join(@root, bin))
+    executable = File.join(@root, bin, 'testgen')
+    File.write(executable, "#!/bin/sh\necho 1.2.3\n")
+    File.chmod(0o755, executable)
+    archive = File.join(@root, 'bundle.zip')
+    assert system('zip', '-q', archive, "#{bin}/testgen", chdir: @root)
+    install = { 'url' => "file://#{archive}", 'bin_dir' => bin, 'sha256' => '0' * 64 }
+    tool = { 'name' => 'testgen', 'pinned' => '1.2.3', 'version_command' => 'testgen --version', 'install' => install }
+    check = step('build', 'testgen > seen.txt').merge('tools' => ['testgen'])
+    config = list(steps: [check], toolchain: [tool])
+    error = assert_raises(CI::Error) { run_list(config) }
+    assert_includes error.message, 'testgen: checksum'
+    install['sha256'] = Digest::SHA256.file(archive).hexdigest
+    assert_equal 0, run_list(config).first
+    File.delete(archive)
+    File.delete(File.join(@root, 'seen.txt'))
+    assert_equal 0, run_list(config).first
+    assert_equal "1.2.3\n", File.read(File.join(@root, 'seen.txt'))
+  ensure
+    ENV['RUNNER_TEMP'] = previous_temp
+  end
+
   def test_every_step_runs_after_a_failure_and_its_output_is_shown
     l = list(steps: [step('first', 'echo one; exit 4'), step('second', 'echo two > second.txt')])
     code, out = run_list(l)

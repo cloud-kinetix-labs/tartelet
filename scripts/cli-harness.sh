@@ -32,7 +32,7 @@ if [ ! -x "$TARTELET_CLI" ]; then
   exit 1
 fi
 export TARTELET_CLI
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 if ! command -v fish >/dev/null 2>&1; then
   echo "error: fish is required to drive the generated fish completion script" >&2
   exit 1
