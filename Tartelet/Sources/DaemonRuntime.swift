@@ -19,7 +19,8 @@ final class DaemonDelegate: NSObject, NSApplicationDelegate {
     private var stopping = false
     private var signalSources: [DispatchSourceSignal] = []
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    // Without a desktop session AppKit can enter the event loop without sending didFinishLaunching.
+    func applicationWillFinishLaunching(_ notification: Notification) {
         observeTerminationSignals()
         Task { @MainActor in
             await Composers.jobHistory.load()

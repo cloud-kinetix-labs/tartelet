@@ -27,6 +27,14 @@ The daemon and the menu-bar app never own the control socket at the same time. S
 
 Settings and Keychain credentials saved through the daemon are the same ones the menu-bar app uses, and they persist across daemon restarts.
 
+## Running without a desktop
+
+You can run `tartelet daemon start` over SSH before anyone logs in to the desktop. The daemon serves the control socket, applies the keep-awake policy, runs the slots loop and honors `startPoolsAtLaunch`. You can read status, change settings and stop the daemon from the same session.
+
+Tart can boot a guest with the usual pool arguments without a desktop. The host still needs enough capacity and a free macOS seat for a macOS guest. Runner registration also needs an unlocked keychain that the daemon can read without prompting. A successful `status` reply alone does not establish that access.
+
+The menu bar, interactive VM windows and Keychain prompts need a desktop session. The optional login item runs at desktop login. It does not start the daemon at boot. Invoking the executable with `--daemon --login` runs the restore logic even without a desktop.
+
 ## Credentials and the Keychain
 
 `tartelet auth set` never touches the Keychain itself. It hands the secret to the running app over the control socket, and the app writes it. `gitHub.privateKey` is stored as a Keychain password item, the same kind as `gitHub.appID` and the SSH logins, so it needs no keychain entitlement and works on a build signed without a provisioning profile.
