@@ -132,3 +132,4 @@ The app is named Tartelet because it builds upon [Tart](https://tart.run), a sou
 
 Tartelet is built with ❤️ by [Shape](https://shape.dk) in Denmark. Oh, and [we are hiring](https://careers.shape.dk) 🤗
 
+
