@@ -1,6 +1,36 @@
 import Foundation
 
+public struct RunnerTemplates {
+    let bySystem: [GuestOS: [String]]
+
+    public var unreadableOSCount: Int {
+        bySystem[.other]?.count ?? 0
+    }
+
+    public func names(for pool: RunnerPool) -> [String] {
+        bySystem[pool.guestOS] ?? []
+    }
+}
+
 extension ManualMachines {
+    public func runnerTemplates(named names: [String]) async -> RunnerTemplates {
+        let library = selectedLibrary()
+        let copies = copyNamesInSelectedLibrary
+        var bySystem: [GuestOS: [String]] = [:]
+        for name in names where !copies.contains(name) {
+            if Task.isCancelled {
+                break
+            }
+            let system = await templateOS(of: ManualMachineID(library: library, name: name))
+            bySystem[system, default: []].append(name)
+        }
+        return RunnerTemplates(bySystem: bySystem)
+    }
+
+    public func templateOS(of id: ManualMachineID) async -> GuestOS {
+        (try? await host.spec(of: id).os) ?? .other
+    }
+
     /// Local Tart machines in the selected library and in libraries already saved on the manual list.
     /// Read-only: it does not discover guests, save references, or change Tart.
     public func localImages(templates: Set<String>, roles: [ManualMachineID]) async throws -> [LocalImage] {

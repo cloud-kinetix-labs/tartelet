@@ -583,8 +583,12 @@ internal enum L10n {
       internal static let launchAtLogin = L10n.tr("Localizable", "settings.virtual_machine.launch_at_login", fallback: "Launch the Headless Daemon at Login")
       /// After login the daemon restores runner pools and the slots plan without opening the menu bar.
       internal static let launchAtLoginFooter = L10n.tr("Localizable", "settings.virtual_machine.launch_at_login_footer", fallback: "After login the daemon restores runner pools and the slots plan without opening the menu bar.")
-      /// Use the Tart CLI to create a virtual machine.
-      internal static let noVirtualMachinesAvailable = L10n.tr("Localizable", "settings.virtual_machine.no_virtual_machines_available", fallback: "Use the Tart CLI to create a virtual machine.")
+      /// Can’t read the Tart library.
+      internal static let libraryUnavailable = L10n.tr("Localizable", "settings.virtual_machine.library_unavailable", fallback: "Can’t read the Tart library.")
+      /// No %@ templates available
+      internal static func noVirtualMachinesAvailable(_ p1: Any) -> String {
+        return L10n.tr("Localizable", "settings.virtual_machine.no_virtual_machines_available", String(describing: p1), fallback: "No %@ templates available")
+      }
       /// SSH
       internal static let ssh = L10n.tr("Localizable", "settings.virtual_machine.ssh", fallback: "SSH")
       /// Manual VMs are never started automatically.
@@ -593,8 +597,18 @@ internal enum L10n {
       internal static let startVirtualMachinesOnAppLaunch = L10n.tr("Localizable", "settings.virtual_machine.start_virtual_machines_on_app_launch", fallback: "Start Runner Pools on App Launch")
       /// Tart Home
       internal static let tartHome = L10n.tr("Localizable", "settings.virtual_machine.tart_home", fallback: "Tart Home")
+      /// Doesn’t match the %@ pool.
+      internal static func templateMismatch(_ p1: Any) -> String {
+        return L10n.tr("Localizable", "settings.virtual_machine.template_mismatch", String(describing: p1), fallback: "Doesn’t match the %@ pool.")
+      }
       /// Unknown
       internal static let unknown = L10n.tr("Localizable", "settings.virtual_machine.unknown", fallback: "Unknown")
+      /// 1 VM hidden (unreadable OS).
+      internal static let unreadableSystem = L10n.tr("Localizable", "settings.virtual_machine.unreadable_system", fallback: "1 VM hidden (unreadable OS).")
+      /// %d VMs hidden (unreadable OS).
+      internal static func unreadableSystems(_ p1: Int) -> String {
+        return L10n.tr("Localizable", "settings.virtual_machine.unreadable_systems", p1, fallback: "%d VMs hidden (unreadable OS).")
+      }
       internal enum Count {
         /// Each pool starts with its saved number of machines the next time it starts. A start the host cannot fit waits until it can; the saved number never changes on its own.
         internal static let footer = L10n.tr("Localizable", "settings.virtual_machine.count.footer", fallback: "Each pool starts with its saved number of machines the next time it starts. A start the host cannot fit waits until it can; the saved number never changes on its own.")

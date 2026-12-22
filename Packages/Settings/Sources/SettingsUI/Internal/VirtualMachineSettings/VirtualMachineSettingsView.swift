@@ -13,8 +13,9 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
     let isPoolSettingsEnabled: (RunnerPool) -> Bool
     let manualMachines: ManualMachines
 
-    @State private var virtualMachineNames: [String] = []
-    @State private var isRefreshingVirtualMachines = false
+    @State private var templates: RunnerTemplates?
+    @State private var refreshID = UUID()
+    @State private var isRefreshingVirtualMachines = true
 
     var body: some View {
         Form {
@@ -31,7 +32,8 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
                             settingsStore: settingsStore,
                             pool: pool,
                             credentialsStore: credentialsStore,
-                            virtualMachineNames: virtualMachineNames,
+                            templates: templates,
+                            isRefreshingVirtualMachines: isRefreshingVirtualMachines,
                             maximumCount: pool == .macOS ? VirtualMachineCount.allCases.count - 1 : maximumLinuxCount,
                             isEnabled: isPoolSettingsEnabled(pool)
                         )
@@ -42,9 +44,7 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
                     Text(L10n.Settings.Capacity.Pools.title)
                     Spacer()
                     RefreshButton(isRefreshing: isRefreshingVirtualMachines) {
-                        Task {
-                            await refreshVirtualMachines()
-                        }
+                        refreshID = UUID()
                     }
                 }
             } footer: {
@@ -114,13 +114,12 @@ struct VirtualMachineSettingsView<SettingsStoreType: SettingsStore & Observable>
             }
         }
         .formStyle(.grouped)
-        .task {
+        .task(id: refreshID) {
             await refreshVirtualMachines()
         }
         .onChange(of: settingsStore.tartHomeFolderURL) { _, _ in
-            Task {
-                await refreshVirtualMachines()
-            }
+            templates = nil
+            refreshID = UUID()
         }
     }
 }
@@ -129,24 +128,13 @@ private extension VirtualMachineSettingsView {
     @MainActor
     func refreshVirtualMachines() async {
         isRefreshingVirtualMachines = true
-        defer {
-            isRefreshingVirtualMachines = false
+        let names = try? await virtualMachinesSourceNameRepository.sourceNames()
+        let refreshed = await manualMachines.runnerTemplates(named: names ?? [])
+        guard !Task.isCancelled else {
+            return
         }
-        do {
-            // A persistent manual VM is never offered as a runner template, so its disk cannot become a clone source.
-            let copies = manualMachines.copyNamesInSelectedLibrary
-            virtualMachineNames = try await self.virtualMachinesSourceNameRepository.sourceNames().filter { !copies.contains($0) }
-            for pool in RunnerPool.allCases where isPoolSettingsEnabled(pool) {
-                if case let .virtualMachine(name) = settingsStore[pool: pool, \.virtualMachine],
-                   !virtualMachineNames.contains(name) {
-                    settingsStore[pool: pool, \.virtualMachine] = .unknown
-                }
-            }
-        } catch {
-            #if DEBUG
-            print(error)
-            #endif
-        }
+        templates = names == nil ? nil : refreshed
+        isRefreshingVirtualMachines = false
     }
 }
 
@@ -156,7 +144,8 @@ private struct RunnerPoolRow<SettingsStoreType: SettingsStore & Observable>: Vie
     @Bindable var settingsStore: SettingsStoreType
     let pool: RunnerPool
     let credentialsStore: VirtualMachineSSHCredentialsStore
-    let virtualMachineNames: [String]
+    let templates: RunnerTemplates?
+    let isRefreshingVirtualMachines: Bool
     let maximumCount: Int
     let isEnabled: Bool
 
@@ -167,11 +156,11 @@ private struct RunnerPoolRow<SettingsStoreType: SettingsStore & Observable>: Vie
             HStack(spacing: 10) {
                 VirtualMachinePicker(
                     selection: binding(\.virtualMachine),
-                    virtualMachineNames: virtualMachineNames,
+                    pool: pool,
+                    templates: templates,
+                    isRefreshing: isRefreshingVirtualMachines,
                     isPickerEnabled: isEnabled
                 )
-                .labelsHidden()
-                .accessibilityLabel(L10n.Settings.Capacity.Pools.template(pool.title))
                 count
                 Button(L10n.Settings.Capacity.Pools.ssh) {
                     isShowingLogin = true

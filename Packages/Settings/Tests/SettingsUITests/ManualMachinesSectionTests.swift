@@ -19,6 +19,55 @@ final class ManualMachinesSectionTests: XCTestCase {
         super.tearDown()
     }
 
+    func testUnreadableOSNoteAppearsInPopulatedAndEmptyPickers() async throws {
+        let host = FakeManualHost()
+        host.unreadableSpecs = [ManualMachineID(library: "/Example/runners", name: "broken-os")]
+        let machines = ManualMachines(
+            host: host, store: FakeManualStore(), admission: FakeManualAdmission(),
+            selectedLibrary: { "/Example/runners" }, reservedNames: { [] }
+        )
+        let readable = await machines.runnerTemplates(named: ["working"])
+        let templates = await machines.runnerTemplates(named: ["working", "broken-os"])
+        XCTAssertEqual(templates.names(for: .macOS), ["working"])
+        XCTAssertEqual(templates.names(for: .linux), [])
+
+        for pool in [RunnerPool.macOS, .linux] {
+            func picker(_ library: RunnerTemplates) -> VirtualMachinePicker {
+                VirtualMachinePicker(
+                    selection: .constant(pool == .macOS ? .virtualMachine("working") : .unknown),
+                    pool: pool, templates: library, isRefreshing: false, isPickerEnabled: true
+                )
+            }
+            let view = try await render(picker(templates), appearance: .aqua)
+            try snapshot(view, named: "unreadable-\(pool.title)")
+            let withoutNote = NSHostingView(rootView: picker(readable))
+            XCTAssertGreaterThan(view.fittingSize.height, withoutNote.fittingSize.height, "\(pool.title) should show the unreadable OS note")
+        }
+    }
+
+    func testRefreshingTemplatesPreservesMismatchedAndMissingSelections() async throws {
+        let suite = TestWorkspace.suiteName("ManualMachinesSectionTests")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStorageSettingsStore(userDefaults: defaults)
+        store[pool: .macOS, \.virtualMachine] = .virtualMachine("missing")
+        store[pool: .linux, \.virtualMachine] = .virtualMachine("example-mac")
+        let view = VirtualMachineSettingsView(
+            settingsStore: store,
+            credentialsStores: [.macOS: MemoryLogin(""), .linux: MemoryLogin("")],
+            virtualMachinesSourceNameRepository: Names(),
+            maximumLinuxCount: 18,
+            readCapacity: { _ in CapacityEstimate.example.reading },
+            isSettingsEnabled: true,
+            isPoolSettingsEnabled: { _ in true },
+            manualMachines: .none()
+        )
+        .environment(SyntheticHistory.make())
+        _ = try await render(view, appearance: .aqua)
+        XCTAssertEqual(store[pool: .macOS, \.virtualMachine], .virtualMachine("missing"))
+        XCTAssertEqual(store[pool: .linux, \.virtualMachine], .virtualMachine("example-mac"))
+    }
+
     func testManualVMsSitBelowThePoolsWithStatusOwnershipAndReasons() async throws {
         let suite = TestWorkspace.suiteName("ManualMachinesSectionTests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

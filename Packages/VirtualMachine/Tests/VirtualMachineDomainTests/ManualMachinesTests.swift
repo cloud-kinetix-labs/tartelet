@@ -7,6 +7,37 @@ private let qa = ManualLibrary.qa
 
 @MainActor
 final class ManualMachinesTests: XCTestCase {
+    func testRunnerTemplatesMatchMetadataEvenWhenNamesSuggestTheOtherPool() async throws {
+        let host = FakeManualHost()
+        host.specs = ["mac-base": .linux, "linux-base": .qaMac, "copy": .qaMac]
+        let machines = makeMachines(host: host)
+        try await machines.addCopyForTesting("copy")
+
+        let templates = await machines.runnerTemplates(named: ["mac-base", "copy", "linux-base"])
+        XCTAssertEqual(templates.names(for: .macOS), ["linux-base"])
+        XCTAssertEqual(templates.names(for: .linux), ["mac-base"])
+        XCTAssertEqual(templates.unreadableOSCount, 0)
+    }
+
+    func testUnreadableTemplateDoesNotHideOtherMachines() async {
+        let host = FakeManualHost()
+        host.unreadableSpecs = [ManualMachineID(library: selected, name: "broken")]
+        let templates = await makeMachines(host: host).runnerTemplates(named: ["broken", "working"])
+        XCTAssertEqual(templates.names(for: .macOS), ["working"])
+        XCTAssertEqual(templates.names(for: .linux), [])
+        XCTAssertEqual(templates.unreadableOSCount, 1)
+    }
+
+    func testRunnerTemplatesExcludeUnknownGuestsFromBothPools() async {
+        let host = FakeManualHost()
+        host.specs["mac-base"] = GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30)
+        host.unreadableSpecs = [ManualMachineID(library: selected, name: "broken")]
+        let templates = await makeMachines(host: host).runnerTemplates(named: ["mac-base", "broken"])
+        XCTAssertEqual(templates.names(for: .macOS), [])
+        XCTAssertEqual(templates.names(for: .linux), [])
+        XCTAssertEqual(templates.unreadableOSCount, 2)
+    }
+
     func testRunningGuestsInAnotherLibraryAppearOnceAcrossRefreshesAndRestarts() async throws {
         let host = FakeManualHost()
         host.libraries[qa] = ["qa-1": .running, "qa-2": .running]

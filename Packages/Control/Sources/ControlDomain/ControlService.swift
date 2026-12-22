@@ -267,7 +267,7 @@ public final class ControlService<Store: SettingsStore> {
         case ["analytics", "report"]:
             return await analyticsCommands().handle(invocation, input: request.standardInput)
         case ["settings", "get"], ["settings", "set"]:
-            return settingsReply(invocation)
+            return await checkedSettingsReply(invocation)
         case ["auth", "status"], ["auth", "set"], ["auth", "clear"]:
             return AuthCommands(
                 store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
@@ -926,11 +926,24 @@ extension ConfigurationState {
 }
 
 extension ControlService {
-    func settingsReply(_ invocation: ControlInvocation) -> Data {
-        let reply = SettingsCommands(
+    private var settingsCommands: SettingsCommands<Store> {
+        SettingsCommands(
             store: settingsStore, gitHub: gitHubCredentialsStore, ssh: sshCredentialsStores, pools: pools,
             isEditorStarted: isEditorStarted, beforeWrite: beforeSettingsWrite, app: app
-        ).handle(invocation)
+        )
+    }
+
+    private func checkedSettingsReply(_ invocation: ControlInvocation) async -> Data {
+        if invocation.command.words == ["settings", "set"],
+           RunnerPool.allCases.contains(where: { invocation.arguments.contains("\($0.rawValue).template") }),
+           let refusal = await settingsCommands.templateRefusal(invocation.arguments, machines: manualMachines) {
+            return refusal
+        }
+        return settingsReply(invocation)
+    }
+
+    func settingsReply(_ invocation: ControlInvocation) -> Data {
+        let reply = settingsCommands.handle(invocation)
         if invocation.command.words == ["settings", "set"], !invocation.switches.contains("--dry-run"),
            let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any], object["ok"] as? Bool == true,
            (object["result"] as? [String: Any])?["changed"] as? Bool == true {
