@@ -817,7 +817,7 @@ private extension ControlService {
 
     /// `images list`: local Tart machines Tartelet can already see. Discovery is left to `vm list`.
     func imagesList() async -> Data {
-        await withLocalImages { images in
+        await withLocalImages(allowUnreadable: true) { images in
             reply(ImagesProjection(
                 selectedLibrary: ManualMachineID(library: manualMachines.selectedLibrary(), name: "").library,
                 images: images, host: HostIdentity.current(), isProtected: { manualMachines.isProtected($0) }
@@ -826,7 +826,7 @@ private extension ControlService {
     }
 
     /// Reads the local images as `images list` does and answers with `answer`, or with the read's own refusal.
-    internal func withLocalImages(_ answer: ([LocalImage]) async -> Data) async -> Data {
+    internal func withLocalImages(allowUnreadable: Bool = false, _ answer: ([LocalImage]) async -> Data) async -> Data {
         let templates = Set(RunnerPool.allCases.compactMap { settingsStore[pool: $0, \.virtualMachine].templateName })
         let roles: [ManualMachineID]
         do {
@@ -837,7 +837,11 @@ private extension ControlService {
             return ControlJSON.failure(.internalError, code: "internal", message: error.localizedDescription, app: app)
         }
         do {
-            return await answer(try await manualMachines.localImages(templates: templates, roles: roles))
+            let images = try await manualMachines.localImages(templates: templates, roles: roles)
+            if !allowUnreadable, let image = images.first(where: { $0.spec == nil }) {
+                throw ManualMachineError.unavailable("Tart could not describe \(image.name)")
+            }
+            return await answer(images)
         } catch ManualMachineError.tartMissing {
             return ControlJSON.failure(.refused, code: "tartMissing", message: "Tart could not be found", app: app)
         } catch let ManualMachineError.libraryUnavailable(library) {

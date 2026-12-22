@@ -13,11 +13,11 @@ public enum ImageUse: String, Sendable {
 public struct LocalImage: Equatable, Sendable {
     public var name: String
     public var library: String?
-    public var spec: GuestSpec
+    public var spec: GuestSpec?
     public var state: ManualMachineState
     public var use: ImageUse
 
-    public init(name: String, library: String?, spec: GuestSpec, state: ManualMachineState, use: ImageUse) {
+    public init(name: String, library: String?, spec: GuestSpec?, state: ManualMachineState, use: ImageUse) {
         self.name = name
         self.library = library
         self.spec = spec

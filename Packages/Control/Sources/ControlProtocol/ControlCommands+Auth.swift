@@ -46,7 +46,7 @@ public extension ControlCommands {
             ],
             summary: "Store one credential from standard input or from an environment variable.",
             details: "The secret is never taken from a command-line argument: pass `--stdin` or `--env NAME`. "
-                + "A trailing newline is stripped. Empty input exits 2 with emptyInput. "
+                + "One trailing line ending (LF, CRLF or CR) is stripped. Empty input exits 2 with emptyInput. "
                 + "The value is written to the same Keychain store the Settings window uses, so `auth status`, "
                 + "`tartelet status` and Settings agree. gitHub.privateKey is a Keychain password item like the others, "
                 + "so it needs no keychain entitlement. While the login keychain is locked and nobody can unlock it, "

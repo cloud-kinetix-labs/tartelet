@@ -41,6 +41,10 @@ Inside the guest, as the non-root user Tartelet will log in as:
    Without a preinstalled runner, Tartelet downloads it into `~/actions-runner` on each boot. Install the runner's dependencies (`./bin/installdependencies.sh` in any extracted copy) into the template either way.
 5. Optionally add `~/.tartelet/post-boot.sh`, `~/.tartelet/pre-run.sh` and `~/.tartelet/post-run.sh`. They work as they do on macOS.
 
+For both Linux and macOS runners, Tartelet waits up to two minutes for SSH after obtaining the guest address. Each connection attempt has up to ten seconds, including the handshake. A stalled attempt is retried after two seconds if time remains. An authentication failure stops the wait immediately.
+
+After SSH connects, Tartelet runs `~/.tartelet/post-boot.sh` with `sh` if the file exists. A nonzero exit stops setup before runner registration so a partially configured guest cannot take a job. The setup error names the script and its exit code. Make optional steps handle their own failures if setup can safely continue.
+
 ## Qualifying the Template
 
 Check these before pointing Tartelet at the template:

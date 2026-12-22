@@ -17,6 +17,32 @@ final class CLIBinaryHarnessImagesTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testImagesListMarksUnreadableGuestAndKeepsItsNeighbors() async throws {
+        let (rig, harness) = try await started()
+        try await prepareWorld(rig)
+        try await seedInventory(rig)
+        let library = rig.world.selectedLibrary
+        rig.world.host.unreadableSpecs.insert(ManualMachineID(library: library, name: "linux-template"))
+
+        let reply = try await run(harness, ["images", "list"])
+        XCTAssertEqual(reply.exit, 0)
+        let machines = try machinesByName(reply)
+        XCTAssertEqual(machines["mac-template"]?["system"] as? String, "darwin")
+        let unreadable = try XCTUnwrap(machines["linux-template"])
+        XCTAssertEqual(unreadable["system"] as? String, "unreadable")
+        XCTAssertEqual(unreadable["use"] as? String, "poolTemplate")
+        XCTAssertEqual(unreadable["state"] as? String, "stopped")
+        XCTAssertNil(unreadable["cpus"])
+        XCTAssertNil(unreadable["memoryBytes"])
+        try await assertMatchesResultSchema(harness, reply)
+
+        let table = try await harness.run(["images", "list", "--text"])
+        XCTAssertEqual(table.exit, 0)
+        XCTAssertTrue(table.stdoutText.contains("unreadable"))
+        let check = try await run(harness, ["layout", "check"])
+        XCTAssertEqual(check.exit, 1)
+    }
+
     func testImagesListReturnsEachLocalMachineAndDoesNotSaveTheManualList() async throws {
         let (rig, harness) = try await started()
         try await prepareWorld(rig)
@@ -113,6 +139,12 @@ final class CLIBinaryHarnessImagesTests: XCTestCase {
         XCTAssertEqual(qa.first?["use"] as? String, "manualVM")
         XCTAssertEqual(qa.first?["state"] as? String, "running")
         XCTAssertEqual(rig.world.manualStore.saved.references.filter { $0.id.name == "qa-1" }.count, 0)
+
+        rig.world.host.unreadableSpecs.insert(ManualMachineID(library: rig.world.selectedLibrary, name: "qa-1"))
+        let partial = try await run(harness, ["images", "list"])
+        let rows = try machinesByName(partial)
+        XCTAssertEqual(rows["qa-1"]?["system"] as? String, "unreadable")
+        XCTAssertNil(rows["qa-1"]?["cpus"])
     }
 
     func testImagesListMissingTartOrUnreadableLibraryReturnsAStructuredError() async throws {

@@ -190,20 +190,24 @@ extension ControlSchemas {
         required: ["selectedLibrary", "machines", "places"]
     )
 
-    static let image = ControlJSONSchema.object(
-        [
-            "where": where_,
+    static let image = ControlJSONSchema(oneOf: [image(readable: true), image(readable: false)])
+
+    private static func image(readable: Bool) -> ControlJSONSchema {
+        var fields: [String: ControlJSONSchema] = [
+            "where": readable ? where_ : .string(enum: ["vm"]),
             "name": .string(),
             "library": .string(),
-            "system": .string(enum: ["darwin", "linux", "other"]),
-            "cpus": .integer(minimum: 0),
-            "memoryBytes": .integer(minimum: 0),
+            "system": .string(enum: readable ? ["darwin", "linux", "other"] : ["unreadable"]),
             "state": .string(),
             "protected": .bool(),
             "use": .string(enum: ["host", "poolTemplate", "slotsRole", "manualVM", "runnerClone", "unused"])
-        ],
-        required: ["where", "name", "system", "cpus", "memoryBytes", "state", "protected", "use"]
-    )
+        ]
+        if readable {
+            fields["cpus"] = .integer(minimum: 0)
+            fields["memoryBytes"] = .integer(minimum: 0)
+        }
+        return .object(fields, required: fields.keys.filter { $0 != "library" }.sorted())
+    }
 
     static let vmList = ControlJSONSchema.object(
         [

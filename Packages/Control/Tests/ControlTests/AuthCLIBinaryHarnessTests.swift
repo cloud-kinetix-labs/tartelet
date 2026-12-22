@@ -114,6 +114,27 @@ final class AuthCLIBinaryHarnessTests: XCTestCase {
         assertNoSecret(reply, ["424242", fragment, String(decoding: pem, as: UTF8.self)], logs: rig.logs.text)
     }
 
+    func testAuthSetStripsExactlyOneTrailingLineEnding() async throws {
+        let (rig, harness) = try await started()
+        for ending in ["\n", "\r\n", "\r"] {
+            let reply = try await run(
+                harness, ["auth", "set", "linux.sshPassword", "--stdin"], stdin: Data((Self.planted + ending).utf8)
+            )
+            XCTAssertEqual(reply.exit, 0)
+            XCTAssertTrue(rig.world.ssh[.linux]?.password == Self.planted, "Unexpected trim for \(ending.debugDescription)")
+        }
+        let repeated = try await run(
+            harness, ["auth", "set", "linux.sshPassword", "--stdin"], stdin: Data((Self.planted + "\r\n\r\n").utf8)
+        )
+        XCTAssertEqual(repeated.exit, 0)
+        XCTAssertTrue(rig.world.ssh[.linux]?.password == Self.planted + "\r\n")
+
+        let blank = try await run(harness, ["auth", "set", "linux.sshPassword", "--stdin"], stdin: Data("\r\n".utf8))
+        XCTAssertEqual(blank.exit, 2)
+        XCTAssertEqual(blank.code, "emptyInput")
+        XCTAssertTrue(rig.world.ssh[.linux]?.password == Self.planted + "\r\n")
+    }
+
     func testAuthSetReadsStdinAndTheSettingsStoreAgrees() async throws {
         let (rig, harness) = try await started()
         let set = try await run(

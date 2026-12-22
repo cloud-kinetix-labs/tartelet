@@ -72,8 +72,13 @@ public final class FakeManualHost: ManualMachineHost {
         return listed
     }
 
+    public var unreadableSpecs: Set<ManualMachineID> = []
+
     public func spec(of id: ManualMachineID) async throws -> GuestSpec {
         await beforeSpec?()
+        if unreadableSpecs.contains(id) {
+            throw ManualMachineError.unavailable("Unreadable guest")
+        }
         return specs[id.name] ?? spec
     }
 

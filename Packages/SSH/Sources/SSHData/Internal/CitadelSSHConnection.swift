@@ -3,6 +3,8 @@ import Foundation
 import LoggingDomain
 import SSHDomain
 
+extension Citadel.SSHClient.CommandFailed: SSHCommandFailure {}
+
 private enum CitadelSSHConnectionError: LocalizedError {
     case outputTooLarge(maximumOutputSize: Int)
 
