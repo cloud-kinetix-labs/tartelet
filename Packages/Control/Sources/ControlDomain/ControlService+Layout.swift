@@ -25,8 +25,9 @@ extension ControlService {
         var names = Set(manualMachines.machines.map(\.id.name))
         let templates = Set(RunnerPool.allCases.compactMap { settingsStore[pool: $0, \.virtualMachine].templateName })
         let roles = (try? slots?.taggedRoles()) ?? []
-        if let images = try? await manualMachines.localImages(templates: templates, roles: roles) {
-            names.formUnion(images.map(\.name))
+        if let inventory = try? await manualMachines.imageInventory(templates: templates, roles: roles) {
+            names.formUnion(inventory.images.map(\.name))
+            names.formUnion(inventory.staleReferences.map(\.name))
         }
         return names
     }
@@ -42,11 +43,11 @@ extension ControlService {
             return refusal.data
         }
         let own = await manualMachines.ownGuestNames()
-        return await withLocalImages { images in
+        return await withLocalImages { images, staleReferences in
             let machines = layoutMachines(images, ownGuests: own)
             return invocation.command.words == ["layout", "plan"]
-                ? json(VMLayout.plan(machines, host: host, needs: needs))
-                : json(VMLayout.check(machines, host: host, needs: needs))
+                ? json(VMLayout.plan(machines, host: host, needs: needs, staleReferences: staleReferences))
+                : json(VMLayout.check(machines, host: host, needs: needs, staleReferences: staleReferences))
         }
     }
 

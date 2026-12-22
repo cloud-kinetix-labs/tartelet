@@ -1,6 +1,24 @@
 import Foundation
 
 public extension VMLayout {
+    struct StaleReference: Encodable, Equatable, Sendable {
+        public let name: String
+        public let library: String
+        public let fix: String
+
+        public init(name: String, library: String, removalBlockedBy reason: String? = nil) {
+            self.name = name
+            self.library = library
+            if let reason {
+                fix = "Remount the library to see the VM again. \(reason)"
+            } else if name == "-h" || name.hasPrefix("--") {
+                fix = "Remount the library to see the VM again. The command line treats this name as an option."
+            } else {
+                fix = "tartelet vm remove \(VMLayout.quoted(name))"
+            }
+        }
+    }
+
     /// One row of `status`, `capacity` and `slots`: the host first, then each VM, each saying where it runs.
     struct Listed: Encodable, Equatable, Sendable {
         public var `where`: String

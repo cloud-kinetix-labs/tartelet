@@ -390,7 +390,7 @@ final class World {
         opsFolder: URL? = nil, eventRetention: Int = ControlCommands.eventRetention,
         auditRetention: Int = ControlCommands.auditRetention, historyDirectory: URL? = nil,
         hostName: String = "Example Mac",
-        hostID: String = UUID().uuidString
+        hostID: String = UUID().uuidString, savedReferences: [ManualMachineReference] = []
     ) {
         defaults = UserDefaults(suiteName: suiteName)!
         settings = AppStorageSettingsStore(userDefaults: defaults)
@@ -437,6 +437,7 @@ final class World {
         )
         lifecycleSink = sink
         let library = selectedLibrary
+        manualStore.saved.references = savedReferences
         manualMachines = ManualMachines(
             host: host, store: manualStore, admission: manualAdmission,
             selectedLibrary: { library }, reservedNames: { [] },

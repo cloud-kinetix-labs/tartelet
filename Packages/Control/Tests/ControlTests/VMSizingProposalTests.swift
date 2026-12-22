@@ -79,6 +79,26 @@ final class VMSizingProposalTests: XCTestCase {
         XCTAssertTrue(commands.contains("tartelet slots preset save night --pool 2"), "\(commands)")
     }
 
+    func testProposedPresetSkipsAnOfflineNameWhenGeneratingADevName() {
+        var input = VMSizing.Input(host: Fixtures.quietHost, pools: Fixtures.pools(macOS: 2, macOSTemplate: true))
+        input.machines = [VMLayout.Machine(name: "dev", guest: .other, use: .manualVM, isLauncher: true)]
+        input.guests = [VMSizing.Guest(name: "dev", guest: .darwin, size: Fixtures.size(4, 16))]
+        input.staleReferences = [VMLayout.StaleReference(name: "dev-mac-01", library: "/Volumes/Lab")]
+        let proposal = VMSizing.recommend(input)
+        XCTAssertEqual(proposal.presets.first { $0.name == "day" }?.vms, ["dev-mac-02"])
+    }
+
+    func testProposedPresetReusesAnExistingDevImageAndReportsOfflineReferences() {
+        var input = VMSizing.Input(host: Fixtures.quietHost, pools: Fixtures.pools(macOS: 2, macOSTemplate: true))
+        input.machines = [VMLayout.Machine(name: "dev", guest: .darwin, use: .unused)]
+        input.staleReferences = [VMLayout.StaleReference(name: "dev-mac-01", library: "/Volumes/Lab")]
+        let proposal = VMSizing.recommend(input)
+        let named = proposal.presets.flatMap(\.vms)
+        XCTAssertEqual(proposal.presets.first { $0.name == "day" }?.vms, ["dev"], "an unused image named for dev is the dev VM, so no new name is made")
+        XCTAssertFalse(named.contains("dev-mac-01"), "a name whose library is offline is never proposed: \(named)")
+        XCTAssertEqual(proposal.staleReferences, input.staleReferences)
+    }
+
     func testTheNextStepsAreTheValidateAndTuneLoop() {
         let next = recommend().next.map(\.command)
         XCTAssertEqual(next, [

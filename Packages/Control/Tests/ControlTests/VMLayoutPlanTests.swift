@@ -35,6 +35,25 @@ final class VMLayoutPlanTests: XCTestCase {
         XCTAssertFalse(plan.macOS.overLimit)
     }
 
+    func testOfflineRemovalQuotesEachNameAsOneShellArgument() throws {
+        for (name, argument) in [("dev-mac-01", "dev-mac-01"), ("", "''"), ("-dev", "'-dev'"), ("café", "'café'"), ("a'b", "'a'\\''b'")] {
+            XCTAssertEqual(VMLayout.StaleReference(name: name, library: "/Volumes/Lab").fix, "tartelet vm remove \(argument)")
+        }
+        XCTAssertEqual(try ControlCommands.parse(["vm", "remove", "-dev"]).arguments, ["-dev"])
+        XCTAssertThrowsError(try ControlCommands.parse(["vm", "remove", "--dev"]))
+        XCTAssertFalse(VMLayout.StaleReference(name: "--dev", library: "/Volumes/Lab").fix.contains("vm remove"))
+        XCTAssertFalse(VMLayout.StaleReference(name: "-h", library: "/Volumes/Lab").fix.contains("vm remove"))
+    }
+
+    func testUnavailableVMNamesStayReservedWithoutFillingRolesOrSeats() {
+        let stale = [VMLayout.StaleReference(name: "dev-mac-01", library: "/Volumes/Lab")]
+        let plan = VMLayout.plan([], staleReferences: stale)
+        XCTAssertEqual(plan.create.map(\.name), ["dev-mac-02", "ci-mac-01"])
+        XCTAssertEqual(plan.macOS.seats, 2)
+        let report = VMLayout.check([machine("desk", .darwin, .manualVM)], staleReferences: stale)
+        XCTAssertEqual(report.nonConforming.first?.suggestion, "dev-mac-02")
+    }
+
     func testPlanPutsANewVMOnLinuxWhenMacOSSeatsAreFull() {
         let layout = [machine("agt-mac-01", .darwin, .manualVM), machine("agt-mac-02", .darwin, .manualVM)]
         let plan = VMLayout.plan(layout)

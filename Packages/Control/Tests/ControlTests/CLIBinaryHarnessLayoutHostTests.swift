@@ -1,11 +1,129 @@
 import ControlProtocol
 import Foundation
 import VirtualMachineDomain
+import VirtualMachineTestSupport
 import XCTest
 
 /// The host as a place, the run role's findings, and the tables, through the shipped helper.
 @MainActor
 final class CLIBinaryHarnessLayoutHostTests: LayoutHarnessTestCase {
+    func testInventoryReportsMissingLibraryWithoutLosingOtherMachines() async throws {
+        let (rig, harness) = try await started()
+        let host = rig.world.host
+        host.libraries[SlotRig.lab]?["lab spare"] = .running
+        host.running.append(ManualMachineID(library: SlotRig.lab, name: "lab spare"))
+        try await seedOldNames(rig)
+        let saved = rig.world.manualStore.saved
+        let saves = rig.world.manualStore.saves
+        let library = host.libraries.removeValue(forKey: SlotRig.lab)
+        host.running.removeAll { $0.library == SlotRig.lab }
+        host.deletedLibraries.insert(SlotRig.lab)
+
+        let commands = [["images", "list"], ["layout", "check"], ["layout", "plan", "--dry-run"], ["layout", "size"]]
+        for arguments in commands {
+            let reply = try await run(harness, arguments + ["--json"])
+            XCTAssertEqual(reply.exit, 0, "\(arguments) \(reply.stdoutText)")
+            guard reply.exit == 0 else {
+                continue
+            }
+            try await assertMatchesResultSchema(harness, reply, command: Array(arguments.prefix(2)))
+            let stale = try XCTUnwrap(reply.result["staleReferences"] as? [[String: String]])
+            XCTAssertEqual(stale, [
+                ["name": "lab spare", "library": SlotRig.lab, "fix": "tartelet vm remove 'lab spare'"],
+                ["name": "lab-2", "library": SlotRig.lab, "fix": "tartelet vm remove lab-2"]
+            ])
+            let rows = try XCTUnwrap((reply.result["machines"] ?? reply.result["places"] ?? reply.result["pools"]) as? [[String: Any]])
+            let names = rows.compactMap { ($0["name"] ?? $0["template"]) as? String }
+            XCTAssertTrue(names.contains("mac-template"), "\(arguments) \(names)")
+            XCTAssertFalse(names.contains("lab-2"))
+
+            let text = try await harness.run(arguments + ["--text"])
+            XCTAssertEqual(text.exit, 0, text.stdoutText)
+            XCTAssertTrue(text.stdoutText.hasPrefix("WHERE"), text.stdoutText)
+            XCTAssertTrue(text.stdoutText.contains(SlotRig.lab), text.stdoutText)
+            XCTAssertTrue(text.stdoutText.contains("tartelet vm remove lab-2"), text.stdoutText)
+            XCTAssertTrue(text.stdoutText.contains("tartelet vm remove 'lab spare'"), text.stdoutText)
+            XCTAssertTrue(text.stdoutText.contains("Remount"), text.stdoutText)
+            if arguments.first == "layout" {
+                XCTAssertTrue(text.stdoutText.hasSuffix("Add --json for the full reply.\n"), text.stdoutText)
+            }
+        }
+        XCTAssertEqual(rig.world.manualStore.saves, saves)
+        XCTAssertEqual(rig.world.manualStore.saved, saved)
+        XCTAssertTrue(host.deleted.isEmpty)
+
+        host.deletedLibraries.remove(SlotRig.lab)
+        host.libraries[SlotRig.lab] = library
+        let restored = try await run(harness, ["images", "list"])
+        XCTAssertEqual((restored.result["staleReferences"] as? [[String: String]])?.count, 0)
+        XCTAssertTrue((restored.result["machines"] as? [[String: Any]] ?? []).contains { $0["name"] as? String == "lab-2" })
+    }
+
+    func testRemovingADeletedLibraryReferenceOnlyForgetsTheRequestedVM() async throws {
+        let (rig, harness) = try await started()
+        let host = rig.world.host
+        host.libraries[SlotRig.lab]?["spare"] = .running
+        host.running.append(ManualMachineID(library: SlotRig.lab, name: "spare"))
+        try await seedOldNames(rig)
+        host.libraries[SlotRig.lab] = nil
+        host.running = [ManualMachineID(library: "/Volumes/Other", name: "unlisted")]
+        host.deletedLibraries.insert(SlotRig.lab)
+        let store = rig.world.manualStore
+        var expected = store.saved
+        let saves = store.saves
+        let dry = try await run(harness, ["vm", "remove", "lab-2", "--dry-run"])
+        XCTAssertEqual(dry.exit, 0, dry.stdoutText)
+        XCTAssertEqual(store.saves, saves)
+        XCTAssertEqual(store.saved, expected)
+        let removed = try await run(harness, ["vm", "remove", "lab-2"])
+        XCTAssertEqual(removed.exit, 0, removed.stdoutText)
+        XCTAssertEqual(removed.result["files"] as? String, "kept")
+        let target = ManualMachineID(library: SlotRig.lab, name: "lab-2")
+        expected.references.removeAll { $0.id == target }
+        expected.dismissed.append(target)
+        XCTAssertEqual(store.saved, expected)
+        XCTAssertEqual(store.saves, saves + 1)
+        XCTAssertTrue(host.deleted.isEmpty)
+        let after = try await run(harness, ["images", "list"])
+        XCTAssertEqual((after.result["staleReferences"] as? [[String: String]])?.compactMap { $0["name"] }, ["spare"])
+    }
+
+    func testRemovingAnOfflineReferenceClearsTheWarningAndKeepsFiles() async throws {
+        let (rig, harness) = try await started()
+        try await seedOldNames(rig)
+        rig.world.host.libraries[SlotRig.lab] = nil
+        rig.world.host.running.removeAll { $0.library == SlotRig.lab }
+
+        try rig.world.manualMachines.setProtected("lab-2", true)
+        let protected = try await harness.run(["images", "list", "--text"])
+        XCTAssertEqual(protected.exit, 0)
+        XCTAssertTrue(protected.stdoutText.contains("lab-2 is protected."), protected.stdoutText)
+        XCTAssertFalse(protected.stdoutText.contains("vm remove"), protected.stdoutText)
+        try rig.world.manualMachines.setProtected("lab-2", false)
+
+        let before = try await run(harness, ["images", "list"])
+        let warnings = try XCTUnwrap(before.result["staleReferences"] as? [[String: String]])
+        XCTAssertEqual(warnings.first?["fix"], "tartelet vm remove lab-2")
+        let removed = try await run(harness, ["vm", "remove", "lab-2"])
+        XCTAssertEqual(removed.exit, 0, removed.stdoutText)
+        XCTAssertEqual(removed.result["files"] as? String, "kept")
+        XCTAssertTrue(rig.world.host.deleted.isEmpty)
+        let after = try await run(harness, ["images", "list"])
+        XCTAssertEqual((after.result["staleReferences"] as? [[String: String]])?.count, 0)
+    }
+
+    func testMissingLibraryOfAHiddenGuestDoesNotSuggestRemovingItsLauncher() async throws {
+        let (rig, harness) = try await started()
+        try await seedOldNames(rig)
+        try await rig.world.manualMachines.addLauncher(.example("lab-2"))
+        rig.world.host.libraries[SlotRig.lab] = nil
+        let reply = try await run(harness, ["images", "list"])
+        XCTAssertEqual(reply.exit, 0, reply.stdoutText)
+        XCTAssertEqual((reply.result["staleReferences"] as? [[String: String]])?.count, 0)
+        let rows = try XCTUnwrap(reply.result["machines"] as? [[String: Any]])
+        XCTAssertEqual(rows.filter { $0["name"] as? String == "lab-2" }.count, 1)
+    }
+
     func testEveryListingNamesTheHostAsItsOwnRowBesideTheVMs() async throws {
         let (rig, harness) = try await started()
         try await seedOldNames(rig)

@@ -181,13 +181,19 @@ extension ControlSchemas {
         required: ["name", "spec"]
     )
 
+    static let staleReferences = ControlJSONSchema.array(
+        .object(["name": .string(), "library": .string(), "fix": .string()], required: ["name", "library", "fix"]),
+        description: "Saved VMs in unavailable libraries. Each fix explains how to forget only the reference or why removal is blocked."
+    )
+
     static let imagesList = ControlJSONSchema.object(
         [
             "selectedLibrary": .string(),
             "machines": .array(image, description: "The local machines only."),
-            "places": .array(image, description: "Where work runs: the host first (use host), then each machine, each with `where`.")
+            "places": .array(image, description: "Where work runs: the host first (use host), then each machine, each with `where`."),
+            "staleReferences": staleReferences
         ],
-        required: ["selectedLibrary", "machines", "places"]
+        required: ["selectedLibrary", "machines", "places", "staleReferences"]
     )
 
     static let image = ControlJSONSchema.object(
