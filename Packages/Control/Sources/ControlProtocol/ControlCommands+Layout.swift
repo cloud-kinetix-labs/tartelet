@@ -33,6 +33,14 @@ public extension ControlCommands {
                 message: "layout plan has no write mode yet; pass --dry-run to see the plan. Usage: tartelet layout plan --dry-run"
             )
         }
+        if command.words == ["layout", "size"], let raw = invocation.strings["--dev-share"]?.first {
+            guard let share = Double(raw), devShareRange.contains(share) else {
+                throw ControlUsageError(
+                    message: "--dev-share needs a number from \(devShareRange.lowerBound) to \(devShareRange.upperBound), such as 0.35. "
+                        + "Usage: tartelet \(command.usage)"
+                )
+            }
+        }
         if let list = invocation.strings["--needs"]?.first {
             let names = list.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
             if let unknown = names.first(where: { VMLayout.Trait(rawValue: $0) == nil }) {

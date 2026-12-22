@@ -250,7 +250,7 @@ public enum ControlCommands {
         )
     ] + [
         pool, exec, copyFile, guest, sshConfig, vmManagement, slots, settings, auth, daemon, mcp, events, logs,
-        historyImport, allocation, tasks, analytics, autotune, audit, hooks, layout
+        historyImport, allocation, tasks, analytics, autotune, audit, hooks, layout, layoutSize
     ].flatMap { $0 }
 
     /// The longest command whose words start `argv`, and the arguments after them.

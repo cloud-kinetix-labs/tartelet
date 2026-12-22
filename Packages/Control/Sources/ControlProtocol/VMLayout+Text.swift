@@ -103,6 +103,7 @@ public extension VMLayout {
       Both take --needs TRAITS (hypervisor, usb, keychain, gpu, system-extension, privacy, bluetooth, camera, microphone) \
     and --project DIR, and then say, per stage (build, unit-tests, ci, e2e, release), whether a VM can do it or the host must.
       On a terminal they print tables; --json prints the JSON and --text forces the tables.
+      tartelet layout size             a starting split of this Mac between dev and CI: guests, seat presets, pool counts, tuning limits
 
     vm add, vm copy and slots role add give a hint when a name does not follow the convention. A name is never refused.
 
@@ -123,5 +124,7 @@ public extension VMLayout {
     and then say which stages (build, unit-tests, ci, e2e, release) need the host.
     Before creating, copying or renaming a VM, run layout check (tool layout_check) and layout plan --dry-run (tool layout_plan). \
     A name is never refused: vm_add, vm_copy and slots_role_add return a hint when it does not follow the convention.
+    To size a new Mac, run layout size (tool layout_size) and follow "Size a new Mac" in docs/layout.md: size, validate with analytics host, \
+    analytics steps and history import, then tune with analytics diagnose, allocation check and auto-tuning.
     """
 }

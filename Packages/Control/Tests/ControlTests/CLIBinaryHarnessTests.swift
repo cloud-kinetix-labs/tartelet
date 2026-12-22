@@ -273,6 +273,8 @@ final class CLIBinaryHarnessTests: XCTestCase {
         try await check(["layout", "check", "--nope"], command: "layout check")
         try await check(["layout", "plan", "--dry-run"], command: "layout plan")
         try await check(["layout", "plan"], command: "layout plan")
+        try await check(["layout", "size"], command: "layout size")
+        try await check(["layout", "size", "--dev-share", "9"], command: "layout size")
         try await check(["logs", "export"], command: "logs export")
         try await check(["logs", "export", "--nope"], command: "logs export")
         try await check(["allocation", "check"], command: "allocation check")
@@ -557,7 +559,7 @@ private enum CLISchemaContracts {
             "analytics report", "analytics cache", "analytics selective",
             "analytics snapshot", "analytics fleet", "analytics diagnose", "analytics autotune status",
             "analytics autotune enable", "analytics autotune disable", "analytics autotune run", "audit",
-            "hooks list", "hooks set", "hooks remove", "hooks test", "vm copy-file", "layout check", "layout plan"
+            "hooks list", "hooks set", "hooks remove", "hooks test", "vm copy-file", "layout check", "layout plan", "layout size"
         ].contains(name) {
             XCTAssertEqual(command["cliOnly"] as? Bool, false, name, file: file, line: line)
             XCTAssertEqual(command["streaming"] as? Bool, false, name, file: file, line: line)
@@ -778,6 +780,6 @@ private enum CLIBinaryHarnessCatalog {
         "analytics autotune status", "analytics autotune enable", "analytics autotune disable", "analytics autotune run",
         "audit",
         "hooks list", "hooks set", "hooks remove", "hooks test",
-        "layout check", "layout plan"
+        "layout check", "layout plan", "layout size"
     ]
 }

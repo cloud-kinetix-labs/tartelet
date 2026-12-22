@@ -21,6 +21,8 @@ enum ControlText {
             return layout(result, plan: false)
         case ["layout", "plan"]:
             return layout(result, plan: true)
+        case ["layout", "size"]:
+            return size(result)
         case ["capacity"], ["status"], ["slots"]:
             return places(result, words: words)
         default:
@@ -96,6 +98,39 @@ enum ControlText {
             if let reserve = host["reserve"] as? Object {
                 text += "  The host keeps \(string(reserve["cpus"])) CPUs and \(string(reserve["memoryGiB"])) GiB free: \(string(reserve["reason"]))\n"
             }
+        }
+        return text + "Add --json for the full reply.\n"
+    }
+
+    static func size(_ result: Object) -> String {
+        let host = result["host"] as? Object ?? [:]
+        let budget = result["budget"] as? Object ?? [:]
+        var rows = [[
+            string(host["where"]), "this Mac", "host", string(host["cpus"]), "\(string(host["memoryGiB"])) GiB",
+            "budget \(string(budget["vcpus"])) vCPUs, \(string(budget["memoryGiB"])) GiB; the host keeps "
+                + "\(string(budget["hostVCPUs"])) vCPUs, \(string(budget["hostMemoryGiB"])) GiB"
+        ]]
+        for role in objects(result["roles"]) {
+            rows.append([
+                string(role["where"]), "\(string(role["role"]))-\(string(role["system"]))", "\(string(role["count"])) guest(s)",
+                string(role["vcpus"]), "\(string(role["memoryGiB"])) GiB", strings(role["existing"]).joined(separator: ", ")
+            ])
+        }
+        var text = table(["WHERE", "NAME", "COUNT", "VCPUS", "MEMORY", "DETAIL"], rows)
+        if let short = result["shortfall"] as? Object {
+            text += "\nShortfall: \(string(short["why"]))\n"
+        }
+        for pool in objects(result["pools"]) {
+            text += "Pool \(string(pool["pool"])): \(string(pool["count"])) of \(string(pool["maximum"])) at \(string(pool["vcpus"])) vCPUs, \(string(pool["memoryGiB"])) GiB (\(string(pool["basis"])))\n"
+        }
+        for command in objects(result["commands"]) {
+            text += "  \(string(command["command"]))\n"
+        }
+        for note in strings(result["notes"]) {
+            text += "Note: \(note)\n"
+        }
+        if let stages = result["hostStages"] as? Object {
+            text += "\nStages that need the host: " + objects(stages["stages"]).filter { string($0["runsOn"]) == "host" }.map { string($0["stage"]) }.joined(separator: ", ") + "\n"
         }
         return text + "Add --json for the full reply.\n"
     }

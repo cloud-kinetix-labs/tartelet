@@ -185,7 +185,7 @@ final class VMLayoutTests: XCTestCase {
 
     func testTheMCPInstructionsAreAFewLinesThatCarryTheConvention() {
         let lines = VMLayout.mcpInstructions.split(separator: "\n")
-        XCTAssertLessThanOrEqual(lines.count, 6)
+        XCTAssertLessThanOrEqual(lines.count, 8)
         XCTAssertTrue(VMLayout.mcpInstructions.contains("<role>-<os>-<NN>"))
         XCTAssertTrue(VMLayout.mcpInstructions.contains("layout check"))
     }
