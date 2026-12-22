@@ -47,6 +47,8 @@ enum LaunchAtLoginInstaller {
           </array>
           <key>RunAtLoad</key>
           <true/>
+          <key>ExitTimeOut</key>
+          <integer>45</integer>
         </dict>
         </plist>
 
