@@ -127,5 +127,101 @@ final class VMSizingSeatTests: XCTestCase {
         let proposal = VMSizing.recommend(VMSizing.Input(host: VMSizing.Host(cpus: 16, memoryBytes: 64 << 30), guests: guests, machines: machines))
         let short = try XCTUnwrap(proposal.shortfall)
         XCTAssertEqual(short.stop.map(\.name), ["scratch-1"], "only the other library's guest may be named: \(short.stop)")
+        XCTAssertEqual(short.needed, 8, "both seats are taken, so CI needs no floor: a dev VM at 8 GiB")
+    }
+
+    /// Another library's guest that shares a managed VM's name cannot be told apart from it in "Stopping <name>", so it is never named.
+    private func stopList(twin: String, system: VMLayout.Guest, managedRuns: Bool, protected: Bool = false) throws -> VMSizing.Shortfall {
+        let guests = [VMSizing.Guest(name: twin, guest: system, size: size(6, 20), foreign: true)]
+            + (managedRuns ? [VMSizing.Guest(name: twin, guest: system, size: size(4, 16), isProtected: protected)] : [])
+            + [VMSizing.Guest(name: "other-1", guest: .linux, size: size(4, 8), foreign: true)]
+        let machines = [VMLayout.Machine(name: twin, guest: system, use: .manualVM, isProtected: protected, isRunning: managedRuns)]
+        let proposal = VMSizing.recommend(VMSizing.Input(host: VMSizing.Host(cpus: 16, memoryBytes: 64 << 30), guests: guests, machines: machines))
+        return try XCTUnwrap(proposal.shortfall)
+    }
+
+    func testAGuestOfAnotherLibraryNamedLikeAQAOrRunVMIsNeverNamedToStop() throws {
+        for (twin, system) in [("qa-mac-01", VMLayout.Guest.darwin), ("run-mac-01", .darwin), ("qa-lnx-01", .linux), ("run-lnx-01", .linux)] {
+            for managedRuns in [true, false] {
+                let short = try stopList(twin: twin, system: system, managedRuns: managedRuns)
+                XCTAssertFalse(short.stop.map(\.name).contains(twin), "\(twin) (managed VM runs: \(managedRuns)): \(short.stop)")
+                XCTAssertFalse(short.why.contains("Stopping \(twin)"), "\(twin): \(short.why)")
+            }
+        }
+    }
+
+    func testAGuestOfAnotherLibraryNamedLikeAProtectedVMIsNeverNamedToStop() throws {
+        let short = try stopList(twin: "keep-lnx-01", system: .linux, managedRuns: true, protected: true)
+        XCTAssertFalse(short.stop.map(\.name).contains("keep-lnx-01"), "\(short.stop)")
+    }
+
+    func testAGuestOfAnotherLibraryWithAnUnrelatedNameIsStillNamedToStop() throws {
+        let short = try stopList(twin: "qa-mac-01", system: .darwin, managedRuns: true)
+        XCTAssertEqual(short.stop.map(\.name), ["other-1"], "a free name is still a candidate when it frees enough: \(short)")
+    }
+
+    func testTheShortfallExplanationReadsAsASentence() throws {
+        let seats = [
+            VMSizing.Guest(name: "scratch-1", guest: .darwin, size: size(4, 16), foreign: true),
+            VMSizing.Guest(name: "scratch-2", guest: .darwin, size: size(4, 16), foreign: true)
+        ]
+        let host = VMSizing.Host(cpus: 16, memoryBytes: 32 << 30)
+        let alone = try XCTUnwrap(VMSizing.recommend(VMSizing.Input(host: host, guests: seats, machines: [])).shortfall)
+        XCTAssertTrue(alone.why.contains("a dev VM at its floor needs 8 GiB"), alone.why)
+        let linux = [VMSizing.Guest(name: "scratch-3", guest: .linux, size: size(4, 20), foreign: true)]
+        let smaller = VMSizing.Host(cpus: 16, memoryBytes: 24 << 30)
+        let both = try XCTUnwrap(VMSizing.recommend(VMSizing.Input(host: smaller, guests: linux, machines: [])).shortfall)
+        XCTAssertTrue(both.why.contains("a dev VM at its floor and one CI guest at its floor need "), both.why)
+    }
+
+    func testAGuestInAnotherLibraryNeverStandsForAStoppedManagedVMOfTheSameName() throws {
+        let other = VMSizing.Guest(name: "agt-mac-01", guest: .darwin, size: size(4, 8), foreign: true)
+        let agent = VMSizing.recommend(VMSizing.Input(
+            host: roomyHost, guests: [other], machines: [VMLayout.Machine(name: "agt-mac-01", guest: .darwin, use: .manualVM)]
+        ))
+        XCTAssertEqual(macCount(agent, "agt"), 1, "the managed agent VM is stopped; the other library's guest is not it: \(agent.roles)")
+        XCTAssertNil(agent.roles.first { $0.role == "agt" }?.note, "it is not protected and does not run")
+
+        let named = VMSizing.Guest(name: "dev-mac-01", guest: .darwin, size: size(4, 8), foreign: true)
+        let dev = VMSizing.recommend(VMSizing.Input(
+            host: roomyHost, guests: [named],
+            machines: [VMLayout.Machine(name: "dev-mac-01", guest: .darwin, use: .manualVM, isProtected: true)]
+        ))
+        XCTAssertEqual(dev.seats.ciNight, 0, "the other guest and the protected dev VM keep a seat each: \(dev.seats)")
+    }
+
+    func testAManagedVMIsNotMissedBecauseAnotherLibrarysMachineOfTheSameNameComesFirst() throws {
+        let machines = [
+            VMLayout.Machine(name: "qa-mac-01", guest: .darwin, use: .manualVM, isManaged: false),
+            VMLayout.Machine(name: "qa-mac-01", guest: .darwin, use: .manualVM, isRunning: true)
+        ]
+        let guests = [VMSizing.Guest(name: "qa-mac-01", guest: .darwin, size: size(4, 16))]
+        let proposal = VMSizing.recommend(VMSizing.Input(host: roomyHost, guests: guests, machines: machines))
+        XCTAssertEqual(proposal.budget.fixedMemoryGiB, 16, "the running managed qa VM is fixed capacity")
+        XCTAssertEqual(proposal.seats.limit, 1)
+    }
+
+    func testNoCIFloorIsAddedForAPoolThatHasNoSeat() {
+        let machines = [
+            VMLayout.Machine(name: "agt-mac-01", guest: .darwin, use: .manualVM),
+            VMLayout.Machine(name: "dev-mac-01", guest: .darwin, use: .manualVM, isProtected: true)
+        ]
+        let tight = VMSizing.Host(cpus: 16, memoryBytes: 28 << 30)
+        let proposal = VMSizing.recommend(VMSizing.Input(host: tight, machines: machines))
+        XCTAssertEqual(proposal.seats.ciNight, 0, "the dev and agent VMs take both seats")
+        XCTAssertNil(proposal.shortfall, "a dev VM and the agent VM fit; CI has no seat, so it needs no room: \(String(describing: proposal.shortfall))")
+        XCTAssertEqual(macCount(proposal, "agt"), 1)
+    }
+
+    func testNothingProposedIsNeverAShortfall() {
+        let guests = [
+            VMSizing.Guest(name: "scratch-1", guest: .darwin, size: size(6, 60), foreign: true),
+            VMSizing.Guest(name: "scratch-2", guest: .darwin, size: size(6, 60), foreign: true)
+        ]
+        let machines = [VMLayout.Machine(name: "dev-mac-01", guest: .darwin, use: .manualVM)]
+        let proposal = VMSizing.recommend(VMSizing.Input(host: VMSizing.Host(cpus: 16, memoryBytes: 128 << 30), guests: guests, machines: machines))
+        XCTAssertEqual(macCount(proposal, "dev"), 0, "no seat is left for it")
+        XCTAssertNil(proposal.shortfall, "no VM is proposed, so no floor is missed")
     }
 }
+

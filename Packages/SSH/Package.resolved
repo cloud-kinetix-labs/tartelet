@@ -14,8 +14,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/orlandos-nl/Citadel",
       "state" : {
-        "revision" : "f12b31f7218696b7a9e2bdd9ab81998a4d81f493",
-        "version" : "0.7.0"
+        "revision" : "f265b4e512f2729210f8707a79025dbcb7def279",
+        "version" : "0.7.5"
       }
     },
     {

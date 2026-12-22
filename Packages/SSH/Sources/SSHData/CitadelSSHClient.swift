@@ -10,15 +10,18 @@ public final class CitadelSSHClient: SSHDomain.SSHClient {
     }
 
     public func connect(host: String, username: String, password: String) async throws -> some SSHConnection {
-        let client = try await Citadel.SSHClient.connect(
-            host: host,
-            authenticationMethod: .passwordBased(
-                username: username,
-                password: password
-            ),
-            hostKeyValidator: .acceptAnything(),
-            reconnect: .never
-        )
-        return CitadelSSHConnection(client: client, logger: logger)
+        do {
+            let client = try await Citadel.SSHClient.connect(
+                host: host,
+                authenticationMethod: .passwordBased(username: username, password: password),
+                hostKeyValidator: .acceptAnything(),
+                reconnect: .never,
+                group: .singleton
+            )
+            return CitadelSSHConnection(client: client, logger: logger)
+        } catch SSHClientError.allAuthenticationOptionsFailed, SSHClientError.unsupportedPasswordAuthentication,
+                is AuthenticationFailed, CitadelError.unauthorized {
+            throw SSHAuthenticationError()
+        }
     }
 }

@@ -80,9 +80,13 @@ extension VMSizing {
             input.options.targetQueueP90Seconds ?? VMSizing.targetQueueP90Seconds
         }
 
-        /// The machine a running guest is, by its name or the guest name a launcher VM claims.
+        /// The machine a running guest is, by its name or the guest name a launcher VM claims. A guest another tool or another Tart
+        /// library runs is only ever a launcher VM; any other guest is a machine of the selected library. A machine of another
+        /// library with the same name is neither, so it never stands for a managed VM and a managed VM never stands for it.
         func machine(of guest: Guest) -> VMLayout.Machine? {
-            input.machines.first { $0.name == guest.name || $0.guestName == guest.name }
+            input.machines.first { machine in
+                (machine.name == guest.name || machine.guestName == guest.name) && (guest.foreign ? machine.isLauncher : machine.isManaged)
+            }
         }
 
         /// A guest the proposal does not size: another tool's or another library's, a protected VM, and a run or qa VM. Each keeps its
@@ -443,11 +447,14 @@ extension VMSizing.Planner {
     /// Nothing is proposed below a floor: when the budget cannot hold a dev VM at its floor beside one CI guest, it says which
     /// resource is short, by how much, and which guests would free it.
     func shortfall(_ demands: [VMSizing.Demand]) -> VMSizing.Shortfall? {
-        let ci = demands.filter(\.enabled)
+        let ci = demands.filter { $0.enabled && $0.cap > 0 }
         let agent = agentReserve
         let dev = devPlanned ? VMSizing.devFloorSmall : VMSizing.Size(vcpus: 0, memoryBytes: 0)
         let needMemory = dev.memoryGiB + agent.memoryGiB + (ci.map(\.floor.memoryGiB).min() ?? 0)
         let needCPU = dev.vcpus + agent.vcpus + (ci.map(\.floor.vcpus).min() ?? 0)
+        guard needMemory > 0 || needCPU > 0 else {
+            return nil
+        }
         let memoryShort = rawMemoryGiB < needMemory
         guard memoryShort || rawVCPUs < needCPU else {
             return nil
@@ -460,20 +467,28 @@ extension VMSizing.Planner {
         let stop = candidates(toFree: toFree, memory: memoryShort)
         let example = stop.isEmpty ? "" : " Stopping " + stop.map { "\($0.name) (\($0.amount) \(unit))" }.joined(separator: " and ") + " would do."
         let held = memoryShort ? "the guests outside this proposal and the memory ceiling leave \(max(0, available)) GiB" : "the CPU budget leaves \(max(0, available)) vCPUs"
-        let why = "\(memoryShort ? "Memory" : "CPU") is the limit: \(held), and a dev VM at its floor beside one CI guest needs "
+        var floorOf = [devPlanned ? "a dev VM at its floor" : nil, agent.vcpus > 0 ? "the agent VM" : nil, ci.isEmpty ? nil : "one CI guest at its floor"]
+            .compactMap { $0 }
+        if floorOf.isEmpty {
+            floorOf = ["the VMs proposed"]
+        }
+        let subject = floorOf.count > 1 ? floorOf.dropLast().joined(separator: ", ") + " and " + floorOf[floorOf.count - 1] : floorOf[0]
+        let verb = floorOf.count > 1 || floorOf[0] == "the VMs proposed" ? "need" : "needs"
+        let why = "\(memoryShort ? "Memory" : "CPU") is the limit: \(held), and \(subject) \(verb) "
             + "\(needed) \(unit). No VM is proposed below a floor. Free at least \(toFree) \(unit), then size again.\(example)"
         return VMSizing.Shortfall(resource: resource, unit: unit, needed: needed, available: available, toFree: toFree, stop: stop, why: why)
     }
 
     /// The smallest single running guest that frees enough, else the largest ones until they do. A protected, run or qa VM is never one.
     private func candidates(toFree: Int, memory: Bool) -> [VMSizing.Candidate] {
-        let protected = Set(input.machines.filter(\.isProtected).flatMap { [$0.name, $0.guestName ?? $0.name] })
-        // Only a guest the proposal leaves alone frees anything when stopped, and never a protected VM, a run VM someone relies on
-        // or a qa VM an agent may hold.
-        let stoppable = input.guests.filter { guest in
-            let role = machine(of: guest).flatMap { VMLayout.effectiveRole($0)?.role }
-            return isFixed(guest) && !guest.isProtected && !protected.contains(guest.name) && role != .run && role != .qa
-        }
+        // "Stopping <name>" is only a name, so a guest that shares the name of a protected VM, a run VM someone relies on or a qa VM
+        // an agent may hold is never offered, whichever library it is in and whether or not that VM runs.
+        let kept = Set(input.machines.filter { machine in
+            let role = VMLayout.effectiveRole(machine)?.role
+            return machine.isProtected || role == .run || role == .qa
+        }.flatMap { [$0.name, $0.guestName ?? $0.name] })
+        // Only a guest the proposal leaves alone frees anything when stopped.
+        let stoppable = input.guests.filter { isFixed($0) && !$0.isProtected && !kept.contains($0.name) }
         let sized = stoppable.map { guest in
             VMSizing.Candidate(name: guest.name, amount: memory ? guest.size.memoryGiB : guest.size.vcpus)
         }.sorted { $0.amount < $1.amount }

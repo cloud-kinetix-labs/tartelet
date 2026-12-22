@@ -16,7 +16,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../Logging"),
-        .package(url: "https://github.com/orlandos-nl/Citadel", .upToNextMinor(from: "0.7.0"))
+        .package(url: "https://github.com/orlandos-nl/Citadel", .upToNextMinor(from: "0.7.5"))
     ],
     targets: [
         .target(name: "SSHData", dependencies: [

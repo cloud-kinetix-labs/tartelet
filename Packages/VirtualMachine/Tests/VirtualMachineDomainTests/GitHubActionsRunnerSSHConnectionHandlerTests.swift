@@ -11,11 +11,28 @@ final class GitHubActionsRunnerSSHConnectionHandlerTests: XCTestCase {
         let connected = try await connect(fixture)
 
         XCTAssertEqual(connected.client.requestedPlatforms, [.macOSARM64])
-        XCTAssertEqual(fixture.record("open")?.trimmed, startScriptPath(in: fixture))
+        XCTAssertEqual(fixture.record("open")?.trimmed, try startScriptPath(in: fixture))
         XCTAssertNil(fixture.record("systemd-run"))
         XCTAssertTrue(connected.connection.commands.last?.contains("#!/bin/zsh") == true)
         XCTAssertEqual(fixture.record("script-status")?.trimmed, "0")
         XCTAssertEqual(fixture.record("sudo")?.trimmed, "-n shutdown -h now")
+    }
+
+    func testScriptSurvivesAcknowledgementUntilGuestExecutesIt() async throws {
+        for system in [GuestFixture.System.macOS, .linux] {
+            let fixture = try GuestFixture(system: system)
+            try fixture.installRunner(.preinstalled)
+            fixture.environment["FIXTURE_LAUNCH_STATUS"] = "0"
+            _ = try await connect(fixture)
+
+            let path = try startScriptPath(in: fixture)
+            XCTAssertTrue(FileManager.default.isExecutableFile(atPath: path))
+            XCTAssertNil(fixture.record("run-directory"))
+            fixture.environment["FIXTURE_SCRIPT"] = path
+            _ = try fixture.run("\"$FIXTURE_SCRIPT\"")
+            XCTAssertNotNil(fixture.record("run-directory"))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: URL(filePath: path).deletingLastPathComponent().path))
+        }
     }
 
     func testOnlyAnAcknowledgedLaunchIsReportedAsReady() async throws {
@@ -49,7 +66,7 @@ final class GitHubActionsRunnerSSHConnectionHandlerTests: XCTestCase {
             XCTAssertNil(fixture.record("open"))
             XCTAssertEqual(
                 fixture.record("systemd-run")?.trimmed,
-                ["--user", "--quiet", "--collect", "--service-type=exec", startScriptPath(in: fixture)]
+                ["--user", "--quiet", "--collect", "--service-type=exec", try startScriptPath(in: fixture)]
                     .joined(separator: "\n")
             )
             XCTAssertTrue(connected.connection.commands.last?.contains("#!/bin/bash") == true)
