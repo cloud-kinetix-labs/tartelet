@@ -48,7 +48,7 @@ extension ManualMachines {
             claimed: Set(launchers.map(\.tartGuestName))
         )
         let libraries = librariesInUse().filter { $0 != ManualMachineID.launcherLibrary }.sorted()
-        var claimedSpecs: [String: GuestSpec] = [:]
+        var claimedSpecs: [String: GuestSpec?] = [:]
         var images: [LocalImage] = []
         var staleReferences: [ManualMachineID] = []
 
@@ -103,15 +103,16 @@ extension ManualMachines {
 
     private func listedImages(
         in library: String, context: ImageListContext
-    ) async throws -> (images: [LocalImage], claimedSpecs: [String: GuestSpec]) {
+    ) async throws -> (images: [LocalImage], claimedSpecs: [String: GuestSpec?]) {
         let states = try await readLibrary(library)
         var images: [LocalImage] = []
-        var claimedSpecs: [String: GuestSpec] = [:]
+        var claimedSpecs: [String: GuestSpec?] = [:]
         for (name, tartState) in states {
             let id = ManualMachineID(library: library, name: name)
             let spec = try await readSpec(of: id)
             if context.claimed.contains(name) {
-                claimedSpecs[name] = spec
+                // Keep a failed read distinct from a launcher with no matching Tart guest.
+                claimedSpecs.updateValue(spec, forKey: name)
                 continue
             }
             images.append(LocalImage(
@@ -140,13 +141,17 @@ extension ManualMachines {
         }
     }
 
-    private func readSpec(of id: ManualMachineID) async throws -> GuestSpec {
+    private func readSpec(of id: ManualMachineID) async throws -> GuestSpec? {
         do {
             return try await host.spec(of: id)
         } catch ManualMachineError.tartMissing {
             throw ManualMachineError.tartMissing
+        } catch ManualMachineError.libraryUnavailable {
+            throw ManualMachineError.libraryUnavailable(id.library)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
-            throw ManualMachineError.unavailable("Tart could not describe \(id.name)")
+            return nil
         }
     }
 

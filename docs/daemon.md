@@ -39,6 +39,8 @@ The menu bar, interactive VM windows and Keychain prompts need a desktop session
 
 `tartelet auth set` never touches the Keychain itself. It hands the secret to the running app over the control socket, and the app writes it. `gitHub.privateKey` is stored as a Keychain password item, the same kind as `gitHub.appID` and the SSH logins, so it needs no keychain entitlement and works on a build signed without a provisioning profile.
 
+For SSH logins and the app ID, `auth set` removes exactly one trailing line ending (LF, CRLF or CR) from standard input or the named environment variable. It preserves spaces and earlier line endings. A private key still needs LF line endings.
+
 An older build kept the key as a Keychain key item. A build that can still reach that item reads it until the key is set again, and setting or clearing the key then removes it. A build without the keychain entitlement cannot see such an item at all: it stores a new password item and leaves the old one where it is.
 
 - **Prompts:** only the code signature that wrote an item reads it without a prompt. An ad hoc signed build gets a new signature on every rebuild, so after a rebuild the first read of an item the earlier build wrote waits for one "Always Allow" on the Mac's screen, and the command exits `75` while the app waits. A build signed with a certificate keeps the same signature across rebuilds, so its reads stay silent. The first `auth set` on a Mac creates the password item from the running build, so it raises no prompt.

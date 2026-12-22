@@ -183,7 +183,7 @@ private extension VMCommands {
         }
         var sourceSystem = manualMachines.machines.first { $0.id.name == source }?.spec?.os
         if sourceSystem == nil {
-            sourceSystem = (try? await manualMachines.localImages(templates: [], roles: []))?.first { $0.name == source }?.spec.os
+            sourceSystem = (try? await manualMachines.localImages(templates: [], roles: []))?.first { $0.name == source }?.spec?.os
         }
         try await manualMachines.createCopy(of: source, named: named, dryRun: dryRun)
         return await reply(CopyProjection(

@@ -7,12 +7,12 @@ extension VMLayout.Machine {
     init(
         _ image: LocalImage, selectedLibrary: String, isProtected: Bool, pool: VMLayout.Pool?, guestName: String?
     ) {
-        let guest: VMLayout.Guest = switch image.spec.os {
+        let guest: VMLayout.Guest = switch image.spec?.os {
         case .macOS:
             .darwin
         case .linux:
             .linux
-        case .other:
+        case .other, nil:
             .other
         }
         let isLauncher = image.library == nil

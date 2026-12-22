@@ -182,11 +182,12 @@ public enum ControlCommands {
             summary: "Local Tart machines, their size and state, and how a pool or role uses each.",
             details: "Reads the configured Tart home and any library Tartelet already knows. It changes nothing and does not add machines "
                 + "to the manual VM list. A Tart machine a launcher VM runs is that launcher's row, not a second one. "
+                + "If a listed machine cannot be described, its system is unreadable and its CPU and memory fields are omitted. "
                 + "For unavailable libraries outside the configured home, staleReferences lists each saved VM, its library and recovery advice.",
             errors: [
                 ControlErrorCode("tartMissing", .refused, "Tart could not be found."),
-                ControlErrorCode("libraryUnavailable", .refused, "A Tart library Tartelet reads could not be listed."),
-                ControlErrorCode("unavailable", .refused, "A machine's size or state could not be read."),
+                ControlErrorCode("libraryUnavailable", .refused, "The configured Tart home could not be listed."),
+                ControlErrorCode("unavailable", .refused, "The machine list could not be read."),
                 ControlErrorCode("storeUnreadable", .internalError, "The slots file that names roles could not be read.")
             ]
         ),

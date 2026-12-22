@@ -318,8 +318,8 @@ struct ImagesProjection: Encodable {
         var name: String
         var library: String?
         var system: String
-        var cpus: Int
-        var memoryBytes: UInt64
+        var cpus: Int?
+        var memoryBytes: UInt64?
         var state: String
         var protected: Bool
         var use: String
@@ -347,9 +347,9 @@ struct ImagesProjection: Encodable {
                 where: "vm",
                 name: image.name,
                 library: image.library,
-                system: image.spec.os.rawValue,
-                cpus: image.spec.cpuCount,
-                memoryBytes: image.spec.memoryBytes,
+                system: image.spec?.os.rawValue ?? "unreadable",
+                cpus: image.spec?.cpuCount,
+                memoryBytes: image.spec?.memoryBytes,
                 state: ManualMachinesProjection.state(image.state).0,
                 protected: isProtected(image.name),
                 use: image.use.rawValue

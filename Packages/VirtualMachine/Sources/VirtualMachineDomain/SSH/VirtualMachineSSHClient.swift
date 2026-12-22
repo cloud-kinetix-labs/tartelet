@@ -5,6 +5,7 @@ import SSHDomain
 private enum VirtualMachineSSHClientError: LocalizedError, CustomDebugStringConvertible {
     case missingSSHUsername
     case missingSSHPassword
+    case attemptTimedOut
     case failedConnectingToVirtualMachineAfterRetries
 
     var errorDescription: String? {
@@ -17,6 +18,8 @@ private enum VirtualMachineSSHClientError: LocalizedError, CustomDebugStringConv
             "The SSH username is not set in Tartelet's settings."
         case .missingSSHPassword:
             "The SSH password is not set in Tartelet's settings."
+        case .attemptTimedOut:
+            "The SSH connection attempt timed out."
         case .failedConnectingToVirtualMachineAfterRetries:
             "Failed establishing connection to virtual machine after retrying a number of times."
         }
@@ -30,6 +33,7 @@ public struct VirtualMachineSSHClient<SSHClientType: SSHClient> {
     private let credentialsStore: VirtualMachineSSHCredentialsStore
     private let connectionHandler: VirtualMachineSSHConnectionHandler
     var timeout: Duration = .seconds(120)
+    var attemptTimeout: Duration = .seconds(10)
     var now: () -> ContinuousClock.Instant = { .now }
     var sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
@@ -102,7 +106,8 @@ private extension VirtualMachineSSHClient {
             try Task.checkCancellation()
             attempts += 1
             do {
-                return try await connect(host: host, username: username, password: password, deadline: deadline)
+                let attemptDeadline = min(now() + attemptTimeout, deadline)
+                return try await connect(host: host, username: username, password: password, deadline: attemptDeadline)
             } catch {
                 try Task.checkCancellation()
                 if error is CancellationError || error is SSHAuthenticationError {
@@ -148,11 +153,11 @@ private extension VirtualMachineSSHClient {
         var iterator = results.makeAsyncIterator()
         guard let connection = try await iterator.next() else {
             try Task.checkCancellation()
-            throw VirtualMachineSSHClientError.failedConnectingToVirtualMachineAfterRetries
+            throw VirtualMachineSSHClientError.attemptTimedOut
         }
         guard now() < deadline else {
             try? await connection.close()
-            throw VirtualMachineSSHClientError.failedConnectingToVirtualMachineAfterRetries
+            throw VirtualMachineSSHClientError.attemptTimedOut
         }
         return connection
     }

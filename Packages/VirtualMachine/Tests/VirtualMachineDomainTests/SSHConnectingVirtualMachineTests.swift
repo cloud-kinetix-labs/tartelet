@@ -53,6 +53,24 @@ final class SSHConnectingVirtualMachineTests: XCTestCase {
         XCTAssertEqual(attempts, 2)
     }
 
+    func testSSHStalledHandshakeRetriesBeforeOverallDeadline() async throws {
+        let connection = RecordingConnection()
+        let client = RetryingClient { attempt in
+            if attempt == 1 {
+                try await Task.sleep(for: .seconds(30))
+            }
+            return connection
+        }
+        var ssh = makeSSHClient(client)
+        ssh.now = { .now }
+        ssh.timeout = .seconds(3)
+        ssh.attemptTimeout = .milliseconds(150)
+        let result = try await ssh.connect(to: RunsUntilCancelled())
+        XCTAssertTrue(result === connection)
+        let attempts = await client.attempts
+        XCTAssertEqual(attempts, 2)
+    }
+
     func testSSHDeadlineInterruptsPendingHandshake() async {
         let client = RetryingClient { _ in
             try await Task.sleep(for: .seconds(5))
@@ -123,6 +141,26 @@ final class SSHConnectingVirtualMachineTests: XCTestCase {
         }
         let attempts = await client.attempts
         XCTAssertEqual(attempts, 1)
+    }
+
+    func testPostBootFailureNamesScriptAndExitCodeAndStopsSetup() async {
+        let connection = RecordingConnection()
+        connection.commandFailure = CommandFailure(exitCode: 37)
+        let logger = FakeLogger()
+        let virtualMachine = makeVirtualMachine(
+            logger: logger,
+            client: ConnectingClient(result: .success(connection)),
+            handler: CompositeVirtualMachineSSHConnectionHandler([PostBootScriptSSHConnectionHandler(), FailingHandler()])
+        )
+
+        do {
+            try await virtualMachine.start()
+            XCTFail("Expected post-boot failure")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("~/.tartelet/post-boot.sh exited with code 37"))
+        }
+        XCTAssertTrue(logger.messages.contains { $0.contains("~/.tartelet/post-boot.sh exited with code 37") })
+        XCTAssertTrue(connection.isClosed)
     }
 
     func testSetupFailureAfterConnectingIsNotReportedAsAFailedConnection() async {
@@ -203,7 +241,12 @@ private final class RetryClock {
     var elapsed = Duration.zero
 }
 
+private struct CommandFailure: SSHCommandFailure {
+    let exitCode: Int
+}
+
 private final class RecordingConnection: SSHConnection, @unchecked Sendable {
+    var commandFailure: CommandFailure?
     var onClose: (() -> Void)?
     private let lock = NSLock()
     private var closed = false
@@ -212,7 +255,11 @@ private final class RecordingConnection: SSHConnection, @unchecked Sendable {
         lock.withLock { closed }
     }
 
-    func executeCommand(_ command: String) async throws {}
+    func executeCommand(_ command: String) async throws {
+        if let commandFailure {
+            throw commandFailure
+        }
+    }
 
     func executeCommandReturningOutput(_ command: String, maximumOutputSize: Int) async throws -> String {
         ""

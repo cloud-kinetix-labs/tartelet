@@ -41,6 +41,10 @@ Work runs in one of two places. A VM is a guest of one of the roles above. The *
 
 Every listing that names where work runs shows the host as its own row beside the VMs, with a `where` field that says `host` or `vm`, in the JSON and in the table: `images list`, `status`, `capacity`, `slots`, `layout check` and `layout plan`. In `images list` the host row is in `places`; `machines` stays the local machines only. Run on a terminal, those commands print a table; a pipe gets JSON. `--json` keeps the JSON on a terminal and `--text` prints the table to a pipe.
 
+If a listed VM's details cannot be read, `images list` still exits 0. The affected row shows `unreadable` under SYSTEM, with blank CPU and memory columns. In JSON, `system` is `"unreadable"` and the row omits `cpus` and `memoryBytes`.
+
+If a saved library outside the configured home is offline, its saved VMs appear in `staleReferences` with recovery advice. The text output shows these warnings below the table. Both conditions can occur in one listing. An unavailable configured home still fails the command.
+
 ```
 $ tartelet images list --text
 WHERE  NAME           SYSTEM  CPUS  MEMORY   STATE    USE       PROTECTED
@@ -176,7 +180,7 @@ It reads the machines `images list` reads, adds nothing to the manual VM list, a
 | Exit | Code | When |
 |---|---|---|
 | 0 | | A check or a dry-run plan, whatever it finds |
-| 1 | `tartMissing`, `libraryUnavailable`, `unavailable` | Tart could not be found, a Tart library could not be listed, or a machine's size or state could not be read; the same refusals as `images list` |
+| 1 | `tartMissing`, `libraryUnavailable`, `unavailable` | Tart could not be found, the configured home could not be listed, or a listed machine's details could not be read. Offline saved libraries produce warnings |
 | 1 | `projectUnreadable` | The folder given with `--project` is not a folder Tartelet can read |
 | 2 | `usage` | `layout plan` was given without `--dry-run`, `--needs` named a trait that is not one, or an unknown flag |
 | 69 | `not-running` | The app is not running |

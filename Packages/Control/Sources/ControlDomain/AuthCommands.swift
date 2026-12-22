@@ -202,9 +202,7 @@ struct AuthCommands<Store: SettingsStore> {
         guard var text = String(data: input, encoding: .utf8) else {
             return nil
         }
-        if text.hasSuffix("\r\n") {
-            text.removeLast(2)
-        } else if text.hasSuffix("\n") {
+        if text.last == "\r\n" || text.last == "\n" || text.last == "\r" {
             text.removeLast()
         }
         return text.isEmpty ? nil : text
