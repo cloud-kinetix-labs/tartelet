@@ -94,7 +94,6 @@ module CI
       return if pool_jobs.empty?
 
       raise Error, "#{path}: pool.jobs needs pool.labels and runs_on" if pool_labels.empty? || runs_on.nil?
-      raise Error, "#{path}: SignedAppBuild must never run on the pool" if pool_jobs.include?('SignedAppBuild')
     end
   end
 

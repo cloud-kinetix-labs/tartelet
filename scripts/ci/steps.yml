@@ -75,7 +75,8 @@ not_mirrored:
 # Each must carry exactly the `runs-on` that scripts/ci/lib.rb builds from these labels and `runs_on`
 # (CI.routed_runs_on): the pool only for a labelled pull_request whose head branch lives in this repository, never for
 # a fork's; the image otherwise. Every other PR job must run on `runs_on`, and `parity` fails on any other `runs-on`.
-# SignedAppBuild stays on the image.
+# SignedAppBuild uses ad hoc signing. Its harness changes user settings and the Keychain search list, so it
+# needs a single-use macOS guest with a desktop session.
 pool:
   labels: [self-hosted, local-pool, macos]
-  jobs: [SwiftLint, PackageTests]
+  jobs: [SwiftLint, PackageTests, SignedAppBuild]

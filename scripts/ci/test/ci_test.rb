@@ -165,7 +165,7 @@ class ParityTest < CITestCase
 
   def test_a_routed_job_and_a_job_on_the_image_pass
     workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint']], routed],
-                      'SignedAppBuild' => [nil, [['Build', 'scripts/ci/run --only build']], 'img'] })
+                      'Build' => [nil, [['Build', 'scripts/ci/run --only build']], 'img'] })
     assert_equal [], CI::Parity.check(@root, pool_list)
   end
 
@@ -193,10 +193,10 @@ class ParityTest < CITestCase
   def test_a_job_outside_the_pool_may_not_use_the_pool
     [routed, '[self-hosted, pool]'].each do |runs_on|
       workflow('a.yml', { 'Lint' => [nil, [['Lint', 'scripts/ci/run --only lint']], routed],
-                        'SignedAppBuild' => [nil, [['Build', 'scripts/ci/run --only build']], runs_on] })
+                        'Build' => [nil, [['Build', 'scripts/ci/run --only build']], runs_on] })
       problems = CI::Parity.check(@root, pool_list)
       assert_equal 1, problems.size, problems.inspect
-      assert_match(/\Aa\.yml › SignedAppBuild: runs-on is .*, the image carrying the pinned toolchain is "img"/, problems.first)
+      assert_match(/\Aa\.yml › Build: runs-on is .*, the image carrying the pinned toolchain is "img"/, problems.first)
     end
   end
 
@@ -205,11 +205,12 @@ class ParityTest < CITestCase
     assert_equal ['pool job Lint is no job of any pull_request workflow'], CI::Parity.check(@root, pool_list)
   end
 
-  def test_the_signed_app_build_can_never_join_the_pool
-    error = assert_raises(CI::Error) do
-      list(steps: [step('a')], runs_on: 'img', pool: { 'labels' => ['x'], 'jobs' => %w[SignedAppBuild] })
+  def test_repository_jobs_share_the_guarded_pool_route
+    configured = CI::List.load(File.expand_path("../../../#{CI::LIST_PATH}", __dir__))
+    expected = CI.routed_runs_on(%w[self-hosted local-pool macos], 'xcode-27')
+    %w[SwiftLint PackageTests SignedAppBuild].each do |job|
+      assert_equal expected, configured.runs_on_for(job), job
     end
-    assert_includes error.message, 'SignedAppBuild must never run on the pool'
   end
 
   def test_workflows_without_a_pull_request_trigger_are_ignored
