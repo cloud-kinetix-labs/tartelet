@@ -60,7 +60,7 @@ The Simulator is not a virtual machine.
 
 Apple's [macOS licence](https://www.apple.com/legal/sla/) allows up to two additional instances of macOS in virtual environments on a Mac, whichever tool runs them, and Apple's Virtualization framework refuses to start a macOS guest past its limit. On Apple silicon the macOS guests of the tools above run on that framework. Linux and Windows guests take no seat.
 
-A system is read from what the tool says, never assumed. A guest of a hypervisor of its own that does not tell, such as one under krunkit, is shown as `other`; it cannot be macOS. So is a vfkit guest that boots with EFI.
+A system is read from what the tool says. The exception is Lima, where a guest whose `os` line names no other system is Linux, Lima's default. A guest of a hypervisor of its own that does not tell, such as one under krunkit, is shown as `other`; it cannot be macOS. So is a vfkit guest that boots with EFI.
 
 `layout check` and `layout plan` show a launcher VM and the guest it runs once. A running macOS guest keeps its own row, and its seat, unless that launcher VM's row holds a seat itself.
 
