@@ -194,8 +194,8 @@ private extension TartHostSnapshotProvider {
             directory = (settings as NSString).deletingLastPathComponent
             guest = try await contents(of: settings).flatMap { HostProbeParsing.virtualBoxGuest(settings: $0) }
         case .krunkit:
-            guest = HostProbeParsing.launchOptionsSize(process.arguments).map {
-                HostProbeParsing.ToolGuest(spec: GuestSpec(os: .linux, cpuCount: $0.cpus, memoryBytes: $0.memoryBytes))
+            guest = HostProbeParsing.launchOptionsSize(process.arguments).map { size in
+                HostProbeParsing.ToolGuest(spec: GuestSpec(os: .linux, cpuCount: size.cpus, memoryBytes: size.memoryBytes))
             }
         case .orbStack:
             let path = (userHomePath as NSString).appendingPathComponent(".orbstack/vmconfig.json")
@@ -204,8 +204,8 @@ private extension TartHostSnapshotProvider {
             // Its limits are in another app's container, which macOS guards with a prompt.
             guest = nil
         }
-        return guest.map {
-            RunningGuest(vmDirectory: directory, spec: $0.spec, displayName: $0.name, processLineage: process.processLineage)
+        return guest.map { read in
+            RunningGuest(vmDirectory: directory, spec: read.spec, displayName: read.name, processLineage: process.processLineage)
         }
     }
 

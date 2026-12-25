@@ -20,7 +20,7 @@ final class RunningGuestToolsTests: XCTestCase {
     }
 
     func testCountsARunningParallelsGuestAndNoneOfItsServices() async throws {
-        let bundle = try write(parallelsConfig(cpus: 6, memory: 12288, osType: 8), to: "My VMs/guest 01.pvm/config.pvs")
+        let bundle = try write(parallelsConfig(cpus: 6, memory: 12_288, osType: 8), to: "My VMs/guest 01.pvm/config.pvs")
         let guests = try await inventory(parallelsServices + """
 
          900   870 \(parallelsApp)//Parallels VM.app/Contents/MacOS/prl_vm_app --vm-name guest 01 --uuid {a} --dir-uuid {b} --log-dir \(bundle)
@@ -33,7 +33,7 @@ final class RunningGuestToolsTests: XCTestCase {
     }
 
     func testReadsAParallelsLinuxGuestAsLinux() async throws {
-        let bundle = try write(parallelsConfig(cpus: 2, memory: 4096, osType: 9), to: "linux.pvm/config.pvs")
+        let bundle = try write(parallelsConfig(cpus: 2, memory: 4_096, osType: 9), to: "linux.pvm/config.pvs")
         let guests = try await inventory(" 900 1 \(parallelsApp)/Parallels VM.app/Contents/MacOS/prl_vm_app --log-dir \(bundle)")
         XCTAssertEqual(specs(guests), [GuestSpec(os: .linux, cpuCount: 2, memoryBytes: 4 << 30)])
     }
@@ -51,7 +51,7 @@ final class RunningGuestToolsTests: XCTestCase {
 
     /// A Parallels macOS guest runs on Apple Virtualization: the window process and the Virtualization process are one guest.
     func testCountsAParallelsMacOSGuestOnce() async throws {
-        let bundle = try write(parallelsConfig(cpus: 4, memory: 8192, osType: 7), to: "mac.macvm/config.pvs")
+        let bundle = try write(parallelsConfig(cpus: 4, memory: 8_192, osType: 7), to: "mac.macvm/config.pvs")
         let guests = try await inventory(
             """
              900 1 \(parallelsApp)/Parallels Mac VM.app/Contents/MacOS/prl_macvm_app --openvm \(bundle) --log-dir \(bundle)
@@ -160,10 +160,10 @@ final class RunningGuestToolsTests: XCTestCase {
         let configuration: [String: Any] = [
             "Backend": "Apple",
             "Information": ["Name": "Mac guest"],
-            "System": ["CPUCount": 4, "MemorySize": 10240, "Boot": ["OperatingSystem": "macOS"]]
+            "System": ["CPUCount": 4, "MemorySize": 10_240, "Boot": ["OperatingSystem": "macOS"]]
         ]
         let data = try PropertyListSerialization.data(fromPropertyList: configuration, format: .xml, options: 0)
-        let bundle = try write(String(decoding: data, as: UTF8.self), to: "Mac guest.utm/config.plist")
+        let bundle = try write(XCTUnwrap(String(bytes: data, encoding: .utf8)), to: "Mac guest.utm/config.plist")
         _ = try write("", to: "Mac guest.utm/Data/disk.img")
         let guests = try await inventory(
             " 901 1 \(HostSnapshotProviderTests.virtualizationExecutable)",

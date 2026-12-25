@@ -204,35 +204,19 @@ extension HostProbeParsing {
     /// UTM's `config.plist` for a guest on its Apple Virtualization backend; its QEMU guests are read from their
     /// arguments. A CPU count of 0 means all performance cores.
     static func utmGuest(configuration data: Data, automaticCPUCount: Int) -> ToolGuest? {
-        struct Configuration: Decodable {
-            struct System: Decodable {
-                struct Boot: Decodable {
-                    let OperatingSystem: String
-                }
-                let CPUCount: Int
-                let MemorySize: UInt32
-                let Boot: Boot
-            }
-            struct Information: Decodable {
-                let Name: String
-            }
-            let Backend: String
-            let System: System
-            let Information: Information?
-        }
-        guard let value = try? PropertyListDecoder().decode(Configuration.self, from: data),
-              value.Backend == "Apple", value.System.MemorySize > 0 else {
+        guard let value = try? PropertyListDecoder().decode(UTMConfiguration.self, from: data),
+              value.backend == "Apple", value.system.memorySize > 0 else {
             return nil
         }
-        let cpus = value.System.CPUCount == 0 ? automaticCPUCount : value.System.CPUCount
+        let cpus = value.system.cpuCount == 0 ? automaticCPUCount : value.system.cpuCount
         guard cpus > 0 else {
             return nil
         }
         let systems: [String: GuestOS] = ["macOS": .macOS, "Linux": .linux]
-        let os = systems[value.System.Boot.OperatingSystem] ?? .other
+        let os = systems[value.system.boot.operatingSystem] ?? .other
         return ToolGuest(
-            spec: GuestSpec(os: os, cpuCount: cpus, memoryBytes: UInt64(value.System.MemorySize) << 20),
-            name: value.Information?.Name
+            spec: GuestSpec(os: os, cpuCount: cpus, memoryBytes: UInt64(value.system.memorySize) << 20),
+            name: value.information?.name
         )
     }
 
@@ -255,6 +239,47 @@ extension HostProbeParsing {
         }
         return ToolGuest(spec: first, name: nil)
     }
+}
+
+/// The keys of UTM's `config.plist` that size a guest.
+private struct UTMConfiguration: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case backend = "Backend"
+        case system = "System"
+        case information = "Information"
+    }
+
+    let backend: String
+    let system: UTMSystem
+    let information: UTMInformation?
+}
+
+private struct UTMSystem: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case cpuCount = "CPUCount"
+        case memorySize = "MemorySize"
+        case boot = "Boot"
+    }
+
+    let cpuCount: Int
+    let memorySize: UInt32
+    let boot: UTMBoot
+}
+
+private struct UTMBoot: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case operatingSystem = "OperatingSystem"
+    }
+
+    let operatingSystem: String
+}
+
+private struct UTMInformation: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case name = "Name"
+    }
+
+    let name: String
 }
 
 private extension HostProbeParsing {
