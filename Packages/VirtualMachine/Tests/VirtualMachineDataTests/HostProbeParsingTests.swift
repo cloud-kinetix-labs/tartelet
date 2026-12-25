@@ -34,7 +34,7 @@ final class HostProbeParsingTests: XCTestCase {
         XCTAssertEqual(result.tartRunProcessIDs, [9_052, 71_325])
         XCTAssertEqual(result.virtualizationProcessIDs, [9_397])
         XCTAssertEqual(result.otherGuests, [])
-        XCTAssertEqual(result.unreadableProcessIDs, [])
+        XCTAssertEqual(result.unreadable, [])
     }
 
     // QEMU guests are found by QEMU's own options, whatever the executable is called.
@@ -55,7 +55,7 @@ final class HostProbeParsingTests: XCTestCase {
             RunningGuest(vmDirectory: "process 710", spec: GuestSpec(os: .other, cpuCount: 2, memoryBytes: 4 << 30), processLineage: [710]),
             RunningGuest(vmDirectory: "process 720", spec: GuestSpec(os: .other, cpuCount: 1, memoryBytes: 2 << 30), processLineage: [720])
         ])
-        XCTAssertEqual(result.unreadableProcessIDs, [])
+        XCTAssertEqual(result.unreadable, [])
     }
 
     func testReadsEveryQEMUCPUAndMemoryForm() {
@@ -87,7 +87,7 @@ final class HostProbeParsingTests: XCTestCase {
         """
         let result = HostProbeParsing.virtualMachineProcesses(processes)
         XCTAssertEqual(result.otherGuests, [])
-        XCTAssertEqual(result.unreadableProcessIDs, [800, 801, 802, 803, 804])
+        XCTAssertEqual(result.unreadable.map(\.pid), [800, 801, 802, 803, 804])
     }
 
     func testCountsAWrappedQEMUGuestOnce() {
@@ -156,7 +156,7 @@ final class HostProbeParsingTests: XCTestCase {
         let macOS = RunningGuest(vmDirectory: "/a/vms/qa", spec: GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30))
         func count(_ tart: [RunningGuest]) -> Int? {
             HostProbeParsing.inventory(
-                tartGuests: tart, virtualizationProcesses: [], otherGuests: qemu, unreadableProcessIDs: []
+                tartGuests: tart, virtualizationProcesses: [], otherGuests: qemu, unreadable: []
             ).macOSGuestCount
         }
         XCTAssertEqual(count([]), 0, "two QEMU guests and no macOS guest leave both seats free")
@@ -170,7 +170,7 @@ final class HostProbeParsingTests: XCTestCase {
             tartGuests: [],
             virtualizationProcesses: [],
             otherGuests: [],
-            unreadableProcessIDs: [804]
+            unreadable: [HostProbeParsing.UnreadableProcess(pid: 804, tool: "QEMU")]
         )
         XCTAssertEqual(inventory, .unknown("the CPU and memory of the QEMU virtual machine in process 804 could not be read"))
     }
@@ -179,7 +179,7 @@ final class HostProbeParsingTests: XCTestCase {
         let tart = RunningGuest(vmDirectory: "/a/vms/qa-1", spec: GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30))
         let qemu = RunningGuest(vmDirectory: "process 700", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 8 << 30))
         XCTAssertEqual(
-            HostProbeParsing.inventory(tartGuests: [tart], virtualizationProcesses: [.unidentified(1)], otherGuests: [qemu], unreadableProcessIDs: []),
+            HostProbeParsing.inventory(tartGuests: [tart], virtualizationProcesses: [.unidentified(1)], otherGuests: [qemu], unreadable: []),
             .known([tart, qemu])
         )
         XCTAssertEqual(
@@ -187,7 +187,7 @@ final class HostProbeParsingTests: XCTestCase {
                 tartGuests: [tart],
                 virtualizationProcesses: [.unidentified(1), .unidentified(2)],
                 otherGuests: [qemu],
-                unreadableProcessIDs: []
+                unreadable: []
             ),
             .unknown("the virtual machine in Virtualization process 2 could not be identified")
         )
@@ -202,7 +202,7 @@ final class HostProbeParsingTests: XCTestCase {
     func testVirtualMachinesOutsideTartMakeInventoryUnknown() {
         let guest = RunningGuest(vmDirectory: "/a/vms/qa-1", spec: GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30))
         XCTAssertEqual(
-            HostProbeParsing.inventory(tartGuests: [guest], virtualizationProcesses: [.unidentified(1)], otherGuests: [], unreadableProcessIDs: []),
+            HostProbeParsing.inventory(tartGuests: [guest], virtualizationProcesses: [.unidentified(1)], otherGuests: [], unreadable: []),
             .known([guest])
         )
         XCTAssertEqual(
@@ -210,7 +210,7 @@ final class HostProbeParsingTests: XCTestCase {
                 tartGuests: [guest],
                 virtualizationProcesses: [.unidentified(1), .unidentified(2)],
                 otherGuests: [],
-                unreadableProcessIDs: []
+                unreadable: []
             ),
             .unknown("the virtual machine in Virtualization process 2 could not be identified")
         )
@@ -225,7 +225,7 @@ final class HostProbeParsingTests: XCTestCase {
             HostProbeParsing.VirtualizationProcess(pid: 67_580, directory: "/x/lume-vms/guest-1", spec: lumeSpec)
         ]
         XCTAssertEqual(
-            HostProbeParsing.inventory(tartGuests: [tart], virtualizationProcesses: processes, otherGuests: [], unreadableProcessIDs: []),
+            HostProbeParsing.inventory(tartGuests: [tart], virtualizationProcesses: processes, otherGuests: [], unreadable: []),
             .known([tart, RunningGuest(vmDirectory: "/x/lume-vms/guest-1", spec: lumeSpec, displayName: "guest-1")])
         )
     }
@@ -233,7 +233,7 @@ final class HostProbeParsingTests: XCTestCase {
     func testHoldsNamingTheGuestWhoseSizeCannotBeRead() {
         let processes = [HostProbeParsing.VirtualizationProcess(pid: 67_580, directory: "/x/lume-vms/guest-1", spec: nil)]
         XCTAssertEqual(
-            HostProbeParsing.inventory(tartGuests: [], virtualizationProcesses: processes, otherGuests: [], unreadableProcessIDs: []),
+            HostProbeParsing.inventory(tartGuests: [], virtualizationProcesses: processes, otherGuests: [], unreadable: []),
             .unknown("the CPU and memory of guest-1 (/x/lume-vms/guest-1, Virtualization process 67580) could not be read")
         )
     }

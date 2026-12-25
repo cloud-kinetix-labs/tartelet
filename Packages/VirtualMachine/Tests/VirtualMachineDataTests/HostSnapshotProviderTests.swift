@@ -269,7 +269,7 @@ final class HostSnapshotProviderTests: XCTestCase {
     }
 }
 
-private extension HostSnapshotProviderTests {
+extension HostSnapshotProviderTests {
     static let virtualizationExecutable = "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/"
         + "com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine"
 
@@ -314,7 +314,7 @@ private enum FakeShellError: Error {
     case unexpected(String)
 }
 
-private struct ScriptedShell: Shell {
+struct ScriptedShell: Shell {
     let respond: (String, [String]) async throws -> String
 
     func runExecutable(atPath executablePath: String, withArguments arguments: [String], environment: [String: String]) async throws -> String {
