@@ -451,6 +451,7 @@ enum HostProbeParsing {
         var qemuProcesses: [QEMUProcess] = []
         var parents: [Int32: Int32] = [:]
         var tools: [(parent: Int32, process: ToolProcess)] = []
+        let named = programs(namedIn: processList)
         for line in processList.split(separator: "\n") {
             let fields = line.split(separator: " ", maxSplits: 2)
             guard fields.count == 3, let pid = Int32(fields[0]), let parent = Int32(fields[1]) else {
@@ -462,9 +463,9 @@ enum HostProbeParsing {
                 result.virtualizationProcessIDs.append(pid)
             } else if arguments.count > 1, arguments[0].hasSuffix("/tart"), arguments[1] == "run" {
                 result.tartRunProcessIDs.append(pid)
-            } else if let rest = self.arguments(of: fields[2].drop { $0 == " " }, program: "vfkit") {
+            } else if named.contains("vfkit"), let rest = self.arguments(of: fields[2].drop { $0 == " " }, program: "vfkit") {
                 result.vfkitArguments.append(String(rest))
-            } else if let process = toolProcess(pid: pid, command: fields[2].drop { $0 == " " }) {
+            } else if !named.isEmpty, let process = toolProcess(pid: pid, command: fields[2].drop { $0 == " " }, among: named) {
                 tools.append((parent, process))
             } else if isQEMU(arguments) {
                 qemuProcesses.append(QEMUProcess(pid: pid, parent: parent, spec: qemuGuestSpec(arguments), name: qemuDisplayName(arguments)))

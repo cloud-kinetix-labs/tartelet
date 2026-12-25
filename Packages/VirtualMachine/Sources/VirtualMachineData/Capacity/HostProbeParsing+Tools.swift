@@ -69,7 +69,8 @@ extension HostProbeParsing {
             return nil
         }
         var start = command.startIndex
-        while let found = command.range(of: "/" + program, range: start ..< command.endIndex) {
+        // Literal: a search by character costs tens of milliseconds over a whole process list.
+        while let found = command.range(of: "/" + program, options: .literal, range: start ..< command.endIndex) {
             let rest = command[found.upperBound...]
             let before = command[..<found.lowerBound]
             if rest.isEmpty || rest.first == " ", !before.contains(" -"), !before.contains(" /") {
@@ -80,9 +81,16 @@ extension HostProbeParsing {
         return nil
     }
 
-    static func toolProcess(pid: Int32, command: Substring) -> ToolProcess? {
+    /// The programs named anywhere in the list: a Mac runs few of these tools, so most lines need no search at all.
+    static func programs(namedIn processList: String) -> Set<String> {
+        let all = Tool.allCases.flatMap(\.programs) + ["vfkit"]
+        // `strstr`, not a `String` search, which costs milliseconds per name over a whole process list.
+        return Set(all.filter { program in processList.withCString { strstr($0, program) != nil } })
+    }
+
+    static func toolProcess(pid: Int32, command: Substring, among named: Set<String>) -> ToolProcess? {
         for tool in Tool.allCases {
-            for program in tool.programs {
+            for program in tool.programs where named.contains(program) {
                 if let rest = arguments(of: command, program: program), tool.runsGuest(rest) {
                     return ToolProcess(pid: pid, tool: tool, arguments: String(rest))
                 }
