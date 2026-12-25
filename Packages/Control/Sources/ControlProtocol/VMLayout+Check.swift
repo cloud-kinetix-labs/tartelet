@@ -64,6 +64,8 @@ public extension VMLayout {
         public var problems: [Problem]
         public var macOS: Seats
         public var host: HostNeeds?
+        /// Why the running guests could not be read; a guest of another tool may then be missing from `places` and `macOS`.
+        public var guestsUnknownReason: String?
     }
 
     struct Row: Encodable, Equatable, Sendable {
@@ -93,11 +95,13 @@ public extension VMLayout {
         public var macOS: Seats
         public var notes: [String]
         public var host: HostNeeds?
+        public var guestsUnknownReason: String?
     }
 
     /// This Mac's machines against the convention. A runner clone is a per-job copy and is never judged.
     static func check(
-        _ everything: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil, staleReferences: [StaleReference] = []
+        _ everything: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil, staleReferences: [StaleReference] = [],
+        guestsUnknownReason: String? = nil
     ) -> Report {
         let (machines, dropped) = distinct(everything)
         let judged = machines.filter { $0.use != .runnerClone }.sorted { $0.name < $1.name }
@@ -142,17 +146,20 @@ public extension VMLayout {
             staleReferences: staleReferences, convention: pattern,
             follows: nonConforming.isEmpty && missing.isEmpty && !seats.overLimit && problems.isEmpty,
             places: places, conforming: conforming, nonConforming: nonConforming, missing: missing, problems: problems,
-            macOS: seats, host: needs
+            macOS: seats, host: needs, guestsUnknownReason: guestsUnknownReason
         )
     }
 
     /// The rows and new VMs that would reach the minimal layout. It describes steps and changes nothing. A machine keeps its
     /// own name: a row takes the conventional name and points at the machine with `--guest-name`.
     static func plan(
-        _ everything: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil, staleReferences: [StaleReference] = []
+        _ everything: [Machine], host: HostPlace? = nil, needs: HostNeeds? = nil, staleReferences: [StaleReference] = [],
+        guestsUnknownReason: String? = nil
     ) -> Plan {
         let (machines, dropped) = distinct(everything)
-        let report = check(everything, host: host, needs: needs, staleReferences: staleReferences)
+        let report = check(
+            everything, host: host, needs: needs, staleReferences: staleReferences, guestsUnknownReason: guestsUnknownReason
+        )
         var rows: [Row] = []
         for entry in report.nonConforming {
             if let suggestion = entry.suggestion, let role = entry.role, let machine = machines.first(where: { $0.name == entry.name }) {
@@ -190,7 +197,8 @@ public extension VMLayout {
         return Plan(
             staleReferences: staleReferences, dryRun: true,
             nothingToDo: rows.isEmpty && creations.isEmpty && notes.isEmpty && report.problems.isEmpty,
-            places: report.places, rows: rows, create: creations, problems: report.problems, macOS: seats, notes: notes, host: needs
+            places: report.places, rows: rows, create: creations, problems: report.problems, macOS: seats, notes: notes, host: needs,
+            guestsUnknownReason: guestsUnknownReason
         )
     }
 }

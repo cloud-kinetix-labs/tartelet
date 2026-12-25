@@ -80,7 +80,7 @@ extension VMLayout {
     }
 
     /// Whether the machine takes one of the two macOS seats. A qa VM is stopped when idle, so it holds one only while it runs.
-    static func holdsSeat(_ machine: Machine) -> Bool {
+    public static func holdsSeat(_ machine: Machine) -> Bool {
         guard machine.guest == .darwin else {
             return false
         }

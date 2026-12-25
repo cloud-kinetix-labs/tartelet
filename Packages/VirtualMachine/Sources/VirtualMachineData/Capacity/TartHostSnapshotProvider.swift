@@ -25,7 +25,9 @@ enum HostSnapshotError: LocalizedError, Equatable {
 
 /// Reads host capacity fresh for every start. Guests in other Tart homes are found through
 /// the config file each `tart run` process holds open; other Apple Virtualization guests (Lume)
-/// through the folder their Virtualization process holds open. A guest whose size cannot be read
+/// through the folder their Virtualization process holds open; guests of other hypervisors through
+/// the process that runs them. Only the process list, open files and the guests' own files are read:
+/// no tool's command line or service is asked. A guest whose size cannot be read
 /// makes the inventory unknown rather than being counted as zero. Every read is bounded, so a
 /// command stuck behind a macOS prompt is reported by name instead of waited on.
 public struct TartHostSnapshotProvider: HostSnapshotProvider, @unchecked Sendable {
@@ -34,19 +36,23 @@ public struct TartHostSnapshotProvider: HostSnapshotProvider, @unchecked Sendabl
     private let startupVolumePath: String
     private let tartPath: String?
     private let readTimeout: Duration
+    private let userHomePath: String
+    var executableOfProcess: @Sendable (Int32) -> HostProbeParsing.Executable = { HostProbeParsing.executable(of: $0) }
 
     public init(
         homeProvider: TartHomeProvider,
         shell: Shell,
         startupVolumePath: String = "/System/Volumes/VM",
         tartPath: String? = nil,
-        readTimeout: Duration = .seconds(20)
+        readTimeout: Duration = .seconds(20),
+        userHomePath: String = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
     ) {
         self.homeProvider = homeProvider
         self.shell = shell
         self.startupVolumePath = startupVolumePath
         self.tartPath = tartPath
         self.readTimeout = readTimeout
+        self.userHomePath = userHomePath
     }
 
     public func snapshot(template templateName: String) async throws -> StartSnapshot {
@@ -120,7 +126,7 @@ private extension TartHostSnapshotProvider {
         } catch {
             return .unknown(reason(error, otherwise: "the process list could not be read"))
         }
-        let processes = HostProbeParsing.virtualMachineProcesses(processList)
+        let processes = HostProbeParsing.virtualMachineProcesses(processList, executable: executableOfProcess)
         let guests: [RunningGuest]
         do {
             guests = try await concurrently(processes.tartRunProcessIDs) { try await self.tartGuest(processID: $0) }
@@ -132,17 +138,120 @@ private extension TartHostSnapshotProvider {
         // so equal counts do not mean Tart accounts for them all.
         do {
             virtualizationProcesses = try await concurrently(processes.virtualizationProcessIDs) { pid in
-                try await self.identified(HostProbeParsing.VirtualizationProcess(pid: pid, directory: nil, spec: nil))
+                try await self.identified(
+                    HostProbeParsing.VirtualizationProcess(pid: pid, directory: nil, spec: nil),
+                    vfkitArguments: processes.vfkitArguments
+                )
             }
         } catch {
             return .unknown(reason(error, otherwise: "the Virtualization processes could not be read"))
         }
+        var otherGuests = processes.otherGuests
+        var unreadable = processes.unreadable
+        do {
+            let found = try await concurrently(processes.toolProcesses) { try await self.toolGuest($0) }
+            for (process, guest) in zip(processes.toolProcesses, found) {
+                if let guest {
+                    otherGuests.append(guest)
+                } else {
+                    unreadable.append(HostProbeParsing.UnreadableProcess(pid: process.pid, tool: process.tool.rawValue))
+                }
+            }
+        } catch {
+            return .unknown(reason(error, otherwise: "the virtual machine processes could not be read"))
+        }
         return HostProbeParsing.inventory(
             tartGuests: guests,
             virtualizationProcesses: virtualizationProcesses,
-            otherGuests: processes.otherGuests,
-            unreadableProcessIDs: processes.unreadableProcessIDs
+            otherGuests: otherGuests,
+            unreadable: unreadable
         )
+    }
+
+    /// The guest a tool's process runs, sized from that tool's own files or arguments; nil when it cannot be read.
+    func toolGuest(_ process: HostProbeParsing.ToolProcess) async throws -> RunningGuest? {
+        let guest: HostProbeParsing.ToolGuest?
+        var directory = "process \(process.pid)"
+        switch process.tool {
+        case .parallels:
+            var found: HostProbeParsing.ToolGuest?
+            for bundle in HostProbeParsing.values(of: "--log-dir", in: process.arguments) {
+                directory = bundle
+                let config = (bundle as NSString).appendingPathComponent("config.pvs")
+                found = try await settings(at: config).flatMap { HostProbeParsing.parallelsGuest(config: $0) }
+                if found != nil {
+                    break
+                }
+            }
+            guest = found
+        case .vmwareFusion:
+            guard let path = HostProbeParsing.virtualMachineConfigurationPath(inVMwareArguments: process.arguments) else {
+                return nil
+            }
+            directory = (path as NSString).deletingLastPathComponent
+            guest = try await settings(at: path)
+                .flatMap { String(data: $0, encoding: .utf8) }
+                .flatMap { HostProbeParsing.vmwareGuest(configuration: $0) }
+        case .virtualBox:
+            guard let file = try await virtualBoxSettingsPath(processID: process.pid) else {
+                return nil
+            }
+            directory = (file as NSString).deletingLastPathComponent
+            guest = try await settings(at: file).flatMap { HostProbeParsing.virtualBoxGuest(settings: $0) }
+        case .krunkit:
+            guest = HostProbeParsing.launchOptionsSize(process.arguments).map { size in
+                // krunkit boots whatever its disk holds, so the system is not told. It cannot be macOS.
+                HostProbeParsing.ToolGuest(spec: GuestSpec(os: .other, cpuCount: size.cpus, memoryBytes: size.memoryBytes))
+            }
+        case .orbStack:
+            let path = (userHomePath as NSString).appendingPathComponent(".orbstack/vmconfig.json")
+            guest = try await settings(at: path).flatMap { HostProbeParsing.orbStackGuest(configuration: $0) }
+        case .dockerVMM:
+            // Its limits are in another app's container, which macOS guards with a prompt.
+            guest = nil
+        }
+        return guest.map { read in
+            RunningGuest(vmDirectory: directory, spec: read.spec, displayName: read.name, processLineage: process.processLineage)
+        }
+    }
+
+    /// The `.vbox` file beside the log a VirtualBox guest's process writes.
+    func virtualBoxSettingsPath(processID pid: Int32) async throws -> String? {
+        let openFiles: String
+        do {
+            openFiles = try await run("lsof for VirtualBox process \(pid)", "/usr/sbin/lsof", ["-a", "-p", "\(pid)", "-Fn"])
+        } catch let timedOut as HostReadTimedOut {
+            throw timedOut
+        } catch {
+            return nil
+        }
+        let suffix = "/Logs/VBox.log"
+        guard let log = openFiles.split(separator: "\n").first(where: { $0.hasPrefix("n/") && $0.hasSuffix(suffix) }) else {
+            return nil
+        }
+        let folder = String(log.dropFirst().dropLast(suffix.count))
+        guard !HostProbeParsing.mayPrompt(reading: folder + "/", home: userHomePath) else {
+            return nil
+        }
+        return try await fileRead("Reading \(folder)") {
+            (try? FileManager.default.contentsOfDirectory(atPath: folder))?
+                .first { $0.hasSuffix(".vbox") }
+                .map { (folder as NSString).appendingPathComponent($0) }
+        }
+    }
+
+    /// A tool's own settings file, unread when reading it could raise a privacy prompt: the guest is then not sized.
+    func settings(at path: String) async throws -> Data? {
+        guard !HostProbeParsing.mayPrompt(reading: path, home: userHomePath) else {
+            return nil
+        }
+        return try await contents(of: path)
+    }
+
+    func contents(of path: String) async throws -> Data? {
+        try await fileRead("Reading \(path)") {
+            FileManager.default.contents(atPath: path)
+        }
     }
 
     /// Runs one read per item together, so reads that are slow but finish add up to one read's time rather than their sum,
@@ -186,10 +295,13 @@ private extension TartHostSnapshotProvider {
         }
     }
 
-    /// Ties a Virtualization process to the folder of the disk it holds and reads the size from the file beside that
-    /// disk that describes the guest: `config.json` (Tart and Lume), `lima.yaml` or a launch description. A process or
-    /// description that cannot be read keeps a nil field.
-    func identified(_ unidentified: HostProbeParsing.VirtualizationProcess) async throws -> HostProbeParsing.VirtualizationProcess {
+    /// Ties a Virtualization process to the folder of the disk it holds and reads the size from what describes that
+    /// guest: the arguments of a vfkit that names the disk, or a file beside it (`config.json` from Tart and Lume,
+    /// `lima.yaml`, a launch description, Parallels' `config.pvs`, UTM's `config.plist`). A process or description that
+    /// cannot be read keeps a nil field.
+    func identified(
+        _ unidentified: HostProbeParsing.VirtualizationProcess, vfkitArguments: [String]
+    ) async throws -> HostProbeParsing.VirtualizationProcess {
         var process = unidentified
         let openFiles: String?
         do {
@@ -206,23 +318,40 @@ private extension TartHostSnapshotProvider {
         let directories = openFiles.map { HostProbeParsing.virtualizationDirectories(fromLsof: $0) } ?? []
         process.directory = directories.first
         for directory in directories {
-            if let spec = try await describedGuest(inDirectory: directory) {
+            var guest = HostProbeParsing.vfkitGuest(forDiskIn: directory, arguments: vfkitArguments)
+            if guest == nil {
+                guest = try await describedGuest(inDirectory: directory)
+            }
+            if let guest {
                 process.directory = directory
-                process.spec = spec
+                process.spec = guest.spec
+                process.name = guest.name
                 break
             }
         }
         return process
     }
 
-    func describedGuest(inDirectory directory: String) async throws -> GuestSpec? {
-        for (file, read) in HostProbeParsing.guestDescriptions {
+    func describedGuest(inDirectory directory: String) async throws -> HostProbeParsing.ToolGuest? {
+        // UTM and Docker keep their guests in their own containers, where a read can raise a privacy prompt.
+        guard !HostProbeParsing.isInAppContainer(directory + "/") else {
+            return nil
+        }
+        var performanceCores = 0
+        if HostProbeParsing.isUTMDiskFolder(directory) {
+            performanceCores = Int((try? sysctlValue("hw.perflevel0.physicalcpu") as Int32) ?? 0)
+        }
+        for (file, read) in HostProbeParsing.guestDescriptions(inDirectory: directory, automaticCPUCount: performanceCores) {
             let path = (directory as NSString).appendingPathComponent(file)
-            let data = try await fileRead("Reading \(path)") {
-                FileManager.default.contents(atPath: path)
-            }
-            if let spec = data.flatMap(read) {
-                return spec
+            // Only the files of tools read before this one existed are read wherever they are.
+            let data = ["config.pvs", "../config.plist"].contains(file) ? try await settings(at: path) : try await contents(of: path)
+            if var guest = data.flatMap(read) {
+                // UTM's disk folder is always `Data`, so its bundle stands in for a name that cannot be shown.
+                if guest.name == nil, HostProbeParsing.isUTMDiskFolder(directory) {
+                    let bundle = (directory as NSString).deletingLastPathComponent as NSString
+                    guest.name = HostProbeParsing.plainName((bundle.lastPathComponent as NSString).deletingPathExtension)
+                }
+                return guest
             }
         }
         return nil
@@ -332,11 +461,17 @@ enum HostProbeParsing {
         /// QEMU guests, read from the CPU and memory options they were started with.
         var otherGuests: [RunningGuest] = []
         /// QEMU processes whose CPU or memory could not be read with confidence.
-        var unreadableProcessIDs: [Int32] = []
+        var unreadable: [UnreadableProcess] = []
+        /// Guests of other hypervisors, which the provider sizes from their tools' files.
+        var toolProcesses: [ToolProcess] = []
+        /// vfkit's arguments, which size the Virtualization process that holds its disk.
+        var vfkitArguments: [String] = []
     }
 
     /// Reads `ps -axo pid=,ppid=,args=`. Arguments are only parsed here, never logged or returned.
-    static func virtualMachineProcesses(_ processList: String) -> VirtualMachineProcesses {
+    static func virtualMachineProcesses(
+        _ processList: String, executable: (Int32) -> Executable = { _ in .unknown }
+    ) -> VirtualMachineProcesses {
         var result = VirtualMachineProcesses()
         struct QEMUProcess {
             let pid: Int32
@@ -346,6 +481,8 @@ enum HostProbeParsing {
         }
         var qemuProcesses: [QEMUProcess] = []
         var parents: [Int32: Int32] = [:]
+        var tools: [(parent: Int32, process: ToolProcess)] = []
+        let named = programs(namedIn: processList)
         for line in processList.split(separator: "\n") {
             let fields = line.split(separator: " ", maxSplits: 2)
             guard fields.count == 3, let pid = Int32(fields[0]), let parent = Int32(fields[1]) else {
@@ -357,6 +494,12 @@ enum HostProbeParsing {
                 result.virtualizationProcessIDs.append(pid)
             } else if arguments.count > 1, arguments[0].hasSuffix("/tart"), arguments[1] == "run" {
                 result.tartRunProcessIDs.append(pid)
+            } else if named.contains("vfkit"), fields[2].contains("vfkit"),
+                      let rest = self.arguments(of: fields[2].drop { $0 == " " }, program: "vfkit", executable: executable(pid)) {
+                result.vfkitArguments.append(String(rest))
+            } else if !named.isEmpty,
+                      let process = toolProcess(pid: pid, command: fields[2].drop { $0 == " " }, among: named, executable: executable) {
+                tools.append((parent, process))
             } else if isQEMU(arguments) {
                 qemuProcesses.append(QEMUProcess(pid: pid, parent: parent, spec: qemuGuestSpec(arguments), name: qemuDisplayName(arguments)))
             }
@@ -370,8 +513,14 @@ enum HostProbeParsing {
                     processLineage: [process.pid] + ancestors(of: process.pid, parents: parents)
                 ))
             } else {
-                result.unreadableProcessIDs.append(process.pid)
+                result.unreadable.append(UnreadableProcess(pid: process.pid, tool: "QEMU"))
             }
+        }
+        // As with QEMU, a program that stays the parent of its own copy runs one guest.
+        for (_, process) in tools where !tools.contains(where: { $0.parent == process.pid && $0.process.tool == process.tool }) {
+            var process = process
+            process.processLineage = [process.pid] + ancestors(of: process.pid, parents: parents)
+            result.toolProcesses.append(process)
         }
         return result
     }

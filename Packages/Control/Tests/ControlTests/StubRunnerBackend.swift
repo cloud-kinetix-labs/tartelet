@@ -101,6 +101,9 @@ final class ControlTestHost: HostSnapshotProvider, @unchecked Sendable {
         set { lock.withLock { storedDelay = newValue } }
     }
 
+    /// The guests the host reports as running.
+    var guests: GuestInventory = .known([])
+
     var memoryPressure: MemoryPressure {
         get { lock.withLock { storedPressure } }
         set { lock.withLock { storedPressure = newValue } }
@@ -116,7 +119,7 @@ final class ControlTestHost: HostSnapshotProvider, @unchecked Sendable {
         }
         let roomy = StorageLocation(volume: "disk9s1", container: "disk9", containerFreeBytes: 4_000 * gib, volumeAvailableBytes: 4_000 * gib)
         return HostSnapshot(
-            physicalCPUCount: 18, physicalMemoryBytes: 36 * gib, memoryPressure: memoryPressure, guests: .known([]),
+            physicalCPUCount: 18, physicalMemoryBytes: 36 * gib, memoryPressure: memoryPressure, guests: guests,
             storage: [.virtualMachines: roomy, .cache: roomy, .startup: roomy], managedVirtualMachinesDirectory: "/example/vms", swapUsedBytes: gib
         )
     }

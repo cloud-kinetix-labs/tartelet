@@ -3,11 +3,18 @@ import VirtualMachineDomain
 
 /// Apple Virtualization guests outside Tart, such as Lume's, sized from the folder their process holds open.
 extension HostProbeParsing {
+    struct UnreadableProcess: Equatable {
+        var pid: Int32
+        var tool: String
+    }
+
     /// One Apple Virtualization process, tied to the folder of the disk it holds and the size read from that folder.
     struct VirtualizationProcess: Equatable {
         var pid: Int32
         var directory: String?
         var spec: GuestSpec?
+        /// The name its tool's description gives; the folder's name stands in without one.
+        var name: String?
     }
 
     /// Reads a guest's size from its `config.json`. Tart and Lume both write `cpuCount`, `memorySize` in bytes and `os`.
@@ -66,6 +73,8 @@ extension HostProbeParsing {
 
     /// Reads a Lima instance's size from its `lima.yaml`: `cpus: 4` and `memory: 6144MiB` at the top level.
     static func guestSpec(fromLimaConfig text: String) -> GuestSpec? {
+        // Lima's guest is Linux unless `os` says otherwise.
+        var os = GuestOS.linux
         var cpus: Int?
         var memory: UInt64?
         for line in text.split(separator: "\n") where !line.hasPrefix(" ") && !line.hasPrefix("#") {
@@ -79,6 +88,8 @@ extension HostProbeParsing {
                 cpus = Int(pair[1])
             case "memory":
                 memory = limaBytes(pair[1])
+            case "os":
+                os = limaSystem(pair[1])
             default:
                 break
             }
@@ -86,7 +97,21 @@ extension HostProbeParsing {
         guard let cpus, cpus > 0, let memory, memory > 0 else {
             return nil
         }
-        return GuestSpec(os: .linux, cpuCount: cpus, memoryBytes: memory)
+        return GuestSpec(os: os, cpuCount: cpus, memoryBytes: memory)
+    }
+
+    /// The system an `os:` value names. Any value it does not know reads as Linux, so that this line never leaves a
+    /// guest unsized: Lima does not start a guest whose `os` it refuses.
+    private static func limaSystem(_ value: String) -> GuestOS {
+        // The value arrives without its outer quotes and spaces; a comment starts at a `#` that begins it or follows a space
+        // or a closing quote. YAML tags and anchors may stand before the name.
+        let name = value.replacingOccurrences(of: #"(^|[\s"'])#.*"#, with: "", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace)
+            .drop { $0.hasPrefix("!") || $0.hasPrefix("&") }
+            .joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        let systems: [String: GuestOS] = ["darwin": .macOS, "freebsd": .other, "windows": .other]
+        return systems[name.lowercased()] ?? .linux
     }
 
     /// Reads the size from a launch description with `cpus` and `memory_mib`, kept beside the disk by some launchers.
@@ -102,12 +127,34 @@ extension HostProbeParsing {
         return GuestSpec(os: .other, cpuCount: description.cpus, memoryBytes: description.memory_mib << 20)
     }
 
-    /// The files beside a guest's disk that describe it, in the order they are tried.
-    static let guestDescriptions: [(file: String, read: @Sendable (Data) -> GuestSpec?)] = [
-        ("config.json", { guestSpec(fromVirtualMachineConfig: $0) }),
-        ("lima.yaml", { String(data: $0, encoding: .utf8).flatMap { guestSpec(fromLimaConfig: $0) } }),
-        ("vm.json", { guestSpec(fromLaunchDescription: $0) })
-    ]
+    /// UTM keeps an Apple guest's disks in `Name.utm/Data` and describes it one folder up.
+    static func isUTMDiskFolder(_ directory: String) -> Bool {
+        let path = directory as NSString
+        return path.lastPathComponent == "Data" && (path.deletingLastPathComponent as NSString).pathExtension == "utm"
+    }
+
+    /// The files that describe the guest whose disk is in `directory`, in the order they are tried.
+    static func guestDescriptions(
+        inDirectory directory: String, automaticCPUCount: Int
+    ) -> [(file: String, read: (Data) -> ToolGuest?)] {
+        func unnamed(_ spec: GuestSpec?) -> ToolGuest? {
+            spec.map { ToolGuest(spec: $0) }
+        }
+        let isMacOSBundle = (directory as NSString).pathExtension == "macvm"
+        var files: [(file: String, read: (Data) -> ToolGuest?)] = [
+            ("config.json", { unnamed(guestSpec(fromVirtualMachineConfig: $0)) }),
+            ("lima.yaml", { unnamed(String(data: $0, encoding: .utf8).flatMap { guestSpec(fromLimaConfig: $0) }) }),
+            ("vm.json", { unnamed(guestSpec(fromLaunchDescription: $0)) }),
+            // Parallels runs only macOS guests on Apple Virtualization, so one whose type says nothing is left unread.
+            ("config.pvs", { data in
+                parallelsGuest(config: data, isMacOSBundle: isMacOSBundle).flatMap { $0.spec.os == .macOS ? $0 : nil }
+            })
+        ]
+        if isUTMDiskFolder(directory) {
+            files.append(("../config.plist", { utmGuest(configuration: $0, automaticCPUCount: automaticCPUCount) }))
+        }
+        return files
+    }
 
     private static func limaBytes(_ text: String) -> UInt64? {
         let units: [(suffix: String, bytes: UInt64)] = [
@@ -125,9 +172,10 @@ extension HostProbeParsing {
         tartGuests: [RunningGuest],
         virtualizationProcesses: [VirtualizationProcess],
         otherGuests: [RunningGuest],
-        unreadableProcessIDs: [Int32]
+        unreadable: [UnreadableProcess]
     ) -> GuestInventory {
-        // QEMU does not use Virtualization.framework, so only Tart and other Apple Virtualization guests account for its processes.
+        // Other hypervisors do not use Virtualization.framework, so only Tart and other Apple Virtualization guests account
+        // for its processes.
         let tartDirectories = Set(tartGuests.map(\.vmDirectory))
         var unmatchedTartGuests = tartGuests.count
         var unidentified: [Int32] = []
@@ -141,7 +189,7 @@ extension HostProbeParsing {
                 unmatchedTartGuests -= 1
                 continue
             }
-            let name = (directory as NSString).lastPathComponent
+            let name = process.name ?? (directory as NSString).lastPathComponent
             guard let spec = process.spec else {
                 return .unknown("the CPU and memory of \(name) (\(directory), Virtualization process \(process.pid)) could not be read")
             }
@@ -151,8 +199,12 @@ extension HostProbeParsing {
         if unidentified.count > max(unmatchedTartGuests, 0) {
             return .unknown("the virtual machine in Virtualization process \(unidentified[max(unmatchedTartGuests, 0)]) could not be identified")
         }
-        if let pid = unreadableProcessIDs.first {
-            return .unknown("the CPU and memory of the QEMU virtual machine in process \(pid) could not be read")
+        if let process = unreadable.first {
+            var reason = "the CPU and memory of the \(process.tool) virtual machine in process \(process.pid) could not be read"
+            if process.tool == Tool.orbStack.rawValue {
+                reason += "; set both limits in OrbStack's settings"
+            }
+            return .unknown(reason)
         }
         return .known(tartGuests + appleGuests + otherGuests)
     }

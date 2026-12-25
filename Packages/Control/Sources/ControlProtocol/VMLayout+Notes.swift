@@ -46,10 +46,14 @@ extension VMLayout {
                     + "name says nothing about a role. Add a row with `--guest-name` for it (and `--os` for a launcher VM) if it should follow the convention."
             )
         }
+        if let reason = report.guestsUnknownReason {
+            notes.append("The running guests could not all be read (\(reason)), so a guest of another tool may be missing.")
+        }
         let foreign = report.places.filter { $0.status == "unmanaged" }.map(\.name)
         if !foreign.isEmpty {
             notes.append(
-                "\(foreign.joined(separator: ", ")) \(foreign.count == 1 ? "is" : "are") in a Tart library Tartelet does not manage. "
+                "\(foreign.joined(separator: ", ")) \(foreign.count == 1 ? "is" : "are") not managed by Tartelet: "
+                    + "\(foreign.count == 1 ? "it belongs" : "they belong") to another Tart library or another tool. "
                     + "\(foreign.count == 1 ? "It is" : "They are") counted for macOS seats and memory while running, "
                     + "and never named, planned or sized as a role."
             )

@@ -58,11 +58,16 @@ extension HostProbeParsing {
             .joined(separator: " ").split(separator: ",", omittingEmptySubsequences: false)
         let value = parts.first { $0.hasPrefix("guest=") }.map { $0.dropFirst("guest=".count) }
             ?? parts.first.flatMap { $0.contains("=") ? nil : $0 }
-        guard let name = value, (1 ... 40).contains(name.count),
+        return value.flatMap { plainName(String($0)) }
+    }
+
+    /// A short plain name, the only kind read from a guest's arguments or settings that is ever shown.
+    static func plainName(_ name: String) -> String? {
+        guard (1 ... 40).contains(name.count),
               name.allSatisfy({ ($0.isLetter || $0.isNumber || " ._-".contains($0)) && $0.isASCII }) else {
             return nil
         }
-        return String(name)
+        return name
     }
 
     /// The most CPUs the guest can use: `maxcpus` or the topology when they exceed the CPUs online at boot.

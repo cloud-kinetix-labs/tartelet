@@ -142,11 +142,11 @@ It reads the machines `images list` reads, adds nothing to the manual VM list, a
 ```
 
 - `follows` is true only when every machine has or keeps a conforming name, a dev VM and a ci template exist, no run VM has a problem, and the macOS count is within the limit.
-- `places` lists the host first, then every VM, each with `where` and a `status`: `conforming`, `row` (wants a row), `kept` (a pool template named by a saved setting), `image`, `unmanaged` or `unnamed`.
+- `places` lists the host first, then every VM, each with `where` and a `status`: `conforming`, `row` (wants a row), `kept` (a pool template named by a saved setting), `image`, `unmanaged` or `unnamed`. A guest another tool runs is listed while it runs, as `unmanaged`; see [Which running virtual machines Tartelet counts](running-guests.md).
 - `nonConforming[].suggestion` is the conventional name for a row that points at that machine. A launcher VM nobody declared the OS of is taken for Linux, and a machine nothing uses whose name says nothing gets none.
 - `missing` lists `dev` when no VM plays that role and `ci` when no template does. `run`, `qa` and `agt` are never missing.
 - `problems` lists a `run-` VM that is not protected (`fix`: `tartelet vm protect NAME on`) or holds a slot role (`tartelet slots role remove NAME`), and a pool template of the wrong system.
-- `macOS.holders` are the macOS VMs the layout expects to run: each dev, agt and run VM, each ci template, a qa VM while it runs, any other macOS VM in use, and a guest in a library Tartelet does not manage while it runs. A base image or golden image holds none. Linux guests are not counted. `overLimit` is true when they outnumber the limit of two. The count is by VM, not by the pool's saved runner count; `tartelet capacity` judges that.
+- `macOS.holders` are the macOS VMs the layout expects to run: each dev, agt and run VM, each ci template, a qa VM while it runs, any other macOS VM in use, a guest in a library Tartelet does not manage while it runs, and a macOS guest of another tool while it runs. When the running guests cannot all be read, `guestsUnknownReason` says why and a guest may be missing. A base image or golden image holds none. Linux guests are not counted. `overLimit` is true when they outnumber the limit of two. The count is by VM, not by the pool's saved runner count; `tartelet capacity` judges that.
 
 ### `layout plan --dry-run`
 

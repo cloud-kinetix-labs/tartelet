@@ -102,6 +102,7 @@ extension ControlSchemas {
             "missing": .array(.string(enum: ["dev", "ci"]), description: "Roles with no VM playing them: dev, and a ci template. run and qa are never missing."),
             "problems": .array(layoutProblem),
             "macOS": layoutSeats,
+            "guestsUnknownReason": .string(),
             "host": layoutHostNeeds
         ],
         required: ["staleReferences", "convention", "follows", "places", "conforming", "nonConforming", "missing", "problems", "macOS"]
@@ -129,6 +130,7 @@ extension ControlSchemas {
             )),
             "problems": .array(layoutProblem),
             "macOS": layoutSeats,
+            "guestsUnknownReason": .string(),
             "notes": .array(.string()),
             "host": layoutHostNeeds
         ],
