@@ -316,17 +316,6 @@ final class HostProbeParsingTests: XCTestCase {
         print("LIVE decision:", CapacityPolicy().evaluate(snapshot.host, committed: [], proposed: [snapshot.template]))
         print("LIVE host without a template:", try await provider.hostSnapshot())
     }
-}
-
-struct FixedHome: TartHomeProvider {
-    let url: URL
-    var homeFolderURL: URL? { url }
-}
-
-extension HostProbeParsing.VirtualizationProcess {
-    static func unidentified(_ pid: Int32) -> Self {
-        Self(pid: pid, directory: nil, spec: nil)
-    }
 
     func testDiskImageFoldersComeFromLargeFilesOnNumberedDescriptorsOnly() {
         let gib: UInt64 = 1 << 30
@@ -378,5 +367,16 @@ extension HostProbeParsing.VirtualizationProcess {
         for bad in [#"{"cpus":2}"#, #"{"memory_mib":2048}"#, #"{"cpus":0,"memory_mib":2048}"#, "not json"] {
             XCTAssertNil(HostProbeParsing.guestSpec(fromLaunchDescription: Data(bad.utf8)), bad)
         }
+    }
+}
+
+struct FixedHome: TartHomeProvider {
+    let url: URL
+    var homeFolderURL: URL? { url }
+}
+
+extension HostProbeParsing.VirtualizationProcess {
+    static func unidentified(_ pid: Int32) -> Self {
+        Self(pid: pid, directory: nil, spec: nil)
     }
 }
