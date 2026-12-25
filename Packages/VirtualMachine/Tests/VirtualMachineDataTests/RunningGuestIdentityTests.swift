@@ -47,10 +47,30 @@ final class RunningGuestIdentityTests: RunningGuestTestCase {
             let guests = try await virtualization(disk: folder + "/disk.img")
             XCTAssertEqual(specs(guests), [GuestSpec(os: os, cpuCount: 4, memoryBytes: 8 << 30)], line)
         }
-        // Lima refuses these, so there is nothing to read them as.
-        for (index, line) in ["os: SomethingNew", "os: Darwin#14"].enumerated() {
-            let folder = try write("\(line)\ncpus: 4\nmemory: 8GiB\n", to: "lima-refused-\(index)/lima.yaml")
-            assertUnknown(try await virtualization(disk: folder + "/disk.img"), line)
+    }
+
+    func testALimaSystemLineAloneNeverLeavesTheSizeUnknown() async throws {
+        let lines = [
+            "os: !!str Linux", "os: &a Linux", "os: SomethingNew", "os: !!str SomethingNew", "os: Darwin#14",
+            "os: Not Darwin", "os: [Darwin]", "os: !!str", "os: &a", "os: *a"
+        ]
+        for (index, line) in lines.enumerated() {
+            let folder = try write("\(line)\ncpus: 4\nmemory: 8GiB\n", to: "lima-unknown-\(index)/lima.yaml")
+            let guests = try await virtualization(disk: folder + "/disk.img")
+            XCTAssertEqual(specs(guests), [GuestSpec(os: .linux, cpuCount: 4, memoryBytes: 8 << 30)], line)
+        }
+    }
+
+    func testAMacOSLimaGuestKeepsItsSeatInEveryFormLimaAccepts() async throws {
+        let lines = [
+            "os: Darwin", "os: \"Darwin\"", "os: 'Darwin' # a Mac", "os: \"Darwin\"# a Mac", "os:\tDarwin",
+            "os: !!str Darwin", "os: &a Darwin", "os: !!str &a \"Darwin\"", "os: &a !!str 'Darwin' # a Mac",
+            "os: ! Darwin", "os: !custom Darwin", "os: !<tag:yaml.org,2002:str> Darwin"
+        ]
+        for (index, line) in lines.enumerated() {
+            let folder = try write("\(line)\ncpus: 4\nmemory: 8GiB\n", to: "lima-mac-\(index)/lima.yaml")
+            let guests = try await virtualization(disk: folder + "/disk.img")
+            XCTAssertEqual(specs(guests), [GuestSpec(os: .macOS, cpuCount: 4, memoryBytes: 8 << 30)], line)
         }
     }
 

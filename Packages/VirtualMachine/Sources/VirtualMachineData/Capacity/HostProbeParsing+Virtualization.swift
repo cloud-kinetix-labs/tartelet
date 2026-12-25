@@ -74,7 +74,7 @@ extension HostProbeParsing {
     /// Reads a Lima instance's size from its `lima.yaml`: `cpus: 4` and `memory: 6144MiB` at the top level.
     static func guestSpec(fromLimaConfig text: String) -> GuestSpec? {
         // Lima's guest is Linux unless `os` says otherwise.
-        var os: GuestOS? = .linux
+        var os = GuestOS.linux
         var cpus: Int?
         var memory: UInt64?
         for line in text.split(separator: "\n") where !line.hasPrefix(" ") && !line.hasPrefix("#") {
@@ -94,22 +94,24 @@ extension HostProbeParsing {
                 break
             }
         }
-        guard let os, let cpus, cpus > 0, let memory, memory > 0 else {
+        guard let cpus, cpus > 0, let memory, memory > 0 else {
             return nil
         }
         return GuestSpec(os: os, cpuCount: cpus, memoryBytes: memory)
     }
 
-    /// The system an `os:` value names, as Lima reads it: unset is Linux. Nil for a value Lima refuses.
-    private static func limaSystem(_ value: String) -> GuestOS? {
-        // The value arrives without its outer quotes and spaces; a comment starts at a `#` that begins it or follows a space.
-        let written = value.replacingOccurrences(of: #"(^|\s)#.*"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'")))
-        let systems: [String: GuestOS] = [
-            "": .linux, "~": .linux, "null": .linux, "default": .linux, "linux": .linux,
-            "darwin": .macOS, "freebsd": .other, "windows": .other
-        ]
-        return systems[written.lowercased()]
+    /// The system an `os:` value names. Any value it does not know reads as Linux, so that this line never leaves a
+    /// guest unsized: Lima does not start a guest whose `os` it refuses.
+    private static func limaSystem(_ value: String) -> GuestOS {
+        // The value arrives without its outer quotes and spaces; a comment starts at a `#` that begins it or follows a space
+        // or a closing quote. YAML tags and anchors may stand before the name.
+        let name = value.replacingOccurrences(of: #"(^|[\s"'])#.*"#, with: "", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace)
+            .drop { $0.hasPrefix("!") || $0.hasPrefix("&") }
+            .joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        let systems: [String: GuestOS] = ["darwin": .macOS, "freebsd": .other, "windows": .other]
+        return systems[name.lowercased()] ?? .linux
     }
 
     /// Reads the size from a launch description with `cpus` and `memory_mib`, kept beside the disk by some launchers.

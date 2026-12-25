@@ -12,7 +12,7 @@ A process counts as a tool's only when macOS says it runs that program. A comman
 |---|---|---|
 | Tart | `tart run` | `tart get` |
 | Lume, and other tools on Apple Virtualization that keep a `config.json` | The Virtualization process and its disk | `config.json` |
-| Lima and Colima | The Virtualization process, or QEMU | `lima.yaml` (`os: Darwin` is macOS and no `os` is Linux; a value Lima refuses holds starts), or QEMU's options |
+| Lima and Colima | The Virtualization process, or QEMU | `lima.yaml` (`os: Darwin` is macOS, also quoted, commented, tagged or anchored on that line; `FreeBSD` and `Windows` are neither macOS nor Linux; anything else there is Linux), or QEMU's options |
 | Launchers that keep a `vm.json` | The Virtualization process and its disk | `vm.json` |
 | QEMU, also under an app's own name | QEMU's executable or `-accel` options | `-smp` and `-m` |
 | Parallels Desktop, Linux and Windows | `prl_vm_app` | `config.pvs` in the VM folder |
@@ -66,4 +66,4 @@ A system is read from what the tool says, never assumed. A guest of a hypervisor
 
 ## How far each reader has been proved
 
-The Parallels reader for Linux and Windows guests has been checked against the process line of a real running guest, a real suspended guest's files and that guest's own log, but not end to end on a Mac with a running guest. The Parallels macOS, VMware Fusion, VirtualBox, krunkit, vfkit, UTM, OrbStack and Docker readers follow the tools' published formats and have been tested against recorded or constructed process lists and files only. If one of them reports a guest wrongly, `tartelet capacity` shows what was read in `runningGuests`.
+The Parallels reader has been checked beside a running Linux guest on a Mac. The Parallels macOS and Windows, VMware Fusion, VirtualBox, krunkit, vfkit, UTM, OrbStack and Docker readers follow the tools' published formats and have been tested against recorded or constructed process lists and files only. If one of them reports a guest wrongly, `tartelet capacity` shows what was read in `runningGuests`.
