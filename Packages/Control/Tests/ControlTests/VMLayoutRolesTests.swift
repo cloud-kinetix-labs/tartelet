@@ -115,7 +115,7 @@ final class VMLayoutRolesTests: XCTestCase {
         let plan = VMLayout.plan(Self.preview)
         XCTAssertTrue(plan.rows.allSatisfy { $0.machine != "scratch1" })
         XCTAssertFalse(plan.create.contains { $0.role == "dev" }, "it is not the dev VM")
-        XCTAssertTrue(plan.notes.contains { $0.contains("scratch1") && $0.contains("does not manage") }, "\(plan.notes)")
+        XCTAssertTrue(plan.notes.contains { $0.contains("scratch1") && $0.contains("not managed by Tartelet") }, "\(plan.notes)")
         var stopped = Self.preview
         stopped[6].isRunning = false
         XCTAssertFalse(VMLayout.check(stopped).macOS.holders.contains("scratch1"), "a stopped one holds no seat")
