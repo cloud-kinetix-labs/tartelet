@@ -35,6 +35,8 @@ To run a saved host command when a pool, runner or `slots` event happens, see [H
 
 To name and arrange a Mac's VMs, and to check a Mac against that layout, see [Recommended VM layout](docs/layout.md).
 
+To see which virtual machine tools' running guests take part in capacity and layout, see [Which running virtual machines Tartelet counts](docs/running-guests.md).
+
 ## 👨‍🔧 How does it work?
 
 ![Screenshot of Tartelet running two virtual machines](screenshot.jpg)
