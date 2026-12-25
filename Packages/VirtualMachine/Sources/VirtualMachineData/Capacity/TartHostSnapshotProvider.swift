@@ -321,7 +321,12 @@ private extension TartHostSnapshotProvider {
             performanceCores = Int((try? sysctlValue("hw.perflevel0.physicalcpu") as Int32) ?? 0)
         }
         for (file, read) in HostProbeParsing.guestDescriptions(inDirectory: directory, automaticCPUCount: performanceCores) {
-            if let guest = try await contents(of: (directory as NSString).appendingPathComponent(file)).flatMap(read) {
+            if var guest = try await contents(of: (directory as NSString).appendingPathComponent(file)).flatMap(read) {
+                // UTM's disk folder is always `Data`, so its bundle stands in for a name that cannot be shown.
+                if guest.name == nil, HostProbeParsing.isUTMDiskFolder(directory) {
+                    let bundle = (directory as NSString).deletingLastPathComponent as NSString
+                    guest.name = (bundle.lastPathComponent as NSString).deletingPathExtension
+                }
                 return guest
             }
         }

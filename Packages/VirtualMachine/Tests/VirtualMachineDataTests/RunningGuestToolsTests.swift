@@ -174,6 +174,17 @@ final class RunningGuestToolsTests: XCTestCase {
         )]))
     }
 
+    /// A name from a tool's file is shown only when it is a short plain one; the guest is counted either way.
+    func testShowsNoNameThatIsNotPlain() async throws {
+        let folder = try write("memsize = \"1024\"\ndisplayName = \"<b>secret</b>\"", to: "odd.vmwarevm/odd.vmx")
+        let guests = try await inventory(" 900 1 /Applications/VMware Fusion.app/Contents/Library/vmware-vmx \(folder)/odd.vmx")
+        guard case let .known(list) = guests else {
+            return XCTFail("unknown: \(guests)")
+        }
+        XCTAssertEqual(list.map(\.displayName), [nil])
+        XCTAssertEqual(specs(guests), [GuestSpec(os: .other, cpuCount: 1, memoryBytes: 1 << 30)])
+    }
+
     /// A program's name inside another command's arguments is not that program.
     func testDoesNotTakeACommandThatOnlyNamesAProgramForAGuest() async throws {
         let guests = try await inventory("""

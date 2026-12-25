@@ -22,6 +22,32 @@ final class LayoutRunningGuestsTests: XCTestCase {
         XCTAssertEqual(try seats(plan).filter { $0 == "other-mac" }, ["other-mac"])
     }
 
+    /// The capacity inventory holds the Tart guests too, such as every pool runner: each stays one row and one seat.
+    func testATartGuestThatHasARowIsNotCountedAgain() async throws {
+        let world = emptyLibraryWorld()
+        world.host.libraries[world.selectedLibrary] = ["mac-1": .running]
+        world.host.specs["mac-1"] = mac
+        world.host.running = [ManualMachineID(library: world.selectedLibrary, name: "mac-1")]
+        world.settings[pool: .macOS, \.virtualMachine] = .virtualMachine("mac-1")
+        world.capacityHost.guests = .known([RunningGuest(vmDirectory: "/Users/runner//./.tart/vms/mac-1", spec: mac)])
+        let check = try await world.result("layout", "check")
+        XCTAssertEqual(try running(check), ["mac-1": "darwin"])
+        XCTAssertEqual(try seats(check), ["mac-1"])
+    }
+
+    /// One launcher VM stands for one guest, however many are its size.
+    func testALauncherVMStandsForOneGuestOnly() async throws {
+        let world = emptyLibraryWorld()
+        world.launcher.add(.example(), status: "running (pid 1)")
+        var launcher = LauncherMachine.example()
+        launcher.os = .macOS
+        try await world.manualMachines.addLauncher(launcher)
+        let spec = GuestSpec(os: .macOS, cpuCount: launcher.cpuCount, memoryBytes: launcher.memoryBytes)
+        world.capacityHost.guests = .known(["first", "second"].map { RunningGuest(vmDirectory: "/x/\($0)", spec: spec, displayName: $0) })
+        let check = try await world.result("layout", "check")
+        XCTAssertEqual(try seats(check).count, 2)
+    }
+
     func testLayoutSizeTakesAnotherToolsGuestOffTheBudget() async throws {
         let world = emptyLibraryWorld()
         let before = try await budget(world)

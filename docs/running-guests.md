@@ -24,6 +24,8 @@ Tartelet only reads: the process list, the files a guest's process holds open, a
 
 A virtual machine's memory counts as its configured size, even when the tool gives some of it back to macOS while the guest is idle.
 
+A guest's settings file is read where the tool keeps it. When that is inside another app's container, as it can be for UTM, macOS may ask whether Tartelet may read it; refused, the guest is noticed but not sized.
+
 ## Noticed, but not sized
 
 A running guest Tartelet recognises and cannot size is never taken for zero: the running guests become unknown, and nothing new starts until it stops. `tartelet capacity` says which process in `guestsUnknownReason`.
@@ -32,7 +34,7 @@ A running guest Tartelet recognises and cannot size is never taken for zero: the
 |---|---|
 | Docker Desktop | Its limits are kept in its own app container, which macOS guards with a permission prompt |
 | OrbStack without saved limits | Set the CPU and memory limits in OrbStack's settings and it is counted |
-| Any other tool on Apple Virtualization whose files Tartelet does not read, such as VirtualBuddy, Anka or Apple's `container` | No size Tartelet knows how to read |
+| Any other tool on Apple Virtualization whose files Tartelet does not read, such as VirtualBuddy or Apple's `container` | No size Tartelet knows how to read |
 | A guest of any listed tool whose settings file is missing, unreadable or another user's | The size cannot be read |
 
 ## Not counted
@@ -46,7 +48,7 @@ The Simulator is not a virtual machine.
 
 ## macOS seats
 
-Apple allows two macOS guests at a time on a Mac. On Apple silicon a macOS guest runs on Apple's Virtualization framework, whichever tool starts it, so those are the guests that take a seat. Linux and Windows guests take none.
+Apple's [macOS licence](https://www.apple.com/legal/sla/) allows up to two additional instances of macOS in virtual environments on a Mac, whichever tool runs them, and Apple's Virtualization framework refuses to start a macOS guest past its limit. On Apple silicon the macOS guests of the tools above run on that framework. Linux and Windows guests take no seat.
 
 ## How far each reader has been proved
 

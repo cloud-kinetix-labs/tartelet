@@ -57,6 +57,12 @@ extension HostProbeParsing {
     struct ToolGuest: Equatable {
         var spec: GuestSpec
         var name: String?
+
+        /// A name from a tool's file is held to the same rule as QEMU's before it is ever shown.
+        init(spec: GuestSpec, name: String? = nil) {
+            self.spec = spec
+            self.name = name.flatMap(HostProbeParsing.plainName)
+        }
     }
 
     /// The arguments after `program` when the command runs it. `ps` joins arguments unquoted and a path may hold
