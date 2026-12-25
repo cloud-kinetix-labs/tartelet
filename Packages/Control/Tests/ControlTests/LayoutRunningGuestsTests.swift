@@ -22,6 +22,17 @@ final class LayoutRunningGuestsTests: XCTestCase {
         XCTAssertEqual(try seats(plan).filter { $0 == "other-mac" }, ["other-mac"])
     }
 
+    func testLayoutSizeTakesAnotherToolsGuestOffTheBudget() async throws {
+        let world = emptyLibraryWorld()
+        let before = try await budget(world)
+        world.capacityHost.guests = .known([
+            RunningGuest(vmDirectory: "/x/desk.pvm", spec: GuestSpec(os: .other, cpuCount: 6, memoryBytes: 12 << 30), displayName: "desk")
+        ])
+        let after = try await budget(world)
+        XCTAssertEqual(before.vcpus - after.vcpus, 6)
+        XCTAssertEqual(before.memory - after.memory, 12)
+    }
+
     /// A launcher VM and its guest are one VM, matched by name or, on macOS, by size.
     func testAGuestALauncherVMRunsIsNotCountedAgain() async throws {
         for guestName in ["example-vm", "renamed-in-its-tool"] {
@@ -45,6 +56,12 @@ final class LayoutRunningGuestsTests: XCTestCase {
         XCTAssertEqual(check["guestsUnknownReason"] as? String, "the CPU and memory of the Docker virtual machine in process 9 could not be read")
         let plan = try await world.result("layout", "plan", "--dry-run")
         XCTAssertTrue((plan["notes"] as? [String] ?? []).contains { $0.contains("Docker") }, "\(plan["notes"] ?? "")")
+    }
+
+    private func budget(_ world: World) async throws -> (vcpus: Int, memory: Int) {
+        let size = try await world.result("layout", "size")
+        let budget = try XCTUnwrap(size["budget"] as? [String: Any], "\(size)")
+        return (try XCTUnwrap(budget["vcpus"] as? Int, "\(budget)"), try XCTUnwrap(budget["memoryGiB"] as? Int, "\(budget)"))
     }
 
     private func emptyLibraryWorld() -> World {
