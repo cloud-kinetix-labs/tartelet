@@ -75,6 +75,23 @@ final class LayoutRunningGuestsTests: XCTestCase {
         }
     }
 
+    /// Where size cannot tell, only the name says a launcher VM and its guest are one: the VM's own or the one its tool knows.
+    func testALauncherVMAndItsGuestAreMatchedByName() async throws {
+        for (declared, system) in [(GuestOS.linux, "linux"), (.macOS, "darwin")] {
+            for guestName in ["web", "web-in-its-tool"] {
+                let world = emptyLibraryWorld()
+                var launcher = LauncherMachine.example("web", guestName: "web-in-its-tool")
+                launcher.os = declared
+                world.launcher.add(launcher, status: "running (pid 1)")
+                try await world.manualMachines.addLauncher(launcher)
+                let spec = GuestSpec(os: declared, cpuCount: launcher.cpuCount + 1, memoryBytes: 2 << 30)
+                world.capacityHost.guests = .known([RunningGuest(vmDirectory: "/x/\(guestName)", spec: spec, displayName: guestName)])
+                let check = try await world.result("layout", "check")
+                XCTAssertEqual(try running(check), ["web": system], "\(system) \(guestName)")
+            }
+        }
+    }
+
     /// A launcher VM whose row holds no seat, such as one named as a base image or one that declares no system, does not
     /// take a macOS guest's seat away with it.
     func testAMacOSGuestKeepsItsSeatUnlessTheLauncherVMHoldsOne() async throws {

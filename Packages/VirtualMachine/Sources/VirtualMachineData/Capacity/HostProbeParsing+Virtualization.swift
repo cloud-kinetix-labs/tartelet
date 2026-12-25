@@ -74,7 +74,7 @@ extension HostProbeParsing {
     /// Reads a Lima instance's size from its `lima.yaml`: `cpus: 4` and `memory: 6144MiB` at the top level.
     static func guestSpec(fromLimaConfig text: String) -> GuestSpec? {
         // Lima's guest is Linux unless `os` says otherwise.
-        var os = GuestOS.linux
+        var os: GuestOS? = .linux
         var cpus: Int?
         var memory: UInt64?
         for line in text.split(separator: "\n") where !line.hasPrefix(" ") && !line.hasPrefix("#") {
@@ -89,16 +89,27 @@ extension HostProbeParsing {
             case "memory":
                 memory = limaBytes(pair[1])
             case "os":
-                let systems: [String: GuestOS] = ["linux": .linux, "darwin": .macOS]
-                os = systems[pair[1].lowercased()] ?? .other
+                os = limaSystem(pair[1])
             default:
                 break
             }
         }
-        guard let cpus, cpus > 0, let memory, memory > 0 else {
+        guard let os, let cpus, cpus > 0, let memory, memory > 0 else {
             return nil
         }
         return GuestSpec(os: os, cpuCount: cpus, memoryBytes: memory)
+    }
+
+    /// The system an `os:` value names, as Lima reads it: unset is Linux. Nil for a value Lima refuses.
+    private static func limaSystem(_ value: String) -> GuestOS? {
+        // The value arrives without its outer quotes and spaces; a comment starts at a `#` that begins it or follows a space.
+        let written = value.replacingOccurrences(of: #"(^|\s)#.*"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'")))
+        let systems: [String: GuestOS] = [
+            "": .linux, "~": .linux, "null": .linux, "default": .linux, "linux": .linux,
+            "darwin": .macOS, "freebsd": .other, "windows": .other
+        ]
+        return systems[written.lowercased()]
     }
 
     /// Reads the size from a launch description with `cpus` and `memory_mib`, kept beside the disk by some launchers.

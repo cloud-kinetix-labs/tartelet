@@ -12,7 +12,7 @@ A process counts as a tool's only when macOS says it runs that program. A comman
 |---|---|---|
 | Tart | `tart run` | `tart get` |
 | Lume, and other tools on Apple Virtualization that keep a `config.json` | The Virtualization process and its disk | `config.json` |
-| Lima and Colima | The Virtualization process, or QEMU | `lima.yaml` (`os: Darwin` is macOS), or QEMU's options |
+| Lima and Colima | The Virtualization process, or QEMU | `lima.yaml` (`os: Darwin` is macOS and no `os` is Linux; a value Lima refuses holds starts), or QEMU's options |
 | Launchers that keep a `vm.json` | The Virtualization process and its disk | `vm.json` |
 | QEMU, also under an app's own name | QEMU's executable or `-accel` options | `-smp` and `-m` |
 | Parallels Desktop, Linux and Windows | `prl_vm_app` | `config.pvs` in the VM folder |

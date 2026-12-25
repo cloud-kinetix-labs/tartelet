@@ -36,11 +36,30 @@ final class RunningGuestIdentityTests: RunningGuestTestCase {
     }
 
     func testReadsTheSystemALimaConfigNames() async throws {
-        for (line, os) in [("os: Darwin\n", GuestOS.macOS), ("os: \"Linux\"\n", .linux), ("", .linux), ("os: FreeBSD\n", .other)] {
-            let folder = try write("\(line)cpus: 4\nmemory: 8GiB\n", to: "lima-\(os.rawValue)-\(line.count)/lima.yaml")
+        let lines: [(String, GuestOS)] = [
+            ("", .linux), ("os: null", .linux), ("os: ~", .linux), ("os:", .linux), ("os: ", .linux), ("os: \"\"", .linux),
+            ("os: default", .linux), ("os: # unset", .linux), ("os: null # unset", .linux), ("os: \"Linux\"", .linux),
+            ("os: Darwin", .macOS), ("os: Darwin # a Mac", .macOS), ("os: \"Darwin\"\t# a Mac", .macOS),
+            ("os: FreeBSD", .other), ("os: Windows", .other)
+        ]
+        for (index, (line, os)) in lines.enumerated() {
+            let folder = try write("\(line)\ncpus: 4\nmemory: 8GiB\n", to: "lima-\(index)/lima.yaml")
             let guests = try await virtualization(disk: folder + "/disk.img")
             XCTAssertEqual(specs(guests), [GuestSpec(os: os, cpuCount: 4, memoryBytes: 8 << 30)], line)
         }
+        // Lima refuses these, so there is nothing to read them as.
+        for (index, line) in ["os: SomethingNew", "os: Darwin#14"].enumerated() {
+            let folder = try write("\(line)\ncpus: 4\nmemory: 8GiB\n", to: "lima-refused-\(index)/lima.yaml")
+            assertUnknown(try await virtualization(disk: folder + "/disk.img"), line)
+        }
+    }
+
+    func testCountsAProgramThatStaysTheParentOfItsCopyOnce() async throws {
+        let arguments = "/opt/homebrew/bin/krunkit --cpus 5 --memory 2048"
+        let copied = try await inventory(" 900 1 \(arguments)\n 901 900 \(arguments)")
+        XCTAssertEqual(specs(copied)?.count, 1)
+        let separate = try await inventory(" 900 1 \(arguments)\n 901 1 \(arguments)")
+        XCTAssertEqual(specs(separate)?.count, 2)
     }
 
     func testReadsAMacOSGuestTypeFromVMwareAndVirtualBox() async throws {
