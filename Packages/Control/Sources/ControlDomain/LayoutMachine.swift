@@ -34,9 +34,10 @@ extension VMLayout.Machine {
     /// The running guests no listed machine stands for, each as a machine Tartelet does not manage, so it is shown and a
     /// macOS one holds its seat once. A Tart machine's row stands for the guest in its folder. A running launcher VM's row
     /// stands for one guest: the one carrying a name it claims, or else, on macOS, one of its own size, since a guest on
-    /// Apple Virtualization names no process that started it.
+    /// Apple Virtualization names no process that started it. A macOS guest is left to the launcher VM's row only when
+    /// that row holds a seat for it.
     static func unlisted(
-        _ guests: [RunningGuest], images: [LocalImage], claimedNames: (String) -> [String]
+        _ guests: [RunningGuest], images: [LocalImage], machines: [VMLayout.Machine], claimedNames: (String) -> [String]
     ) -> [VMLayout.Machine] {
         let listed = Set(images.compactMap { image in
             image.library.map { ManualMachineID(library: $0, name: "").library + "/vms/" + image.name }
@@ -47,8 +48,9 @@ extension VMLayout.Machine {
                 continue
             }
             let names = Set([image.name] + claimedNames(image.name))
-            let named = rest.firstIndex { names.contains(name(of: $0)) }
-            let sameSize = rest.firstIndex { $0.spec.os == .macOS && $0.spec == image.spec }
+            let holdsSeat = machines.contains { $0.isLauncher && $0.name == image.name && VMLayout.holdsSeat($0) }
+            let named = rest.firstIndex { names.contains(name(of: $0)) && (holdsSeat || $0.spec.os != .macOS) }
+            let sameSize = rest.firstIndex { holdsSeat && $0.spec.os == .macOS && $0.spec == image.spec }
             if let index = named ?? sameSize {
                 rest.remove(at: index)
             }

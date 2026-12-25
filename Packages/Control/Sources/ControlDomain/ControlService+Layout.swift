@@ -45,10 +45,11 @@ extension ControlService {
         let own = await manualMachines.ownGuestNames()
         let running = await runningGuests()
         return await withLocalImages { images, staleReferences in
-            let elsewhere = VMLayout.Machine.unlisted(running.guests, images: images) { launcher in
+            let listed = layoutMachines(images, ownGuests: own)
+            let elsewhere = VMLayout.Machine.unlisted(running.guests, images: images, machines: listed) { launcher in
                 [own[launcher], manualMachines.launcherNamed(launcher)?.tartGuestName].compactMap { $0 }
             }
-            let machines = layoutMachines(images, ownGuests: own) + elsewhere
+            let machines = listed + elsewhere
             return invocation.command.words == ["layout", "plan"]
                 ? json(VMLayout.plan(
                     machines, host: host, needs: needs, staleReferences: staleReferences, guestsUnknownReason: running.unknownReason

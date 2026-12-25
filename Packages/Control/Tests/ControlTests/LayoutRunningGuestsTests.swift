@@ -75,6 +75,21 @@ final class LayoutRunningGuestsTests: XCTestCase {
         }
     }
 
+    /// A launcher VM whose row holds no seat, such as one named as a base image or one that declares no system, does not
+    /// take a macOS guest's seat away with it.
+    func testAMacOSGuestKeepsItsSeatUnlessTheLauncherVMHoldsOne() async throws {
+        for (launcherName, guestName, declaresMacOS) in [("gold-mac", "gold-mac", true), ("my-lume", "lume-mac", false)] {
+            let world = emptyLibraryWorld()
+            var launcher = LauncherMachine.example(launcherName, guestName: guestName)
+            launcher.os = declaresMacOS ? .macOS : nil
+            world.launcher.add(launcher, status: "running (pid 1)")
+            try await world.manualMachines.addLauncher(launcher)
+            world.capacityHost.guests = .known([RunningGuest(vmDirectory: "/x/\(guestName)", spec: mac, displayName: guestName)])
+            let check = try await world.result("layout", "check")
+            XCTAssertEqual(try seats(check).count, 1, launcherName)
+        }
+    }
+
     func testSaysWhyWhenTheRunningGuestsCannotBeRead() async throws {
         let world = emptyLibraryWorld()
         world.capacityHost.guests = .unknown("the CPU and memory of the Docker virtual machine in process 9 could not be read")

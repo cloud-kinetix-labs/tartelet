@@ -37,6 +37,7 @@ public struct TartHostSnapshotProvider: HostSnapshotProvider, @unchecked Sendabl
     private let tartPath: String?
     private let readTimeout: Duration
     private let userHomePath: String
+    var executableOfProcess: @Sendable (Int32) -> HostProbeParsing.Executable = { HostProbeParsing.executable(of: $0) }
 
     public init(
         homeProvider: TartHomeProvider,
@@ -125,7 +126,7 @@ private extension TartHostSnapshotProvider {
         } catch {
             return .unknown(reason(error, otherwise: "the process list could not be read"))
         }
-        let processes = HostProbeParsing.virtualMachineProcesses(processList)
+        let processes = HostProbeParsing.virtualMachineProcesses(processList, executable: executableOfProcess)
         let guests: [RunningGuest]
         do {
             guests = try await concurrently(processes.tartRunProcessIDs) { try await self.tartGuest(processID: $0) }
@@ -173,33 +174,38 @@ private extension TartHostSnapshotProvider {
         var directory = "process \(process.pid)"
         switch process.tool {
         case .parallels:
-            guard let bundle = HostProbeParsing.value(of: "--log-dir", in: process.arguments) else {
-                return nil
+            var found: HostProbeParsing.ToolGuest?
+            for bundle in HostProbeParsing.values(of: "--log-dir", in: process.arguments) {
+                directory = bundle
+                let config = (bundle as NSString).appendingPathComponent("config.pvs")
+                found = try await settings(at: config).flatMap { HostProbeParsing.parallelsGuest(config: $0) }
+                if found != nil {
+                    break
+                }
             }
-            directory = bundle
-            guest = try await contents(of: (bundle as NSString).appendingPathComponent("config.pvs"))
-                .flatMap { HostProbeParsing.parallelsGuest(config: $0) }
+            guest = found
         case .vmwareFusion:
             guard let path = HostProbeParsing.virtualMachineConfigurationPath(inVMwareArguments: process.arguments) else {
                 return nil
             }
             directory = (path as NSString).deletingLastPathComponent
-            guest = try await contents(of: path)
+            guest = try await settings(at: path)
                 .flatMap { String(data: $0, encoding: .utf8) }
                 .flatMap { HostProbeParsing.vmwareGuest(configuration: $0) }
         case .virtualBox:
-            guard let settings = try await virtualBoxSettingsPath(processID: process.pid) else {
+            guard let file = try await virtualBoxSettingsPath(processID: process.pid) else {
                 return nil
             }
-            directory = (settings as NSString).deletingLastPathComponent
-            guest = try await contents(of: settings).flatMap { HostProbeParsing.virtualBoxGuest(settings: $0) }
+            directory = (file as NSString).deletingLastPathComponent
+            guest = try await settings(at: file).flatMap { HostProbeParsing.virtualBoxGuest(settings: $0) }
         case .krunkit:
             guest = HostProbeParsing.launchOptionsSize(process.arguments).map { size in
-                HostProbeParsing.ToolGuest(spec: GuestSpec(os: .linux, cpuCount: size.cpus, memoryBytes: size.memoryBytes))
+                // krunkit boots whatever its disk holds, so the system is not told. It cannot be macOS.
+                HostProbeParsing.ToolGuest(spec: GuestSpec(os: .other, cpuCount: size.cpus, memoryBytes: size.memoryBytes))
             }
         case .orbStack:
             let path = (userHomePath as NSString).appendingPathComponent(".orbstack/vmconfig.json")
-            guest = try await contents(of: path).flatMap { HostProbeParsing.orbStackGuest(configuration: $0) }
+            guest = try await settings(at: path).flatMap { HostProbeParsing.orbStackGuest(configuration: $0) }
         case .dockerVMM:
             // Its limits are in another app's container, which macOS guards with a prompt.
             guest = nil
@@ -224,11 +230,22 @@ private extension TartHostSnapshotProvider {
             return nil
         }
         let folder = String(log.dropFirst().dropLast(suffix.count))
+        guard !HostProbeParsing.mayPrompt(reading: folder + "/", home: userHomePath) else {
+            return nil
+        }
         return try await fileRead("Reading \(folder)") {
             (try? FileManager.default.contentsOfDirectory(atPath: folder))?
                 .first { $0.hasSuffix(".vbox") }
                 .map { (folder as NSString).appendingPathComponent($0) }
         }
+    }
+
+    /// A tool's own settings file, unread when reading it could raise a privacy prompt: the guest is then not sized.
+    func settings(at path: String) async throws -> Data? {
+        guard !HostProbeParsing.mayPrompt(reading: path, home: userHomePath) else {
+            return nil
+        }
+        return try await contents(of: path)
     }
 
     func contents(of path: String) async throws -> Data? {
@@ -316,16 +333,23 @@ private extension TartHostSnapshotProvider {
     }
 
     func describedGuest(inDirectory directory: String) async throws -> HostProbeParsing.ToolGuest? {
+        // UTM and Docker keep their guests in their own containers, where a read can raise a privacy prompt.
+        guard !HostProbeParsing.isInAppContainer(directory + "/") else {
+            return nil
+        }
         var performanceCores = 0
         if HostProbeParsing.isUTMDiskFolder(directory) {
             performanceCores = Int((try? sysctlValue("hw.perflevel0.physicalcpu") as Int32) ?? 0)
         }
         for (file, read) in HostProbeParsing.guestDescriptions(inDirectory: directory, automaticCPUCount: performanceCores) {
-            if var guest = try await contents(of: (directory as NSString).appendingPathComponent(file)).flatMap(read) {
+            let path = (directory as NSString).appendingPathComponent(file)
+            // Only the files of tools read before this one existed are read wherever they are.
+            let data = ["config.pvs", "../config.plist"].contains(file) ? try await settings(at: path) : try await contents(of: path)
+            if var guest = data.flatMap(read) {
                 // UTM's disk folder is always `Data`, so its bundle stands in for a name that cannot be shown.
                 if guest.name == nil, HostProbeParsing.isUTMDiskFolder(directory) {
                     let bundle = (directory as NSString).deletingLastPathComponent as NSString
-                    guest.name = (bundle.lastPathComponent as NSString).deletingPathExtension
+                    guest.name = HostProbeParsing.plainName((bundle.lastPathComponent as NSString).deletingPathExtension)
                 }
                 return guest
             }
@@ -445,7 +469,9 @@ enum HostProbeParsing {
     }
 
     /// Reads `ps -axo pid=,ppid=,args=`. Arguments are only parsed here, never logged or returned.
-    static func virtualMachineProcesses(_ processList: String) -> VirtualMachineProcesses {
+    static func virtualMachineProcesses(
+        _ processList: String, executable: (Int32) -> Executable = { _ in .unknown }
+    ) -> VirtualMachineProcesses {
         var result = VirtualMachineProcesses()
         struct QEMUProcess {
             let pid: Int32
@@ -468,9 +494,11 @@ enum HostProbeParsing {
                 result.virtualizationProcessIDs.append(pid)
             } else if arguments.count > 1, arguments[0].hasSuffix("/tart"), arguments[1] == "run" {
                 result.tartRunProcessIDs.append(pid)
-            } else if named.contains("vfkit"), let rest = self.arguments(of: fields[2].drop { $0 == " " }, program: "vfkit") {
+            } else if named.contains("vfkit"), fields[2].contains("vfkit"),
+                      let rest = self.arguments(of: fields[2].drop { $0 == " " }, program: "vfkit", executable: executable(pid)) {
                 result.vfkitArguments.append(String(rest))
-            } else if !named.isEmpty, let process = toolProcess(pid: pid, command: fields[2].drop { $0 == " " }, among: named) {
+            } else if !named.isEmpty,
+                      let process = toolProcess(pid: pid, command: fields[2].drop { $0 == " " }, among: named, executable: executable) {
                 tools.append((parent, process))
             } else if isQEMU(arguments) {
                 qemuProcesses.append(QEMUProcess(pid: pid, parent: parent, spec: qemuGuestSpec(arguments), name: qemuDisplayName(arguments)))

@@ -73,6 +73,8 @@ extension HostProbeParsing {
 
     /// Reads a Lima instance's size from its `lima.yaml`: `cpus: 4` and `memory: 6144MiB` at the top level.
     static func guestSpec(fromLimaConfig text: String) -> GuestSpec? {
+        // Lima's guest is Linux unless `os` says otherwise.
+        var os = GuestOS.linux
         var cpus: Int?
         var memory: UInt64?
         for line in text.split(separator: "\n") where !line.hasPrefix(" ") && !line.hasPrefix("#") {
@@ -86,6 +88,9 @@ extension HostProbeParsing {
                 cpus = Int(pair[1])
             case "memory":
                 memory = limaBytes(pair[1])
+            case "os":
+                let systems: [String: GuestOS] = ["linux": .linux, "darwin": .macOS]
+                os = systems[pair[1].lowercased()] ?? .other
             default:
                 break
             }
@@ -93,7 +98,7 @@ extension HostProbeParsing {
         guard let cpus, cpus > 0, let memory, memory > 0 else {
             return nil
         }
-        return GuestSpec(os: .linux, cpuCount: cpus, memoryBytes: memory)
+        return GuestSpec(os: os, cpuCount: cpus, memoryBytes: memory)
     }
 
     /// Reads the size from a launch description with `cpus` and `memory_mib`, kept beside the disk by some launchers.
@@ -122,12 +127,15 @@ extension HostProbeParsing {
         func unnamed(_ spec: GuestSpec?) -> ToolGuest? {
             spec.map { ToolGuest(spec: $0) }
         }
-        let isMacOS = (directory as NSString).pathExtension == "macvm"
+        let isMacOSBundle = (directory as NSString).pathExtension == "macvm"
         var files: [(file: String, read: (Data) -> ToolGuest?)] = [
             ("config.json", { unnamed(guestSpec(fromVirtualMachineConfig: $0)) }),
             ("lima.yaml", { unnamed(String(data: $0, encoding: .utf8).flatMap { guestSpec(fromLimaConfig: $0) }) }),
             ("vm.json", { unnamed(guestSpec(fromLaunchDescription: $0)) }),
-            ("config.pvs", { parallelsGuest(config: $0, isMacOS: isMacOS) })
+            // Parallels runs only macOS guests on Apple Virtualization, so one whose type says nothing is left unread.
+            ("config.pvs", { data in
+                parallelsGuest(config: data, isMacOSBundle: isMacOSBundle).flatMap { $0.spec.os == .macOS ? $0 : nil }
+            })
         ]
         if isUTMDiskFolder(directory) {
             files.append(("../config.plist", { utmGuest(configuration: $0, automaticCPUCount: automaticCPUCount) }))
