@@ -70,7 +70,9 @@ On a cloud macOS VM (`kern.hv_support = 0`), never mark hypervisor, guest-VM, li
 
 Count only the defects the PR causes or makes worse. A defect that behaves the same on the base (`main`) is pre-existing: list it under its own `Pre-existing` heading in the report, and leave it out of `findings=` and `Findings:`.
 
-Show it is the same on the base, do not assume it. Check out the base SHA in a separate checkout under `$TMPDIR` (`git worktree add --detach`), run the same command there, and compare its output and exit status with the head's. Remove the checkout afterwards. Write the base SHA, the command and the result in the report. A defect the base run does not reproduce, or that the head makes worse, is a finding. So is one you could not run on the base.
+Show it is the same on the base, do not assume it. Check out the base SHA in a separate checkout under `$TMPDIR` (`git worktree add --detach`), run the same command there, and compare its output and exit status with the head's. Remove the checkout afterwards. Write the base SHA, the command and the result in the report. A defect the base run does not reproduce, or that the head makes worse, is a finding. So is one you could not run on the base. There is one exception:
+
+A defect in code that no user can reach today (nothing outside tests uses it, or a switch has it off as shipped and no user can turn it on), shown on the head commit by a command and its output and never by reasoning alone, is listed under `Fix before switching this on` right below the verdict line, is not counted in `findings=` or `Findings: N`, and does not make the verdict `disproven`, not even where a secondary claim fails only because of it; the main claim still fails when what it promises does not work, every failed check is still named in the report, and in any doubt the defect counts.
 
 ### Anti-theater rule
 
@@ -401,9 +403,9 @@ A merge gate reads this line, not the prose below it, and any finding blocks the
 | Field | Value |
 |---|---|
 | `head` | The 40-hex SHA of the PR head that was proved (`git rev-parse HEAD` in the proof checkout). When the PR head moves, the report no longer covers it: post a new one. |
-| `verdict` | `proven` for PROVEN. `partial` for PARTIALLY PROVEN. `disproven` for DISPROVEN or any failed claim. `untestable` when the run could not happen at all (infrastructure, toolchain, quota). An infrastructure failure is never `disproven`. |
+| `verdict` | `proven` for PROVEN. `partial` for PARTIALLY PROVEN. `disproven` for DISPROVEN or any failed claim, apart from the exception in "What counts as a finding". `untestable` when the run could not happen at all (infrastructure, toolchain, quota). An infrastructure failure is never `disproven`. |
 | `rest` | Only for `partial`: `deferred` when every unproven claim is a named deferral (see the bare-metal deferrals), `open` when one unproven claim could still be false. Otherwise `-`. |
-| `findings` | The number of defects the PR causes or makes worse, never a pre-existing one (see "What counts as a finding"). Equal to the `Findings:` line in the visible part. A `disproven` verdict has at least one. |
+| `findings` | The number of defects the PR causes or makes worse, never a pre-existing one (see "What counts as a finding"). Equal to the `Findings:` line in the visible part. A `disproven` verdict has at least one, unless the main claim fails only because of a defect under `Fix before switching this on`. |
 | `run` | `hosted` for the hosted routine. A local run writes the opaque id its brief gives (lowercase hexadecimal, 8 to 40 characters). |
 | `td` | `0` only when no claim or finding of the run concerns tests or docs. Otherwise `1`. When unsure, `1`: a later push that touches only tests or docs skips a new proof only after a `td=0` run (rule 5 in section 1). |
 
@@ -411,12 +413,15 @@ The rubric's `UNTESTABLE (needs bare metal)` describes one claim. When the basel
 
 ### Visible part and details
 
-Keep the visible part of the comment to about 25 lines: the verdict line, the verdict, a `Findings: N` line, a claims tally, the main claim, the tier, the head SHA and one line per finding. Add a `Pre-existing` heading with one line per pre-existing defect, and leave it out when there are none. Put everything else inside a collapsed `<details>` block, with a blank line after `<summary>` and before `</details>` so the tables render.
+Keep the visible part of the comment to about 25 lines: the verdict line, the verdict, a `Findings: N` line, a claims tally, the main claim, the tier, the head SHA and one line per finding. Add a `Fix before switching this on` heading right below the verdict line, with one line per such defect, and leave it out when there are none. Add a `Pre-existing` heading with one line per pre-existing defect, and leave it out when there are none. Put everything else inside a collapsed `<details>` block, with a blank line after `<summary>` and before `</details>` so the tables render.
 
 ### Standard proof report template
 
 ```markdown
 <!-- agent-proof v1 head=<40-hex head SHA proved> verdict=<proven|partial|disproven|untestable> rest=<deferred|open|-> findings=<n> run=hosted td=<0|1> -->
+## Fix before switching this on
+- One line per defect no user can reach today, not counted: location, problem, the command run on the head and its output
+
 # Proof report
 
 - Verdict: PROVEN | PARTIALLY PROVEN | DISPROVEN | UNTESTABLE (needs bare metal)
